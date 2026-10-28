@@ -35,6 +35,7 @@ Adaptive (default), Always, Off.
 
 The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Consolas),
 with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
+Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
 
 * **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
   next step, and last-minute sparklines. The separate **Capture now** button saves and opens a report;
@@ -44,7 +45,8 @@ with an eight-point spacing grid and distinct culprit, evidence, and metadata ty
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
   Only opening an incident creates a report window. Click a row or use arrows and Enter;
-  Ctrl+F searches. Saved history stays available offline.
+  Ctrl+F searches. Native history scrolling is composited to avoid background/row flicker,
+  while retaining keyboard navigation and screen-reader access. Saved history stays available offline.
 * **Incident report**: the diagnosis sits above aligned small multiples. Hover to inspect a second,
   click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that
   same second, immediately, with an accent crosshair and aligned values. Click a pinned

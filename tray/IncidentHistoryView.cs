@@ -3,6 +3,7 @@ namespace Hotspot.Tray;
 /// <summary>A compact searchable incident index, not another diagnostics dashboard.</summary>
 internal sealed class IncidentHistoryView : UserControl
 {
+    private const int WsExComposited = 0x02000000;
     private readonly TextBox _search = new()
     {
         Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
@@ -11,6 +12,17 @@ internal sealed class IncidentHistoryView : UserControl
     private readonly IncidentList _list = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private List<ServiceMessage> _incidents = [];
+
+    /// <summary>Composites the native list's erase and row paints together; ListBox's own DC class cannot use this style directly.</summary>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams parameters = base.CreateParams;
+            parameters.ExStyle |= WsExComposited;
+            return parameters;
+        }
+    }
 
     /// <summary>Embeds search, row activation, and file recovery inside the tray popup.</summary>
     public IncidentHistoryView(Action<ServiceMessage> showTimeline, Action openFolder)

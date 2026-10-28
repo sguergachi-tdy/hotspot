@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Hotspot.Tray;
 
@@ -14,6 +15,7 @@ internal static class TrayTests
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         string timeline = Path.GetTempFileName();
         try
         {
@@ -126,6 +128,46 @@ internal static class TrayTests
         Key(list, Keys.End);
         Check(list.Selected?.Start == start - 49 * 5000, "keyboard navigation reaches all 50 retained incidents");
         Check(list.AccessibilityObject.GetChildCount() == 50, "all retained rows are accessible even when offscreen");
+        const int ExtendedWindowStyle = -20;
+        const int Composited = 0x02000000;
+        const uint MouseWheelMessage = 0x020A;
+        const int WheelDelta = 120;
+        historyHost.Show();
+        Application.DoEvents();
+        Check((GetWindowLong(history.Handle, ExtendedWindowStyle) & Composited) != 0 &&
+            (GetWindowLong(list.Handle, ExtendedWindowStyle) & Composited) == 0,
+            "history composites native list painting at its compatible parent, not the ListBox's private-DC window class");
+        list.TopIndex = 0;
+        int selectionBeforeScroll = list.SelectedIndex;
+        int repaints = 0;
+        list.Invalidated += (_, _) => repaints++;
+        history.UpdateIncidents(list.Items.Cast<ServiceMessage>().ToArray());
+        Check(repaints == 0 && list.TopIndex == 0, "unchanged live refresh never invalidates or resets a scrolled history list");
+        for (int i = 0; i < 12; i++)
+        {
+            SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(-WheelDelta << 16), IntPtr.Zero);
+            list.Update();
+        }
+        int scrolledTop = list.TopIndex;
+        Check(scrolledTop > 0 && list.SelectedIndex == selectionBeforeScroll,
+            "rapid native wheel scrolling moves history without changing the selected incident");
+        for (int i = 0; i < 12; i++)
+            SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(WheelDelta << 16), IntPtr.Zero);
+        Check(list.TopIndex < scrolledTop && list.AccessibilityObject.GetChildCount() == 50,
+            "reverse wheel scrolling preserves all native accessible incident rows");
+        list.TopIndex = 0;
+        int halfNotch = -WheelDelta / 2;
+        SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(halfNotch << 16), IntPtr.Zero);
+        Check(list.TopIndex == 0, "partial wheel movement accumulates without jumping an entire row");
+        SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(halfNotch << 16), IntPtr.Zero);
+        Check(list.TopIndex > 0, "two partial wheel movements produce the configured scroll step");
+        for (int i = 0; i < 30; i++)
+            SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(-WheelDelta << 16), IntPtr.Zero);
+        Check(list.TopIndex >= 0 && list.TopIndex < list.Items.Count && list.SelectedIndex == selectionBeforeScroll,
+            "scrolling beyond the last incident stays bounded without changing selection");
+        Key(list, Keys.Home);
+        Key(list, Keys.PageDown);
+        Check(list.TopIndex > 0, "keyboard paging still scrolls the composited list");
         int selectedBeforeHover = list.SelectedIndex;
         var hoverRow = new Point(12, 12);
         Mouse(list, "OnMouseMove", hoverRow);
@@ -280,6 +322,14 @@ internal static class TrayTests
     private static void Key(Control control, Keys key) =>
         control.GetType().GetMethod("OnKeyDown", PrivateInstance)!.Invoke(control, [new KeyEventArgs(key)]);
 
+    /// <summary>Checks the actual native list style, not the managed double-buffer flag that native ListBox ignores.</summary>
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr window, int index);
+
+    /// <summary>Exercises the native mouse-wheel path rather than only raising its managed notification.</summary>
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
     /// <summary>Exercises immediate pointer feedback without a timer, tooltip delay, or test-only production API.</summary>
     private static void Mouse(Control control, string method, Point point) =>
         control.GetType().GetMethod(method, PrivateInstance)!.Invoke(control, [method == "OnMouseLeave"
@@ -294,6 +344,10 @@ internal static class TrayTests
     {
         Check(form.FormBorderStyle == FormBorderStyle.None, "window has no Windows nonclient chrome");
         Check(form.Font.Name is "Cascadia Mono" or "Consolas", "window uses an installed mono face");
+        var close = Descendants(form).OfType<Button>().Single(b => b.AccessibleName == "Close");
+        Check(close.Text == DarkUi.CloseIcon && close.Font.Name is "Segoe Fluent Icons" or "Segoe MDL2 Assets" &&
+            close.AccessibilityObject.Name == "Close" && close.Padding == Padding.Empty,
+            "Close uses the proper Segoe icon glyph with a readable accessible name and a centered hit target");
         Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
         int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
         Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");

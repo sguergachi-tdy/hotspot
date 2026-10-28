@@ -7,6 +7,7 @@ internal static class DarkUi
     public const float TitlePt = 16;
     public const float BodyPt = 10;
     public const float MetaPt = 9;
+    public const string CloseIcon = "\uE8BB";
     public static readonly Color Background = Color.FromArgb(20, 22, 25);
     public static readonly Color Surface = Color.FromArgb(29, 32, 37);
     public static readonly Color Border = Color.FromArgb(48, 53, 61);
@@ -17,6 +18,10 @@ internal static class DarkUi
 
     /// <summary>Creates an owned font; callers dispose it with their window or control.</summary>
     public static Font Mono(float size = BodyPt, FontStyle style = FontStyle.Regular) => new(FontName, size, style);
+
+    /// <summary>Uses the Windows icon font, with MDL2 compatibility on systems without Fluent Icons.</summary>
+    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons")
+        ? "Segoe Fluent Icons" : "Segoe MDL2 Assets", BodyPt);
 
     /// <summary>Creates a quiet flat action with native focus and keyboard activation.</summary>
     public static Button Action(string text, Action click, bool primary = false)
@@ -173,6 +178,7 @@ internal class DarkWindow : Form
     private readonly Button _close;
     private readonly Font _mono;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly Font _iconFont = DarkUi.IconFont();
 
     /// <summary>Initializes a single visual system without an OS title bar or nested toolbars.</summary>
     protected DarkWindow(string title, Size size)
@@ -191,7 +197,9 @@ internal class DarkWindow : Form
         MinimumSize = new Size(384, 256);
         Padding = new Padding(24, 48, 24, 16);
         DoubleBuffered = true;
-        _close = DarkUi.Action("x", Close);
+        _close = DarkUi.Action(DarkUi.CloseIcon, Close);
+        _close.Font = _iconFont;
+        _close.Padding = Padding.Empty;
         _close.AccessibleName = "Close";
         _close.AutoSize = false;
         _close.Size = new Size(32, 32);
@@ -259,7 +267,7 @@ internal class DarkWindow : Form
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _mono.Dispose(); _meta.Dispose(); }
+        if (disposing) { _mono.Dispose(); _meta.Dispose(); _iconFont.Dispose(); }
     }
 }
 
@@ -270,6 +278,7 @@ internal sealed class IncidentList : ListBox
     private const int WsVScroll = 0x00200000;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private int _hoverIndex = -1;
+    private int _wheelDelta;
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
     public event Action<ServiceMessage>? OpenIncident;
@@ -302,7 +311,12 @@ internal sealed class IncidentList : ListBox
     /// <summary>Keeps native item accessibility and scrolling without the light nonclient scrollbar.</summary>
     protected override CreateParams CreateParams
     {
-        get { CreateParams parameters = base.CreateParams; parameters.Style &= ~WsVScroll; return parameters; }
+        get
+        {
+            CreateParams parameters = base.CreateParams;
+            parameters.Style &= ~WsVScroll;
+            return parameters;
+        }
     }
 
     /// <summary>Updates rows without losing the selected incident's identity.</summary>
@@ -389,10 +403,19 @@ internal sealed class IncidentList : ListBox
         OpenIncident?.Invoke((ServiceMessage)Items[index]);
     }
 
-    /// <summary>Scrolls retained incidents without a native light scrollbar.</summary>
+    /// <summary>Scrolls without the hidden native scrollbar, honoring system line counts and partial wheel deltas.</summary>
     protected override void OnMouseWheel(MouseEventArgs e)
     {
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
         base.OnMouseWheel(e);
+        _wheelDelta += e.Delta;
+        int notches = Math.DivRem(_wheelDelta, SystemInformation.MouseWheelScrollDelta, out _wheelDelta);
+        int lines = SystemInformation.MouseWheelScrollLines;
+        if (notches == 0 || lines == 0 || Items.Count == 0) return;
+        int next = Math.Clamp(TopIndex - notches * (lines < 0 ? Capacity : lines), 0, Math.Max(0, Items.Count - Capacity));
+        if (next == TopIndex) return;
+        TopIndex = next;
+        _hoverIndex = -1;
         Invalidate();
     }
 
