@@ -30,6 +30,7 @@ rc /nologo /fo obj\hotspotd.res service\hotspotd.rc || exit /b 1
 cl %CXXFLAGS% obj\main.obj %OBJS% obj\hotspotd.res %LIBS% /Fdobj\ /Febin\hotspotd.exe %LDFLAGS% || exit /b 1
 
 dotnet publish tray\HotspotTray.csproj -c Release -o bin --nologo -v quiet || exit /b 1
+dotnet run --project tests\tray\HotspotTray.Tests.csproj -c Release --no-launch-profile || exit /b 1
 
 echo.
 echo Build OK: bin\hotspotd.exe, bin\HotspotTray.exe

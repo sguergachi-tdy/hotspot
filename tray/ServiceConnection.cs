@@ -41,18 +41,25 @@ internal sealed class ServiceConnection : IDisposable
         _ = Task.Run(RunAsync);
     }
 
-    /// <summary>Sends a command line to the service; silently dropped while disconnected.</summary>
-    public void Send(string command)
+    /// <summary>Sends a command line; returns false and logs if disconnected or the write fails.</summary>
+    public bool Send(string command)
     {
         lock (_writeGate)
         {
             try
             {
-                _writer?.WriteLine(command);
+                if (_writer is null)
+                {
+                    TrayLog.Write($"command not sent (disconnected): {command}");
+                    return false;
+                }
+                _writer.WriteLine(command);
+                return true;
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
-                // The read loop notices the broken pipe and reconnects.
+                TrayLog.Write($"command failed: {command}: {e.Message}");
+                return false; // The read loop notices the broken pipe and reconnects.
             }
         }
     }

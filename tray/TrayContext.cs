@@ -24,6 +24,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem[] _modeItems;
     private ServiceMessage? _lastSample;
     private bool _connected;
+    private bool _capturePending;
     private DateTime _lastBalloon = DateTime.MinValue;
     private TimelineForm? _timeline;
 
@@ -97,6 +98,12 @@ internal sealed class TrayContext : ApplicationContext
             _incidents.AddFirst(message);
             if (_incidents.Count > MaxIncidents) _incidents.RemoveLast();
             MaybeNotify(message);
+            if (_capturePending && message.Marked)
+            {
+                _capturePending = false;
+                if (!string.IsNullOrEmpty(message.Timeline)) ShowTimeline(message);
+                else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Could not save the incident timeline.", ToolTipIcon.Warning);
+            }
         }
         Refresh();
     }
@@ -107,7 +114,13 @@ internal sealed class TrayContext : ApplicationContext
         if (_connected == connected) return;
         _connected = connected;
         if (connected) _collector.OnConnected();
-        if (!connected) _lastSample = null;
+        if (!connected)
+        {
+            _lastSample = null;
+            if (_capturePending)
+                _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector disconnected before capture completed. Try Capture now again.", ToolTipIcon.Warning);
+            _capturePending = false;
+        }
         else _incidents.Clear();  // the service resends its backlog on connect
         Refresh();
     }
@@ -152,7 +165,7 @@ internal sealed class TrayContext : ApplicationContext
         _flyout.ShowNear(Cursor.Position);
     }
 
-    /// <summary>Marks "lag now" on the collector: it becomes an incident with a timeline (plus a WPR capture when usable).</summary>
+    /// <summary>Requests a marked incident and opens its timeline once saved (plus WPR when usable).</summary>
     private void CaptureNow()
     {
         if (!_connected)
@@ -160,8 +173,17 @@ internal sealed class TrayContext : ApplicationContext
             _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector not running; cannot capture.", ToolTipIcon.Info);
             return;
         }
-        _connection.Send("capture");
-        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Marked. It will appear in Recent incidents.", ToolTipIcon.Info);
+        // Backlog incidents precede the first sample, so do not arm auto-open until they are drained.
+        if (_lastSample is null)
+        {
+            _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Waiting for collector data; try Capture now again shortly.", ToolTipIcon.Info);
+            return;
+        }
+        if (_capturePending) return; // The collector coalesces requests until its next tick.
+        _capturePending = _connection.Send("capture");
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _capturePending
+            ? "Capture requested. The incident viewer will open when saved."
+            : "Could not request capture. Try Capture now again.", _capturePending ? ToolTipIcon.Info : ToolTipIcon.Warning);
     }
 
     /// <summary>Opens the timeline window for <paramref name="incident"/>, replacing any open one.</summary>

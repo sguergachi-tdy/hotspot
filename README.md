@@ -23,7 +23,10 @@ Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident
 `captures\incident-<start>-<end>.jsonl` (newest 50 kept). Click an incident in the flyout to see it:
 a per-second verdict strip, small multiples of wake delay, CPU, DPC/ISR, memory, hard faults and
 disk latency, and the processes that were hot. If you feel lag the detector missed, press
-**Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline.
+**Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline,
+and the incident viewer opens automatically once it is saved. Automatic incidents and recent
+incidents replayed on reconnect do not open the viewer. If the collector is still loading or
+disconnects before completion, wait for it to reconnect and try **Capture now** again.
 With admin, the **adaptive deep capture** also arms WPR in memory-only circular mode and saves an
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
@@ -36,7 +39,8 @@ Needs MSVC x64 build tools (VS 2019+) and the .NET 9 SDK.
 build.cmd
 ```
 
-This builds `bin\hotspotd.exe`, runs the unit tests (`bin\hotspot_tests.exe`), and publishes `bin\HotspotTray.exe`.
+This builds `bin\hotspotd.exe`, runs the collector unit tests (`bin\hotspot_tests.exe`), publishes
+`bin\HotspotTray.exe`, and runs the tray capture-lifecycle tests (which briefly open test viewers).
 
 ## Run (no admin needed)
 
