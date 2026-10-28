@@ -47,7 +47,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
   apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
-  collapse instead of leaving gaps.
+  collapse instead of leaving gaps. The popup's height fits the Live content, ending one margin below
+  the last line; when a line appears or disappears it grows or shrinks away from the taskbar.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.

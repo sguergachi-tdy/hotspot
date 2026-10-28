@@ -95,6 +95,7 @@ internal static class TrayTests
         using var historyHost = new FlyoutForm();
         var history = (IncidentHistoryView)Get(historyHost, "_history")!;
         historyHost.IncidentClicked += i => opened = i;
+        historyHost.UpdateContent(true, first, [incident], []);
         historyHost.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         IntPtr popupHandle = historyHost.Handle;
         Rectangle popupBounds = historyHost.Bounds;
@@ -204,7 +205,10 @@ internal static class TrayTests
         Check(!Descendants(flyout).Any(c => c is TabControl or ListView), "live popup has no tabs or telemetry grid");
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var recentList = (IncidentList)Get(flyout, "_recent")!;
-        Check(recentList.Height >= recentList.ItemHeight, "compact popup shows the whole recent incident row without clipping");
+        Check(recentList.Height >= recentList.RowTextHeight, "compact popup shows the whole recent incident row without clipping");
+        Check(recentList.Height == recentList.RowTextHeight && ((Label)Get(flyout, "_status")!).Visible == false &&
+            flyout.PointToClient(recentList.PointToScreen(new Point(0, recentList.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
+            "the popup fits its content: the last incident row ends one margin above the bottom edge, with no reserved space");
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
         Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
             "the recent incident is labeled as history, directly above its row");
@@ -217,6 +221,14 @@ internal static class TrayTests
         flyout.ShowNear(new Point(trayArea.Left + trayArea.Width / 2, trayArea.Top));
         Check(flyout.Bottom == trayArea.Bottom - trayGap && flyout.Right == trayArea.Right - trayGap,
             "hotkey or menu invocation away from the taskbar still docks above the tray");
+        int fittedHeight = flyout.Height;
+        var statusLine = (Label)Get(flyout, "_status")!;
+        flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
+        Check(statusLine.Visible && flyout.Height == fittedHeight + statusLine.Height && flyout.Bottom == trayArea.Bottom - trayGap,
+            "a status line grows the popup upward by exactly its own height, keeping it docked above the taskbar");
+        flyout.UpdateContent(true, first, [incident], []);
+        Check(!statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap,
+            "clearing the status shrinks the popup back without leaving empty space");
         CheckDarkWindow(flyout);
         var liveTab = (RadioButton)Get(flyout, "_liveTab")!;
         var historyTab = (RadioButton)Get(flyout, "_historyTab")!;
@@ -291,7 +303,7 @@ internal static class TrayTests
             capture.ClientSize.Width >= TextRenderer.MeasureText(capture.Text.Replace("&", ""), capture.Font).Width + capture.Padding.Horizontal,
             "navigation and the complete Capture now label fit at the minimum popup width");
         SaveScreenshot(flyout, screenshots, "live-small.png");
-        Check(recentList.Height >= recentList.ItemHeight, "the minimum popup size still shows the whole recent incident row");
+        Check(recentList.Height >= recentList.RowTextHeight, "the minimum popup size still shows the whole recent incident row");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
         using (var disabled = new Bitmap(capture.Width, capture.Height))

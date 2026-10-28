@@ -15,7 +15,12 @@ internal sealed class FlyoutForm : DarkWindow
         Dock = DockStyle.Top, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
         Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
     };
-    private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
+    private readonly Label _status = new DarkLabel
+    {
+        Dock = DockStyle.Bottom, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
+        AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
+    };
+    private readonly TableLayoutPanel _navigation;
     private readonly Button _capture;
     private readonly Button _pin;
     private readonly List<ServiceMessage> _samples = [];
@@ -32,12 +37,12 @@ internal sealed class FlyoutForm : DarkWindow
     /// <summary>Raised by history's saved-files action.</summary>
     public event Action? CapturesFolderRequested;
 
-    /// <summary>Tall enough for the largest Live state (two-line evidence, last incident, and a status line) without clipping.</summary>
+    /// <summary>Starts at a typical Live height; <see cref="FitToContent"/> then sizes it to what is actually shown.</summary>
     public FlyoutForm() : base("hotspot", new Size(480, 496))
     {
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        MinimumSize = new Size(432, 496);
+        MinimumSize = new Size(432, 256);
         _pin = AddTitleAction(DarkUi.PinIcon, "Keep on top", TogglePin);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
@@ -57,16 +62,16 @@ internal sealed class FlyoutForm : DarkWindow
         _historyTab.CheckedChanged += (_, _) => ShowPage(_historyTab.Checked);
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
         tabs.Controls.AddRange([_liveTab, _historyTab]);
-        var navigation = new TableLayoutPanel
+        _navigation = new TableLayoutPanel
         {
             Dock = DockStyle.Top, Height = 32 + DarkUi.SectionGap + DarkUi.Grid, ColumnCount = 2, RowCount = 1,
             // The tab underline is ink at the box edge, unlike text lines with built-in leading; one extra grid step evens the section gap.
             Padding = new Padding(0, 0, 0, DarkUi.SectionGap + DarkUi.Grid)
         };
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navigation.Controls.Add(tabs, 0, 0);
-        navigation.Controls.Add(_capture, 1, 0);
+        _navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _navigation.Controls.Add(tabs, 0, 0);
+        _navigation.Controls.Add(_capture, 1, 0);
         _recentHeading.Font = _meta;
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
@@ -76,11 +81,13 @@ internal sealed class FlyoutForm : DarkWindow
         _live.Controls.Add(_status);
         Controls.Add(_history);
         Controls.Add(_live);
-        Controls.Add(navigation);
+        Controls.Add(_navigation);
         _recent.OpenIncident += OpenIncident;
         Deactivate += (_, _) => { if (!TopMost) Hide(); };
         ShowPage(history: false);
         ResumeLayout(performLayout: true);
+        // Evidence rewraps when the width changes, so the height follows it.
+        _diagnosis.SizeChanged += (_, _) => FitToContent();
     }
 
     /// <summary>Preserves sample history and focus while making stale, disconnected, and pending states explicit.</summary>
@@ -95,6 +102,7 @@ internal sealed class FlyoutForm : DarkWindow
         if (ready && hung.Count > 0)
             _status.Text = $"Not responding: {hung[0].Process} / {hung[0].Duration.TotalSeconds:0}s";
         else _status.Text = captureStatus;
+        if (_status.Visible != _status.Text.Length > 0) _status.Visible = _status.Text.Length > 0;
         if (ready && sample is not null) RecordSample(sample);
         IReadOnlyList<ServiceMessage> visible = ready ? _samples : [];
         _wake.UpdateSignal(visible, SignalMetric.AppWake);
@@ -104,6 +112,25 @@ internal sealed class FlyoutForm : DarkWindow
         if (_recentHeading.Visible != hasRecent) _recentHeading.Visible = hasRecent;
         _history.UpdateIncidents(incidents);
         _history.UpdateCaptureState(connected && sample is not null, captureStatus);
+        FitToContent();
+    }
+
+    /// <summary>Sizes the popup to the Live page's shown content, so it ends one margin below its last line instead of
+    /// reserving space for lines that are not there. The taskbar-side edge stays put; History shares the height, so switching pages never resizes.</summary>
+    private void FitToContent()
+    {
+        // Text, not visibility, decides: child Visible reads false while History hides the Live page.
+        int height = Padding.Vertical + _navigation.Height + _diagnosis.Height + _wake.Height + _resource.Height
+            + (_recent.Items.Count > 0 ? _recentHeading.Height + _recent.RowTextHeight : 0)
+            + (_status.Text.Length > 0 ? _status.Height : 0);
+        Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
+        height = Math.Min(height, area.Height);
+        if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
+        int top = Top, bottom = Bottom;
+        MinimumSize = new Size(MinimumSize.Width, height);
+        MaximumSize = new Size(area.Width, height);
+        bool taskbarAbove = _screen is not null && area.Top > _screen.Bounds.Top;
+        Bounds = new Rectangle(Left, taskbarAbove ? top : bottom - height, Width, height);
     }
 
     /// <summary>Changes only the popup's content, preserving the same handle, position, and dimensions.</summary>
@@ -155,6 +182,7 @@ internal sealed class FlyoutForm : DarkWindow
     {
         PerformAutoScale();
         _screen = TaskbarScreen(anchor);
+        FitToContent();
         // Docking while hidden is free; if the target monitor's DPI differs, the rescale and re-dock happen while still cloaked.
         if (!Visible) Bounds = DockedBounds(_screen);
         Show();
@@ -167,6 +195,7 @@ internal sealed class FlyoutForm : DarkWindow
         if (_screen is null) return;
         Rectangle area = _screen.WorkingArea;
         MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+        FitToContent();
         Rectangle docked = DockedBounds(_screen);
         if (Bounds != docked) Bounds = docked;
     }

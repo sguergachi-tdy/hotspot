@@ -432,6 +432,8 @@ internal sealed class IncidentList : ListBox
     public int Count => Items.Count;
     /// <summary>Selected incident, preserved across live updates.</summary>
     public ServiceMessage? Selected => SelectedItem as ServiceMessage;
+    /// <summary>Height of one row's two text lines, without the gap that separates it from a following row.</summary>
+    public int RowTextHeight => Scale(2 * LineHeight);
 
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
     public IncidentList()
