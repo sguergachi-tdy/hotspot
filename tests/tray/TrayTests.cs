@@ -205,6 +205,9 @@ internal static class TrayTests
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var recentList = (IncidentList)Get(flyout, "_recent")!;
         Check(recentList.Height >= flyout.Font.Height * 2, "compact popup has space for a readable recent incident");
+        var recentHeading = (Label)Get(flyout, "_recentHeading")!;
+        Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
+            "the recent incident is labeled as history, directly above its row");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;
         int trayGap = DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi);

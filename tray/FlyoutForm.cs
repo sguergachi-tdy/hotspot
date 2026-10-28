@@ -9,6 +9,11 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly Sparkline _wake = new() { Dock = DockStyle.Top };
     private readonly Sparkline _resource = new() { Dock = DockStyle.Top };
     private readonly IncidentList _recent = new() { Dock = DockStyle.Fill };
+    private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly Label _recentHeading = new DarkLabel
+    {
+        Dock = DockStyle.Top, Height = 32, Padding = new Padding(0, 16, 0, 0), Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
+    };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Button _capture;
     private readonly List<ServiceMessage> _samples = [];
@@ -58,7 +63,9 @@ internal sealed class FlyoutForm : DarkWindow
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         navigation.Controls.Add(tabs, 0, 0);
         navigation.Controls.Add(_capture, 1, 0);
+        _recentHeading.Font = _meta;
         _live.Controls.Add(_recent);
+        _live.Controls.Add(_recentHeading);
         _live.Controls.Add(_resource);
         _live.Controls.Add(_wake);
         _live.Controls.Add(_diagnosis);
@@ -89,6 +96,8 @@ internal sealed class FlyoutForm : DarkWindow
         _wake.UpdateSignal(visible, SignalMetric.AppWake);
         _resource.UpdateSignal(visible, sample is null ? SignalMetric.Cpu : IncidentPresentation.Resource(sample));
         _recent.SetItems(incidents.Take(1));
+        bool hasRecent = _recent.Items.Count > 0;
+        if (_recentHeading.Visible != hasRecent) _recentHeading.Visible = hasRecent;
         _history.UpdateIncidents(incidents);
         _history.UpdateCaptureState(connected && sample is not null, captureStatus);
     }
@@ -171,5 +180,12 @@ internal sealed class FlyoutForm : DarkWindow
     {
         if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
         base.OnFormClosing(e);
+    }
+
+    /// <summary>Releases the heading font owned by this popup.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _meta.Dispose();
     }
 }
