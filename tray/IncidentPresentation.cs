@@ -9,7 +9,8 @@ internal static class IncidentPresentation
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
     public static string Who(ServiceMessage message) => Cause(message) is { } finding
-        ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system" ? "System" : finding.Culprit
+        ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
+            ? finding.BlamesProcess ? "Process not identified" : "Cause not identified" : finding.Culprit
         : message.Stall ? "Unknown cause" : "No bottleneck detected";
 
     /// <summary>Names the mechanism, not the top process's activity.</summary>
