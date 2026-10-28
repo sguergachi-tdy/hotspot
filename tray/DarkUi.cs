@@ -15,6 +15,8 @@ internal static class DarkUi
     public const float MetaPt = 9;
     public const string CloseIcon = "\uE8BB";
     public const string SearchIcon = "\uE721";
+    public const string PinIcon = "\uE718";
+    public const string PinnedIcon = "\uE842";
     public static readonly Color Background = Color.FromArgb(20, 22, 25);
     public static readonly Color Surface = Color.FromArgb(29, 32, 37);
     public static readonly Color Border = Color.FromArgb(48, 53, 61);
@@ -240,7 +242,9 @@ internal class DarkWindow : Form
     private const int DwmwaTransitionsForceDisabled = 3;
     private const uint RdwInvalidate = 0x0001, RdwErase = 0x0004, RdwAllChildren = 0x0080, RdwUpdateNow = 0x0100;
     private const int DwmwaCloak = 13;
-    private readonly Button _close;
+    private const int TitleActionSize = 32;
+    /// <summary>Title-bar icon actions, right to left; Close is always first.</summary>
+    private readonly List<Button> _titleActions = [];
     private readonly Font _mono;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Font _iconFont = DarkUi.IconFont();
@@ -262,18 +266,33 @@ internal class DarkWindow : Form
         MinimumSize = new Size(384, 256);
         Padding = new Padding(24, 48, 24, 16);
         DoubleBuffered = true;
-        _close = DarkUi.Action(DarkUi.CloseIcon, Close);
-        _close.Font = _iconFont;
-        _close.Padding = Padding.Empty;
-        _close.FlatAppearance.BorderSize = 0;
-        _close.AccessibleName = "Close";
-        _close.AutoSize = false;
-        _close.Size = new Size(32, 32);
-        _close.TabStop = true;
-        _close.TabIndex = int.MaxValue;
-        Controls.Add(_close);
+        AddTitleAction(DarkUi.CloseIcon, "Close", Close);
         // Derived windows resume only after their content exists, so DPI scaling happens once for the complete grid.
     }
+
+    /// <summary>Adds a borderless icon action to the title bar, left of the existing ones, and last in tab order after content.</summary>
+    protected Button AddTitleAction(string icon, string name, Action click)
+    {
+        Button action = DarkUi.Action(icon, click);
+        action.Font = _iconFont;
+        action.Padding = Padding.Empty;
+        action.FlatAppearance.BorderSize = 0;
+        action.AccessibleName = name;
+        action.AutoSize = false;
+        action.Size = new Size(TitleActionSize, TitleActionSize);
+        action.TabStop = true;
+        // Later actions sit further left, so they come earlier in tab order, matching reading order.
+        action.TabIndex = int.MaxValue - _titleActions.Count;
+        _titleActions.Add(action);
+        Controls.Add(action);
+        return action;
+    }
+
+    /// <summary>Right edge of the title-bar action at a position counted from the right.</summary>
+    private int TitleActionRight(int index) => Width - Px(16) - index * Px(DarkUi.Grid + TitleActionSize);
+
+    /// <summary>Left edge of the title-bar actions; the title and the drag area end here.</summary>
+    private int TitleActionsLeft => TitleActionRight(_titleActions.Count - 1) - Px(TitleActionSize);
 
     /// <summary>Converts logical pixels consistently for custom layout.</summary>
     protected int Px(int value) => DarkUi.Scale(value, DeviceDpi);
@@ -316,13 +335,15 @@ internal class DarkWindow : Form
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool RedrawWindow(IntPtr window, IntPtr update, IntPtr region, uint flags);
 
-    /// <summary>Positions the only window-chrome control above the content.</summary>
+    /// <summary>Positions the title-bar actions right to left, one grid step apart, above the content.</summary>
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
-        if (_close is null) return;
-        _close.Bounds = new Rectangle(Width - Px(48), Px(8), Px(32), Px(32));
-        _close.BringToFront();
+        for (int i = 0; i < _titleActions.Count; i++)
+        {
+            _titleActions[i].Bounds = new Rectangle(TitleActionRight(i) - Px(TitleActionSize), Px(8), Px(TitleActionSize), Px(TitleActionSize));
+            _titleActions[i].BringToFront();
+        }
     }
 
     /// <summary>Paints a subtle perimeter and one compact draggable title.</summary>
@@ -331,7 +352,7 @@ internal class DarkWindow : Form
         base.OnPaint(e);
         using var border = new Pen(DarkUi.Border);
         e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
-        DarkUi.Write(e.Graphics, Text, _meta, new Rectangle(Px(24), Px(8), Width - Px(96), Px(32)), DarkUi.Muted);
+        DarkUi.Write(e.Graphics, Text, _meta, new Rectangle(Px(24), Px(8), Math.Max(0, TitleActionsLeft - Px(24 + DarkUi.Grid)), Px(32)), DarkUi.Muted);
     }
 
     /// <summary>Supports moving and resizing without adding the Windows nonclient frame.</summary>
@@ -347,7 +368,7 @@ internal class DarkWindow : Form
         int hit = top && left ? HtTopLeft : top && right ? HtTopRight
             : bottom && left ? HtBottomLeft : bottom && right ? HtBottomRight
             : left ? HtLeft : right ? HtRight : top ? HtTop : bottom ? HtBottom
-            : p.Y < Padding.Top && p.X < Width - Px(48) ? HtCaption : 1;
+            : p.Y < Padding.Top && p.X < TitleActionsLeft ? HtCaption : 1;
         m.Result = (IntPtr)hit;
     }
 

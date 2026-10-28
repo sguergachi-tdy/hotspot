@@ -266,6 +266,20 @@ internal static class TrayTests
             diagnosisView.Height == diagnosisView.Padding.Vertical + diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Sum(l => l.Height),
             "diagnosis collapses empty lines, so the gap to the graphs is always one section gap");
         SaveScreenshot(flyout, screenshots, "live-status.png");
+        var pin = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Keep on top");
+        var closeAction = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Close");
+        Check(pin.Text == DarkUi.PinIcon && pin.Top == closeAction.Top && pin.Size == closeAction.Size &&
+            closeAction.Left - pin.Right == DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi) && pin.TabIndex < closeAction.TabIndex,
+            "pin is a Segoe icon action one grid step left of Close, aligned with it and before it in tab order");
+        pin.PerformClick();
+        typeof(Form).GetMethod("OnDeactivate", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(flyout, [EventArgs.Empty]);
+        Check(flyout.TopMost && flyout.Visible && pin.Text == DarkUi.PinnedIcon && pin.ForeColor == DarkUi.Accent &&
+            pin.AccessibleName == "Unpin" && flyout.Text.Contains("pinned"),
+            "a pinned popup stays on top and open when focus leaves, and says it is pinned");
+        SaveScreenshot(flyout, screenshots, "live-pinned.png");
+        pin.PerformClick();
+        Check(!flyout.TopMost && pin.Text == DarkUi.PinIcon && pin.AccessibleName == "Keep on top" && flyout.Text == "hotspot",
+            "unpinning restores the transient popup");
         flyout.Size = flyout.MinimumSize;
         Application.DoEvents();
         Check(capture.Parent!.ClientRectangle.Contains(capture.Bounds) &&
@@ -383,7 +397,7 @@ internal static class TrayTests
         Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
             b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
             "action labels are fully visible after DPI scaling");
-        Check(Descendants(form).OfType<Button>().Where(b => b.AccessibleName != "Close").All(b => b.FlatAppearance.BorderSize > 0),
+        Check(Descendants(form).OfType<Button>().Where(b => b.Font.Name is not ("Segoe Fluent Icons" or "Segoe MDL2 Assets")).All(b => b.FlatAppearance.BorderSize > 0),
             "every text action is an outlined button, distinct from underlined tabs");
         foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))
             Check(form.PointToClient(first.PointToScreen(Point.Empty)).X == form.Padding.Left,

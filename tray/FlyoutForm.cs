@@ -17,6 +17,7 @@ internal sealed class FlyoutForm : DarkWindow
     };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Button _capture;
+    private readonly Button _pin;
     private readonly List<ServiceMessage> _samples = [];
     private readonly Panel _live = new() { Dock = DockStyle.Fill };
     private readonly IncidentHistoryView _history;
@@ -37,6 +38,7 @@ internal sealed class FlyoutForm : DarkWindow
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         MinimumSize = new Size(432, 496);
+        _pin = AddTitleAction(DarkUi.PinIcon, "Keep on top", TogglePin);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
         _capture.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -76,7 +78,7 @@ internal sealed class FlyoutForm : DarkWindow
         Controls.Add(_live);
         Controls.Add(navigation);
         _recent.OpenIncident += OpenIncident;
-        Deactivate += (_, _) => Hide();
+        Deactivate += (_, _) => { if (!TopMost) Hide(); };
         ShowPage(history: false);
         ResumeLayout(performLayout: true);
     }
@@ -121,11 +123,22 @@ internal sealed class FlyoutForm : DarkWindow
         if (history) _history.FocusSearch();
     }
 
-    /// <summary>Only choosing an actual incident opens its report; switching to history never opens a form.</summary>
+    /// <summary>Only choosing an actual incident opens its report; switching to history never opens a form. A pinned popup stays open beside it.</summary>
     private void OpenIncident(ServiceMessage incident)
     {
-        Hide();
+        if (!TopMost) Hide();
         IncidentClicked?.Invoke(incident);
+    }
+
+    /// <summary>Pinning keeps the popup above other windows and open when focus moves elsewhere; the filled accent pin and title say so.</summary>
+    private void TogglePin()
+    {
+        TopMost = !TopMost;
+        _pin.Text = TopMost ? DarkUi.PinnedIcon : DarkUi.PinIcon;
+        _pin.ForeColor = TopMost ? DarkUi.Accent : DarkUi.Text;
+        _pin.AccessibleName = TopMost ? "Unpin" : "Keep on top";
+        Text = TopMost ? "hotspot / pinned on top" : "hotspot";
+        Invalidate();
     }
 
     /// <summary>Retains the last minute while the popup is hidden, not just while the user is watching it.</summary>

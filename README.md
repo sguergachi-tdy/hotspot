@@ -41,6 +41,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   next step, last-minute sparklines, and the **Last incident** (click it to open its report). The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History** are underlined page selectors.
+  The pin beside Close keeps the popup on top of other windows and open when you click elsewhere,
+  including while an incident report is open; the pin fills in accent and the title reads "pinned on top". Click it again to unpin.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
   apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
