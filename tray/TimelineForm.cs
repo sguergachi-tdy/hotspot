@@ -1,102 +1,68 @@
 namespace Hotspot.Tray;
 
-/// <summary>Incident details: explicit suspected causes, an accessible text equivalent, and scrollable timeline evidence.</summary>
-internal sealed class TimelineForm : Form
+/// <summary>A dark incident report: one diagnosis above aligned small multiples, with detail on inspection.</summary>
+internal sealed class TimelineForm : DarkWindow
 {
-    private const double BytesPerMb = 1024.0 * 1024.0;
     private readonly ServiceMessage _incident;
     private readonly TimelineChart _chart;
-    private readonly TextBox _evidence = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Suspected bottlenecks and measurements" };
-    private readonly Label _scope = new() { Dock = DockStyle.Top, Height = 28, AutoEllipsis = true };
+    private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
+    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
 
-    /// <summary>Raised by the persistent history action.</summary>
+    /// <summary>Raised by the report's history action.</summary>
     public event Action? HistoryRequested;
-    /// <summary>Raised by the unavailable-file recovery action.</summary>
+    /// <summary>Raised by the file-recovery action.</summary>
     public event Action? CapturesFolderRequested;
 
-    /// <summary>Builds native actions and evidence around the existing small-multiple diagnostic chart.</summary>
+    /// <summary>Keeps the useful incident graphs, removes the Windows frame and verbose duplicated evidence.</summary>
     public TimelineForm(ServiceMessage incident)
+        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 576))
     {
         _incident = incident;
-        Text = $"Hotspot incident {IncidentPresentation.When(incident.Start)}";
-        Font = new Font("Segoe UI", 10);
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(1000, 850);
-        MinimumSize = new Size(740, 450);
-        Size = new Size(Math.Min(Width, Screen.PrimaryScreen!.WorkingArea.Width), Math.Min(Height, Screen.PrimaryScreen.WorkingArea.Height));
-        _chart = new TimelineChart(incident) { Dock = DockStyle.Top };
-        var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, AccessibleName = "Scrollable incident timeline" };
-        viewport.Controls.Add(_chart);
-        var evidencePanel = new Panel { Dock = DockStyle.Top, Height = 170, Padding = new Padding(12, 4, 12, 8) };
-        evidencePanel.Controls.Add(_evidence);
-        evidencePanel.Controls.Add(_scope);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8) };
-        var history = new Button { Text = "Incident &history...", AutoSize = true };
-        var peaks = new Button { Text = "Show saved &peaks", AutoSize = true };
-        var copy = new Button { Text = "&Copy report", AutoSize = true };
-        var folder = new Button { Text = "Captures &folder", AutoSize = true };
-        actions.Controls.AddRange([history, peaks, copy, folder]);
-        var title = new Label
-        {
-            Text = $"{IncidentPresentation.Kind(incident)} | {IncidentPresentation.Verdict(incident)} | {IncidentPresentation.Duration(incident)}",
-            Dock = DockStyle.Top, Height = 34, Padding = new Padding(12, 6, 12, 0), AutoEllipsis = true
-        };
-        Controls.Add(viewport);
-        Controls.Add(evidencePanel);
-        Controls.Add(title);
+        MinimumSize = new Size(680, 544);
+        _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
+        actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
+        actions.Controls.Add(DarkUi.Action("&Peaks", _chart.ShowPeaks));
+        actions.Controls.Add(DarkUi.Action("&Copy report", CopyReport));
+        actions.Controls.Add(DarkUi.Action("&Files", () => CapturesFolderRequested?.Invoke()));
+        Controls.Add(_chart);
+        Controls.Add(_diagnosis);
+        Controls.Add(_status);
         Controls.Add(actions);
-        history.Click += (_, _) => HistoryRequested?.Invoke();
-        peaks.Click += (_, _) => _chart.ShowPeaks();
-        copy.Click += (_, _) => CopyReport();
-        folder.Click += (_, _) => CapturesFolderRequested?.Invoke();
         _chart.SelectionChanged += UpdateEvidence;
         UpdateEvidence();
+        ResumeLayout(performLayout: true);
     }
 
-    /// <summary>Fits the post-scaling window to its monitor while leaving the full chart scrollable.</summary>
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        Rectangle area = Screen.FromControl(this).WorkingArea;
-        MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
-        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-        Location = new Point(Math.Clamp(Left, area.Left, area.Right - Width), Math.Clamp(Top, area.Top, area.Bottom - Height));
-    }
-
-    /// <summary>Keeps the selected second's diagnosis and values together, separate from independent peaks.</summary>
+    /// <summary>The diagnosis follows the selected second instead of pairing a current actor with unrelated peaks.</summary>
     private void UpdateEvidence()
     {
-        ServiceMessage? selected = _chart.SelectedSample;
-        _scope.Text = selected is null ? "Suspected bottlenecks - incident overview" : $"Suspected bottlenecks - selected second {IncidentPresentation.When(selected.Time)}";
-        _evidence.Text = selected is null
-            ? $"{_incident.Summary}\r\n\r\n{IncidentPresentation.Evidence(_incident)}\r\n\r\nTimeline: {_incident.Timeline}"
-            : $"{selected.Summary}\r\n\r\n{IncidentPresentation.Evidence(selected)}\r\n\r\n{IncidentPresentation.Signals(selected)}\r\n\r\n" +
-              "Processes observed (not necessarily causes):\r\n" +
-              string.Join("\r\n", selected.TopCpu.Concat(selected.TopHardFaults).Concat(selected.TopIo).Concat(selected.TopMemory)
-                  .DistinctBy(p => p.Pid)
-                  .Select(p => $"{p.Name} (PID {p.Pid}): CPU {p.Cpu:0.0}%; faults {p.HardFaults:0}/s; I/O {p.IoBytes / BytesPerMb:0.0} MB/s; private {p.PrivateBytes / BytesPerMb:0} MB"));
+        _diagnosis.ShowDiagnosis(_chart.SelectedSample ?? _incident);
+        _status.Text = _chart.Error is null ? "" : "Summary retained / open Files for saved captures";
     }
 
-    /// <summary>Copies the evidence currently under inspection for later comparison or a support report.</summary>
+    /// <summary>Preserves all findings and observed processes for sharing without putting the dump on screen.</summary>
     private void CopyReport()
     {
+        ServiceMessage current = _chart.SelectedSample ?? _incident;
+        string scope = _chart.SelectedSample is null ? "Incident overview" : $"Selected second {IncidentPresentation.When(current.Time)}";
+        string findings = current.Findings.Count > 0
+            ? string.Join("\r\n", current.Findings.Select(f => $"{f.Culprit}: {f.Detail}"))
+            : IncidentPresentation.Evidence(current);
+        string signals = _chart.SelectedSample is null
+            ? $"Peak app wake: {_incident.PeakNormalLateMs:0} ms; critical wake: {_incident.PeakRtLateMs:0.0} ms"
+            : $"CPU {current.Cpu:0}%; memory {current.MemoryLoad:0}%; paging {current.HardFaults:0}/s; " +
+              $"disk {(current.DiskLatencyMs < 0 ? "not measured" : $"{current.DiskLatencyMs:0} ms")}; core DPC/ISR {current.MaxCoreInterrupt:0}%";
         try
         {
-            Clipboard.SetText($"Hotspot - {IncidentPresentation.When(_incident.Start)}\r\n{_scope.Text}\r\n{_evidence.Text}");
+            Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
+                $"{scope}\r\nSuspected findings, not proof of cause:\r\n{findings}\r\n{signals}\r\nTimeline: {_incident.Timeline}");
+            _status.Text = "Report copied";
         }
         catch (System.Runtime.InteropServices.ExternalException e)
         {
             TrayLog.Write($"copy incident report failed: {e.Message}");
-            MessageBox.Show(this, "The clipboard is busy. Select the evidence text and copy it, or try again.", "Hotspot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _status.Text = "Clipboard busy / try Copy report again";
         }
-    }
-
-    /// <summary>Escape closes only this viewer; collection and history remain available.</summary>
-    protected override bool ProcessDialogKey(Keys keyData)
-    {
-        if (keyData == Keys.Escape) { Close(); return true; }
-        return base.ProcessDialogKey(keyData);
     }
 }

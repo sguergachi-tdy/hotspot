@@ -52,6 +52,7 @@ internal sealed class TrayContext : ApplicationContext
         var deepCapture = new ToolStripMenuItem("Deep capture");
         deepCapture.DropDownItems.AddRange(_modeItems);
 
+        _flyout = new FlyoutForm();
         var menu = new ContextMenuStrip();
         menu.Items.Add("Live status", null, (_, _) => ToggleFlyout());
         menu.Items.Add("Capture now (Ctrl+Alt+L)", null, (_, _) => CaptureNow());
@@ -65,11 +66,11 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(startAtSignIn);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        DarkUi.StyleMenu(menu, _flyout.Font);
 
         _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
 
-        _flyout = new FlyoutForm();
         _flyout.IncidentClicked += ShowTimeline;
         _flyout.CaptureRequested += CaptureNow;
         _flyout.HistoryRequested += ShowHistory;
@@ -108,6 +109,7 @@ internal sealed class TrayContext : ApplicationContext
         if (message.Type == "sample")
         {
             _lastSample = message;
+            _flyout.RecordSample(message);
         }
         else if (message.Type == "incident")
         {
@@ -129,8 +131,8 @@ internal sealed class TrayContext : ApplicationContext
             {
                 _capturePending = false;
                 _captureStatus = string.IsNullOrEmpty(message.Timeline)
-                    ? "The incident was recorded, but its timeline could not be saved. Check the captures folder and collector log."
-                    : $"Capture saved at {IncidentPresentation.When(message.End)}. Find it again in Incident history.";
+                    ? "Timeline not saved / check Files and collector log"
+                    : $"Saved {IncidentPresentation.When(message.End)}";
                 if (!string.IsNullOrEmpty(message.Timeline)) ShowTimeline(message);
                 else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, ToolTipIcon.Warning);
             }
@@ -149,7 +151,7 @@ internal sealed class TrayContext : ApplicationContext
             _lastSample = null;
             if (_capturePending)
             {
-                _captureStatus = "Collector disconnected before capture completed. After reconnecting, check Incident history or capture again.";
+                _captureStatus = "Capture interrupted / check History or retry";
                 _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector disconnected before capture completed. Try Capture now again.", ToolTipIcon.Warning);
             }
             _capturePending = false;
@@ -206,13 +208,13 @@ internal sealed class TrayContext : ApplicationContext
     {
         string status = CaptureStatus;
         if (_lastSample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastSample.Time > StaleSample.TotalMilliseconds)
-            status = "Measurements are delayed. Values below are the last received, not current. " + status;
+            status = "Data delayed / " + status;
         _flyout.UpdateContent(_connected, _lastSample, _incidents, _hungProbe.Current, _capturePending, status);
     }
 
     /// <summary>Explains delayed completion without falsely cancelling or submitting a duplicate capture.</summary>
     private string CaptureStatus => _capturePending && DateTime.UtcNow - _captureRequestedAt > CaptureDelayNotice
-        ? "Still waiting for the saved incident. The viewer will open when it arrives."
+        ? "Still saving / viewer opens when ready"
         : _captureStatus;
 
     /// <summary>Shows retained incidents without interrupting collection or replacing the current timeline.</summary>
@@ -238,14 +240,14 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (!_connected)
         {
-            _captureStatus = "Collector disconnected. Wait for reconnection before capturing.";
+            _captureStatus = "Disconnected / capture after reconnect";
             _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector not running; cannot capture.", ToolTipIcon.Info);
             return;
         }
         // Backlog incidents precede the first sample, so do not arm auto-open until they are drained.
         if (_lastSample is null)
         {
-            _captureStatus = "Loading incident history. Try Capture now when current measurements arrive.";
+            _captureStatus = "Loading / capture when live data arrives";
             _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Waiting for collector data; try Capture now again shortly.", ToolTipIcon.Info);
             return;
         }
@@ -253,8 +255,8 @@ internal sealed class TrayContext : ApplicationContext
         _capturePending = _connection.Send("capture");
         _captureRequestedAt = DateTime.UtcNow;
         _captureStatus = _capturePending
-            ? "Capture requested. The incident viewer will open when saved."
-            : "Could not request capture. Try Capture now again.";
+            ? "Saving / viewer opens when ready"
+            : "Capture failed / try again";
         _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, _capturePending ? ToolTipIcon.Info : ToolTipIcon.Warning);
         Refresh();
     }

@@ -28,7 +28,7 @@ internal static class TrayTests
         }
     }
 
-    /// <summary>Verifies native controls, filter semantics, missing data, and keyboard chart exploration.</summary>
+    /// <summary>Verifies the compact dark UI, honest evidence, accessible history, and synchronized chart inspection.</summary>
     private static void RunPresentationChecks(string timeline, string? screenshots)
     {
         long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 3000;
@@ -49,14 +49,19 @@ internal static class TrayTests
             Type = "incident", Start = start, End = start + 3000, Marked = true, Stall = true, Health = "bad",
             Timeline = timeline, Summary = "App wake delay with CPU pressure", Findings = first.Findings
         };
-        Check(IncidentHistoryForm.Matches(incident, "RENDER-worker", 1), "search includes finding names case-insensitively");
-        Check(!IncidentHistoryForm.Matches(incident, "absent", 0), "unmatched history search is empty");
-        Check(!IncidentHistoryForm.Matches(incident, "", 2), "automatic filter excludes manual capture");
-        Check(IncidentHistoryForm.Matches(incident, " ", 3), "stall filter includes marked stalls");
+        Check(IncidentHistoryForm.Matches(incident, "RENDER-worker"), "search includes finding names case-insensitively");
+        Check(!IncidentHistoryForm.Matches(incident, "absent"), "unmatched history search is empty");
+        Check(IncidentHistoryForm.Matches(incident, "cpu"), "search includes resource categories");
         Check(IncidentPresentation.Duration(incident) == "0:04", "duration includes the final sample");
-        Check(IncidentPresentation.Signals(first).Contains("not measured"), "missing disk data is not labeled healthy");
+        var disk = new ServiceMessage { DiskLatencyMs = -1, Findings = [new FindingRow { Category = "disk" }] };
+        Check(double.IsNaN(IncidentPresentation.Resource(disk).Value(disk)), "missing disk data is not labeled healthy");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
-        Check(IncidentPresentation.Evidence(incident).Contains("not proof"), "suspected causes remain qualified");
+        Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
+        Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
+        Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
+            "unknown finding does not implicate the System process");
+        Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "interrupts" }] }).Label == "Core interrupts",
+            "per-core interrupt load is not relabeled CPU saturation");
         Check(ServiceConnection.Parse("{\"type\":\"incident\",\"start\":999999999999999999,\"end\":999999999999999999}") is null,
             "corrupt timestamps in saved metadata cannot crash date formatting");
         Check(ServiceConnection.Parse("{\"type\":\"incident\",\"start\":2,\"end\":1}") is null, "reversed incident windows are rejected");
@@ -71,49 +76,161 @@ internal static class TrayTests
         Check(chart.SelectedSample?.Time == start + 3000, "End selects the last measured second");
         chart.ShowPeaks();
         Check(chart.SelectedSample is null, "show peaks clears pinned selection");
+        Check(SignalPlot.X(start + 1500, [first, last], new Rectangle(0, 0, 100, 30)) == 50, "timeline uses elapsed time");
+        Check(SignalPlot.ScaleTop([first, last], IncidentPresentation.Resource(first)) == 100, "CPU sparklines retain a stable percent scale");
+        using (var gap = new Bitmap(100, 30))
+        using (Graphics g = Graphics.FromImage(gap))
+        {
+            g.Clear(DarkUi.Background);
+            SignalPlot.Draw(g, [first, last], IncidentPresentation.Resource(first), new Rectangle(2, 2, 96, 26), 100, DarkUi.Accent);
+            Check(Enumerable.Range(10, 80).All(x => Enumerable.Range(0, 30).All(y => gap.GetPixel(x, y).ToArgb() == DarkUi.Background.ToArgb())),
+                "recording gaps have no invented connecting line anywhere between the real samples");
+        }
 
-        using var history = new IncidentHistoryForm(_ => { }, () => { }, () => { });
+        ServiceMessage? opened = null;
+        using var history = new IncidentHistoryForm(i => opened = i, () => { }, () => { });
         history.Show();
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
         var search = (TextBox)Get(history, "_search")!;
-        var list = (ListView)Get(history, "_list")!;
-        Check(list.Items.Count == 2 && list.SelectedItems.Count == 1, "history exposes all incidents with a native selection");
+        var list = (IncidentList)Get(history, "_list")!;
+        Check(list.Count == 2 && list.Selected is not null, "history exposes all incidents with a selection");
+        Check(list.AccessibilityObject.GetChildCount() == 2, "painted history exposes real accessible rows");
+        list.AccessibilityObject.GetChild(0)!.Select(AccessibleSelection.TakeSelection | AccessibleSelection.TakeFocus);
+        Key(list, Keys.Enter);
+        Check(ReferenceEquals(opened, incident), "accessible selection and Enter open the actual incident");
         search.Text = "render";
-        Check(list.Items.Count == 1, "search updates the visible native list");
+        Check(list.Count == 1, "search updates the visible list");
         search.Text = "no matching process";
-        Check(list.Items.Count == 0 && !((Button)Get(history, "_open")!).Enabled, "empty results disable open");
+        Check(list.Count == 0 && list.Selected is null, "empty results have no phantom selection");
         search.Clear();
-        list.Items[1].Selected = true;
+        Key(list, Keys.Down);
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
-        Check(list.SelectedItems[0].Text == IncidentPresentation.When(start - 5000), "history refresh preserves selection");
+        Check(list.Selected?.Start == start - 5000, "history refresh preserves selection");
+        Key(list, Keys.Enter);
+        Check(opened?.Start == start - 5000, "Enter opens the keyboard-selected row");
+        history.UpdateIncidents(Enumerable.Range(0, 50).Select(i => new ServiceMessage
+        {
+            Type = "incident", Start = start - i * 5000, End = start - i * 5000, Findings = first.Findings
+        }));
+        Key(list, Keys.End);
+        Check(list.Selected?.Start == start - 49 * 5000, "keyboard navigation reaches all 50 retained incidents");
+        Check(list.AccessibilityObject.GetChildCount() == 50, "all retained rows are accessible even when offscreen");
+        int selectedBeforeHover = list.SelectedIndex;
+        var hoverRow = new Point(12, 12);
+        Mouse(list, "OnMouseMove", hoverRow);
+        Check((int)Get(list, "_hoverIndex")! == list.IndexFromPoint(hoverRow) && list.SelectedIndex == selectedBeforeHover,
+            "row hover feedback is synchronous and never steals the keyboard selection");
+        Mouse(list, "OnMouseLeave", Point.Empty);
+        CheckDarkWindow(history);
         SaveScreenshot(history, screenshots, "incident-history.png");
         history.Close();
 
         using var flyout = new FlyoutForm();
+        for (int i = 0; i < 60; i++)
+            flyout.RecordSample(new ServiceMessage { Time = start - 60000 + i * 1000, Cpu = i < 35 ? 9 + i % 12 : 85 + i % 10, NormalLateMs = i < 35 ? 2 : 65 + i % 7 * 12 });
         flyout.UpdateContent(true, first, [incident], []);
-        Check(flyout.Controls.Count > 0, "live status exposes native accessible controls");
+        Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 60, "live trends collect while hidden and stay bounded to the last minute");
+        flyout.RecordSample(first);
+        Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 60, "duplicate samples never distort the sparkline time axis");
+        Check(!Descendants(flyout).Any(c => c is TabControl or ListView), "live popup has no tabs or telemetry grid");
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
-        var recentList = (ListView)Get(flyout, "_recent")!;
-        Check(recentList.ClientSize.Height >= recentList.Font.Height * 2 + SystemInformation.HorizontalScrollBarHeight,
-            "compact overview leaves room for the recent incident header and row");
+        var recentList = (IncidentList)Get(flyout, "_recent")!;
+        Check(recentList.Height >= flyout.Font.Height * 2, "compact popup has space for a readable recent incident");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
+        CheckDarkWindow(flyout);
+        Check(Descendants(flyout).OfType<Sparkline>().Count() == 2, "live view has inline wake and resource sparklines");
         SaveScreenshot(flyout, screenshots, "live-status.png");
+        flyout.UpdateContent(false, null, [incident], []);
+        Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
+        Check(Descendants(flyout).OfType<Sparkline>().All(s => s.AccessibleDescription == "Not measured"), "offline graphs do not show stale data as live");
+        SaveScreenshot(flyout, screenshots, "live-offline.png");
+        flyout.UpdateContent(true, new ServiceMessage { Time = start - 60000 }, [incident], []);
+        Check(((DiagnosisView)Get(flyout, "_diagnosis")!).AccessibleDescription!.Contains("delayed"), "stale data cannot appear healthy");
+        flyout.RecordSample(new ServiceMessage { Time = start + 120000 });
+        Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 1, "long reconnect gaps drop obsolete trend context");
         flyout.Hide();
+
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        File.WriteAllLines(timeline, Enumerable.Range(0, 60).Where(i => i is not (25 or 26)).Select(i =>
+            System.Text.Json.JsonSerializer.Serialize(new ServiceMessage
+            {
+                Type = "sample", Time = start - 30000 + i * 1000, Cpu = i is >= 30 and <= 45 ? 85 + i % 10 : 10 + i % 12,
+                NormalLateMs = i is >= 30 and <= 45 ? 65 + i % 7 * 12 : 2 + i % 4, RtLateMs = i is >= 32 and <= 44 ? 8 + i % 5 : 0.4,
+                MemoryLoad = 65 + i % 5, HardFaults = i is >= 30 and <= 38 ? 550 + i % 5 * 90 : 12,
+                DiskLatencyMs = i is >= 18 and <= 21 ? -1 : 2 + i % 4, Dpc = 0.4, Isr = 0.1, MaxCoreInterrupt = 3 + i % 5,
+                Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
+            }, options)));
         using var viewer = new TimelineForm(incident);
         viewer.Show();
         Application.DoEvents();
-        Panel viewport = viewer.Controls.OfType<Panel>().Single(p => p.AutoScroll);
-        Check(viewport.AutoScroll, "timeline has a native scroll viewport");
+        CheckDarkWindow(viewer);
+        var reportChart = (TimelineChart)Get(viewer, "_chart")!;
+        Check(reportChart.Height >= viewer.Font.Height * 8, "eight aligned report graphs fit without a scrollbar");
+        Rectangle plot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
+        int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
+        Check(plot.Left == 18 * grid && plot.Top == 3 * grid && plot.Height / 8 % grid == 0,
+            "graph labels, plot origin, and every row share the eight-point spacing grid");
+        Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
+        Mouse(reportChart, "OnMouseMove", hover);
+        Check(reportChart.SelectedSample is not null && ((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains(IncidentPresentation.Who(reportChart.SelectedSample)),
+            "hover updates the selected sample and diagnosis synchronously in the input handler");
+        SaveScreenshot(viewer, screenshots, "incident-details-hover.png");
+        Mouse(reportChart, "OnMouseDown", hover);
+        Check((bool)Get(reportChart, "_pinned")!, "click immediately pins the hovered second");
+        Mouse(reportChart, "OnMouseDown", hover);
+        Check(!(bool)Get(reportChart, "_pinned")!, "clicking the same pinned second immediately releases it");
+        Key(reportChart, Keys.Home);
+        Check(((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains("No bottleneck"), "graph selection updates the diagnosis to the same second");
+        Key(reportChart, Keys.Escape);
+        Check(reportChart.SelectedSample is null, "Escape clears graph inspection before closing the report");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
-        viewer.Size = new Size(740, 450);
+        viewer.Size = viewer.MinimumSize;
         Application.DoEvents();
-        Check(viewport.VerticalScroll.Visible, "short windows can scroll to lower chart rows");
+        Check(reportChart.Height >= viewer.Font.Height * 8, "smallest report retains all graph rows");
+        Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
+        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
+        Check(Clipboard.GetText().Contains("Suspected findings, not proof"), "copy report preserves diagnostic qualification");
         viewer.Close();
+        using var unknown = new TimelineForm(new ServiceMessage
+        {
+            Type = "incident", Start = start, End = start, Timeline = timeline, Stall = true,
+            Findings = [new FindingRow { Category = "stall", Culprit = "unknown", Detail = "Lag measured; no measured cause." }]
+        });
+        unknown.Show();
+        SaveScreenshot(unknown, screenshots, "unknown-cause.png");
+        unknown.Close();
         using var missing = new TimelineForm(new ServiceMessage { Type = "incident", Start = start, End = start });
         missing.Show();
+        Check(((TimelineChart)Get(missing, "_chart")!).Error == "No timeline saved.", "missing timeline has explicit in-report recovery");
         SaveScreenshot(missing, screenshots, "unavailable-timeline.png");
         missing.Close();
+    }
+
+    /// <summary>Exercises the real key handler without adding test-only production entry points.</summary>
+    private static void Key(Control control, Keys key) =>
+        control.GetType().GetMethod("OnKeyDown", PrivateInstance)!.Invoke(control, [new KeyEventArgs(key)]);
+
+    /// <summary>Exercises immediate pointer feedback without a timer, tooltip delay, or test-only production API.</summary>
+    private static void Mouse(Control control, string method, Point point) =>
+        control.GetType().GetMethod(method, PrivateInstance)!.Invoke(control, [method == "OnMouseLeave"
+            ? EventArgs.Empty : new MouseEventArgs(method == "OnMouseDown" ? MouseButtons.Left : MouseButtons.None, 1, point.X, point.Y, 0)]);
+
+    /// <summary>Enumerates rendered children to verify the whole surface, not just its root color.</summary>
+    private static IEnumerable<Control> Descendants(Control parent) =>
+        parent.Controls.Cast<Control>().SelectMany(c => new[] { c }.Concat(Descendants(c)));
+
+    /// <summary>Checks borderless chrome, mono type, and dark backgrounds on every visible control.</summary>
+    private static void CheckDarkWindow(Form form)
+    {
+        Check(form.FormBorderStyle == FormBorderStyle.None, "window has no Windows nonclient chrome");
+        Check(form.Font.Name is "Cascadia Mono" or "Consolas", "window uses an installed mono face");
+        Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
+        int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
+        Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");
+        Check(Descendants(form).OfType<Button>().Where(b => b.Text.Length > 2).All(b =>
+            b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
+            "action labels are fully visible after DPI scaling");
     }
 
     /// <summary>Optionally captures native rendering as review artifacts, never production app data.</summary>

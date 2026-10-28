@@ -21,8 +21,8 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
 `captures\incident-<start>-<end>.jsonl` (newest 50 kept). Click an incident in the flyout to see it:
-a per-second verdict strip, small multiples of wake delay, CPU, DPC/ISR, memory, hard faults and
-disk latency, and the processes that were hot. If you feel lag the detector missed, press
+the suspected culprit above aligned graphs of wake delay, CPU, DPC/ISR, memory, paging and
+disk latency. If you feel lag the detector missed, press
 **Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline,
 and the incident viewer opens automatically once it is saved. Automatic incidents and recent
 incidents replayed on reconnect do not open the viewer. If the collector is still loading or
@@ -31,32 +31,31 @@ With admin, the **adaptive deep capture** also arms WPR in memory-only circular 
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
 
-## Find the cause, then return to your work
+## Read the bottleneck
 
-* **Live status** (left-click the tray icon): current verdict, suspected bottlenecks, current
-  signals, and the latest incidents. **Processes** and **Drivers and recording** keep technical
-  detail out of the overview without hiding it. Text and process-list updates pause while those
-  controls have focus so you can read or copy them; collection continues.
-* **Incident history** (tray menu or any viewer): search summaries, process names, and findings;
-  filter manual captures, automatic incidents, or stalls. Dates distinguish incidents from
-  different days. Arrow keys select an incident, Enter opens it, and Ctrl+F focuses search.
-  The collector restores the newest 50 incidents from its rotating log after a restart.
-  History remains visible during a disconnect, with replayed incidents deduplicated.
-* **Incident details**: suspected causes come before the timeline. Hover a second, click to pin it,
-  or Tab to the chart and use Left/Right, Home, and End. The evidence and accessible measurement
-  text follow that second. **Show saved peaks** returns to the incident overview; its chart
-  values are independent peaks across the saved timeline, including the lead-in, not one moment.
-  Resize or scroll to reach all rows. **Copy report** copies the current evidence for support.
+The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Consolas),
+with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
 
-Findings are heuristic, not proof: a busy process is not necessarily a bottleneck. Unidentified
-lag stays unidentified. Interrupt load is DPC/ISR, **not** per-core CPU saturation. Missing disk
-measurements show as gaps or "Not measured," never as zero; recording and attribution capabilities
-are explained separately. Each timeline row names its own scale and uses elapsed time, preserving
-gaps between samples. Capture progress and failures remain visible in Live status even when
-Windows suppresses notifications.
+* **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
+  next step, and last-minute sparklines. **Capture** saves and opens a report. **History** searches
+  the newest 50 incidents, retained across restarts. Click a row or use arrows and Enter;
+  Ctrl+F searches. Saved history stays available offline.
+* **Incident report**: the diagnosis sits above aligned small multiples. Hover to inspect a second,
+  click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that
+  same second, immediately, with an accent crosshair and aligned values. Click a pinned
+  second again to release it. **Peaks** (or Escape within the chart) restores the incident overview.
+  Values then show independent peaks including the lead-in, not one simultaneous moment.
+  **Copy report** includes all ranked findings. **Files** opens saved captures.
 
-Retention is bounded: the newest 50 timeline files are kept. Incident metadata can outlive a file;
-history labels unavailable timelines and the viewer explains missing data rather than inventing it.
+Findings are suspected, not proof of cause. High usage alone does not implicate a process.
+Unidentified lag stays unidentified; interrupt load means DPC/ISR, not ordinary per-core CPU use.
+Every graph labels its own range and uses elapsed time. Gaps and `n/a` mean not measured,
+never healthy zero. The shaded interval marks the incident. Capture failures remain visible
+even when Windows suppresses notifications. No processes are ended automatically.
+
+The newest 50 timeline files are kept. Metadata may outlive its file; the report explains
+unavailable timelines rather than inventing data. Escape closes a report or dismisses the live
+popup; drag the header to move a window and its edges to resize.
 
 ## Build
 
@@ -97,7 +96,7 @@ when it is running, and never starts a per-user collector next to it. Service da
 ## Robustness and cost
 
 * The tray and per-user collector keep each other alive, with backoff. The service restarts itself on failure (SCM recovery).
-* Every subsystem fails independently. For example, if ETW is denied, the driver section explains why and everything else keeps working.
+* Every subsystem fails independently. Without ETW, per-driver names are unavailable; overall interrupt measurements and timelines still work.
 * The service pauses its own driver trace if it uses more than 3% of one core for 30 s.
 * Logs, captures and incidents are size-capped and rotated.
 * The pipe (`\\.\pipe\Hotspot`) accepts local clients only, and users cannot create server instances.

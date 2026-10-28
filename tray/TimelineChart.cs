@@ -2,121 +2,151 @@ using System.Drawing.Drawing2D;
 
 namespace Hotspot.Tray;
 
-/// <summary>
-/// One incident's saved timeline: a per-second verdict strip and small multiples of the key signals
-/// on a shared time axis (the incident itself shaded), then which processes were hot during it.
-/// Hovering a second shows its values and verdict; otherwise the worst second is shown.
-/// Custom-painted like the flyout, so it has no child controls.
-/// </summary>
+/// <summary>Elapsed-time small multiples with direct labels, honest gaps, and synchronized inspection.</summary>
 internal sealed class TimelineChart : Control
 {
-    private const int BasePadding = 16;
-    private const int BaseLabelColumn = 140;
-    private const int BaseValueColumn = 110;
-    private const int BaseRowHeight = 48;
-    private const int BaseRowGap = 8;
-    private const int BaseStripHeight = 10;
-    private const int BaseLineGap = 4;
-    private const int BaseDot = 6;
-    private const int BaseMinLabelGap = 60;
-    private const int HotRows = 8;
-    private const double MsPerSecond = 1000.0;
-    private const double BytesPerMb = 1024.0 * 1024.0;
-    private const double DefaultDpi = 96.0;
-    private const string TimeFormat = "HH:mm:ss";
-    private const long MaxConnectedGapMs = 1500;
-
-    private static readonly Color Background = Color.FromArgb(0x1F, 0x1F, 0x1F);
-    private static readonly Color Shade = Color.FromArgb(0x2C, 0x2C, 0x2C);
-    private static readonly Color TextColor = Color.FromArgb(0xE6, 0xE6, 0xE6);
-    private static readonly Color Muted = Color.FromArgb(0x9A, 0x9A, 0x9A);
-    private static readonly Color Faint = Color.FromArgb(0x55, 0x55, 0x55);
-    private static readonly Color Line = Color.FromArgb(0xC8, 0xC8, 0xC8);
-    private static readonly Color Heading = Color.FromArgb(0x6C, 0xB6, 0xFF);
-    private static readonly Color WarnColor = Color.FromArgb(0xE3, 0xA0, 0x08);
-    private static readonly Color BadColor = Color.FromArgb(0xFF, 0x5C, 0x5C);
-
-    /// <summary>
-    /// One small multiple. Each row is scaled 0..max(peak, <see cref="ScaleFloor"/>) so ordinary noise
-    /// stays flat instead of being stretched to full height. Floors are display choices only.
-    /// </summary>
-    private sealed record Metric(string Label, Func<ServiceMessage, double> Value, double ScaleFloor, Func<double, string> Format);
-
-    /// <summary>A process seen during the incident, with its peaks and how many seconds the analyzer blamed it.</summary>
-    private sealed class HotProcess(string name)
-    {
-        public string Name { get; } = name;
-        public int BlamedSeconds { get; set; }
-        public bool BlamedBad { get; set; }
-        public double PeakCpu { get; set; }
-        public double PeakFaults { get; set; }
-        public double PeakIoMb { get; set; }
-        public double PeakMemoryMb { get; set; }
-    }
-
-    private static readonly Metric[] AllMetrics =
-    [
-        new("App wake delay", s => s.NormalLateMs, 50, v => $"{v:0} ms"),
-        new("Time-critical wake", s => s.RtLateMs, 10, v => $"{v:0.0} ms"),
-        new("CPU", s => s.Cpu, 100, v => $"{v:0}%"),
-        new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%"),
-        new("Memory used", s => s.MemoryLoad, 100, v => $"{v:0}%"),
-        new("Hard faults", s => s.HardFaults, 1000, v => $"{v:0}/s"),
-        new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%"),
-        new("Disk latency", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0} ms"),
-    ];
-
     private readonly ServiceMessage _incident;
     private readonly List<ServiceMessage> _seconds;
     private readonly string? _error;
-    private readonly List<HotProcess> _hot;
-    private readonly int _firstInIncident;
-    private readonly int _lastInIncident;
+    private readonly SignalMetric[] _metrics;
     private readonly int _worst;
-    private readonly Font _bold;
+    private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private int _hover = -1;
     private bool _pinned;
 
-    /// <summary>Raised when pointer or keyboard selection changes the native text equivalent.</summary>
+    /// <summary>All signals remain in the report; no mixed-unit overlays or detached color legend.</summary>
+    private static readonly SignalMetric[] AllMetrics =
+    [
+        SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.Cpu, SignalMetric.DpcIsr,
+        SignalMetric.Memory, SignalMetric.Paging, SignalMetric.CoreInterrupts, SignalMetric.Disk
+    ];
+
+    /// <summary>Raised when evidence and the selected second must change together.</summary>
     public event Action? SelectionChanged;
-
-    /// <summary>Selected second, or null when displaying independent timeline peaks.</summary>
+    /// <summary>Null denotes the incident overview with independent peaks, not simultaneous values.</summary>
     public ServiceMessage? SelectedSample => _hover >= 0 ? _seconds[_hover] : null;
+    /// <summary>A recoverable file error displayed inside the report rather than a modal dialog.</summary>
+    public string? Error => _error;
 
-    /// <summary>Loads the incident's timeline file; a missing or unreadable file shows a message instead.</summary>
+    /// <summary>Loads once, orders actual timestamps, and highlights the finding's signal without hiding other evidence.</summary>
     public TimelineChart(ServiceMessage incident)
     {
         _incident = incident;
         _seconds = ReadTimeline(incident.Timeline, out _error);
-
-        _firstInIncident = _seconds.FindIndex(s => s.Time >= incident.Start);
-        _lastInIncident = _seconds.FindLastIndex(s => s.Time <= incident.End);
-        if (_firstInIncident < 0 || _lastInIncident < _firstInIncident)
-        {
-            _firstInIncident = 0;
-            _lastInIncident = _seconds.Count - 1;
-        }
-        _worst = WorstSecond();
-        _hot = HotProcesses();
-
-        BackColor = Background;
-        Font = new Font("Segoe UI", 9.75f);
-        _bold = new Font(Font, FontStyle.Bold);
+        SignalMetric resource = IncidentPresentation.Resource(incident);
+        _metrics = AllMetrics.Select(m => m == SignalMetric.Memory && resource == SignalMetric.Commit ? resource : m).ToArray();
+        _worst = Enumerable.Range(0, _seconds.Count)
+            .Where(i => _seconds[i].Time >= incident.Start && _seconds[i].Time <= incident.End)
+            .OrderByDescending(i => _seconds[i].Stall)
+            .ThenByDescending(i => _seconds[i].Health == "bad")
+            .ThenByDescending(i => Math.Max(_seconds[i].NormalLateMs, _seconds[i].RtLateMs))
+            .DefaultIfEmpty(0).First();
+        BackColor = DarkUi.Background;
+        Font = _meta;
         TabStop = true;
-        AccessibleName = "Incident timeline. Left and right arrows inspect seconds; Home selects the first; End the last.";
+        AccessibleName = "Incident timeline";
         AccessibleRole = AccessibleRole.Chart;
+        AccessibleDescription = "Saved peaks. Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks.";
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
-        Height = ContentHeight();
     }
 
-    /// <summary>Arrow keys inspect time instead of moving focus to another control.</summary>
-    protected override bool IsInputKey(Keys keyData) =>
-        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Home or Keys.End || base.IsInputKey(keyData);
+    /// <summary>Reads saved samples, retaining gaps and missing values instead of filling them with healthy data.</summary>
+    private static List<ServiceMessage> ReadTimeline(string path, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrEmpty(path)) { error = "No timeline saved."; return []; }
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var seconds = new List<ServiceMessage>();
+            while (reader.ReadLine() is { } line)
+                if (ServiceConnection.Parse(line) is { Type: "sample" } sample) seconds.Add(sample);
+            if (seconds.Count == 0) error = "No samples in this timeline.";
+            return seconds.OrderBy(s => s.Time).DistinctBy(s => s.Time).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            TrayLog.Write($"open timeline failed: {e.Message}");
+            error = "Timeline unavailable. Older files may have expired.";
+            return [];
+        }
+    }
 
-    /// <summary>Provides a keyboard equivalent to hover, starting with the worst measured second.</summary>
+    /// <summary>Uses the shared time axis; rows are aligned but each scale is explicitly labeled.</summary>
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (_error is not null) { DarkUi.Write(e.Graphics, _error, Font, ClientRectangle, DarkUi.Muted); return; }
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Rectangle plot = PlotBounds();
+        if (plot.Width <= 0 || plot.Height <= 0) return;
+        string focus = _hover >= 0 ? $"{IncidentPresentation.When(_seconds[_hover].Time)}{(_pinned ? " / pinned (click to release)" : "")}" : "Saved peaks";
+        DarkUi.Write(g, focus, Font, new Rectangle(0, 0, Width, Scale(24)), _hover >= 0 ? DarkUi.Accent : DarkUi.Muted);
+        int left = SignalPlot.X(_incident.Start, _seconds, plot);
+        int right = SignalPlot.X(_incident.End, _seconds, plot);
+        if (_incident.End >= _seconds[0].Time && _incident.Start <= _seconds[^1].Time)
+        {
+            using var shade = new SolidBrush(DarkUi.Surface);
+            g.FillRectangle(shade, Math.Max(plot.Left, left), plot.Top,
+                Math.Max(1, Math.Min(plot.Right, right) - Math.Max(plot.Left, left)), plot.Height);
+        }
+        string resource = IncidentPresentation.Resource(SelectedSample ?? _incident).Label;
+        float rowHeight = plot.Height / (float)_metrics.Length;
+        for (int i = 0; i < _metrics.Length; i++)
+        {
+            SignalMetric metric = _metrics[i];
+            int y = plot.Top + (int)(i * rowHeight);
+            var row = new Rectangle(plot.Left, y + Scale(8), plot.Width, Math.Max(1, (int)rowHeight - Scale(16)));
+            double top = SignalPlot.ScaleTop(_seconds, metric);
+            double value = _hover >= 0 ? metric.Value(_seconds[_hover])
+                : _seconds.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(double.NaN).Max();
+            Color color = metric.Label == resource || metric.Label == "App wake" && _incident.Stall ? DarkUi.Accent : DarkUi.Muted;
+            DarkUi.Write(g, metric.Label, Font, new Rectangle(0, y, plot.Left - Scale(8), (int)rowHeight), DarkUi.Muted);
+            DarkUi.Write(g, double.IsFinite(value) ? metric.Format(value) : "n/a", Font,
+                new Rectangle(plot.Right + Scale(8), y, Scale(72), (int)rowHeight), _hover >= 0 ? DarkUi.Accent : double.IsFinite(value) ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
+            SignalPlot.Draw(g, _seconds, metric, row, top, color, _hover);
+            DarkUi.Write(g, $"0-{metric.Format(top)}", Font, new Rectangle(plot.Right + Scale(88), y, Scale(96), (int)rowHeight), DarkUi.Muted, TextFormatFlags.Right);
+        }
+        if (_hover >= 0)
+        {
+            using var cursor = new Pen(DarkUi.Accent);
+            int x = SignalPlot.X(_seconds[_hover].Time, _seconds, plot);
+            g.DrawLine(cursor, x, plot.Top, x, plot.Bottom);
+        }
+        string first = IncidentPresentation.When(_seconds[0].Time);
+        string last = IncidentPresentation.When(_seconds[^1].Time);
+        DarkUi.Write(g, first, Font, new Rectangle(plot.Left, plot.Bottom + Scale(8), plot.Width / 2, Scale(24)), DarkUi.Muted);
+        DarkUi.Write(g, last, Font, new Rectangle(plot.Left + plot.Width / 2, plot.Bottom + Scale(8), plot.Width / 2, Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
+    }
+
+    /// <summary>Leaves enough space for the label, value, and explicit range without any native scroll chrome.</summary>
+    private Rectangle PlotBounds()
+    {
+        int step = Math.Max(1, Scale(DarkUi.Grid));
+        int row = Math.Max(Scale(24), (Height - Scale(56)) / _metrics.Length / step * step);
+        return new Rectangle(Scale(144), Scale(24), Width - Scale(328), row * _metrics.Length);
+    }
+
+    /// <summary>Finds the nearest real sample, but never invents a second inside a recording gap.</summary>
+    private int IndexAt(Point p)
+    {
+        Rectangle plot = PlotBounds();
+        if (_seconds.Count == 0 || !plot.Contains(p) || plot.Width <= 0) return -1;
+        double time = _seconds[0].Time + (p.X - plot.Left) * (_seconds[^1].Time - _seconds[0].Time) / (double)plot.Width;
+        return Enumerable.Range(0, _seconds.Count).MinBy(i => Math.Abs(_seconds[i].Time - time));
+    }
+
+    /// <summary>Reserves chart navigation and Escape while leaving Tab available to reach other actions.</summary>
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Home or Keys.End or Keys.Escape || base.IsInputKey(keyData);
+
+    /// <summary>Keyboard inspection begins at the worst second, with lateness breaking equal-health ties.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Escape) { ShowPeaks(); e.Handled = true; return; }
         if (_seconds.Count == 0) return;
         int current = _hover >= 0 ? _hover : _worst;
         int next = e.KeyCode switch
@@ -125,407 +155,149 @@ internal sealed class TimelineChart : Control
             Keys.Home => 0, Keys.End => _seconds.Count - 1, _ => -1
         };
         if (next < 0) return;
-        _pinned = true;
-        _hover = next;
+        SelectSecond(next, true);
         e.Handled = true;
-        SelectionChanged?.Invoke();
-        Invalidate();
     }
 
-    /// <summary>Tracks the hovered second; repaints only when it changes.</summary>
+    /// <summary>Hover and diagnosis always refer to the same timestamp.</summary>
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_pinned) return;
-        int index = IndexAt(e.Location);
-        if (index == _hover) return;
-        _hover = index;
-        SelectionChanged?.Invoke();
-        Invalidate();
+        if (!_pinned) SelectSecond(IndexAt(e.Location), false);
     }
-
-    /// <summary>Returns to showing the worst second when the mouse leaves.</summary>
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        base.OnMouseLeave(e);
-        if (_pinned) return;
-        if (_hover < 0) return;
-        _hover = -1;
-        SelectionChanged?.Invoke();
-        Invalidate();
-    }
-
-    /// <summary>Click pins a second so evidence remains readable while the user moves to other controls.</summary>
+    /// <summary>Unpinned inspection returns to the incident overview on leaving the chart.</summary>
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (!_pinned) ShowPeaks(); }
+    /// <summary>Click pins a real sample so the report can be read or copied without losing focus.</summary>
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         int index = IndexAt(e.Location);
         if (e.Button != MouseButtons.Left || index < 0) return;
         Focus();
+        if (_pinned && index == _hover) ShowPeaks();
+        else SelectSecond(index, true);
+    }
+    /// <summary>Clears pinned inspection and restores independent saved peaks.</summary>
+    public void ShowPeaks() => SelectSecond(-1, false);
+
+    /// <summary>Publishes accessible evidence whenever pointer or keyboard selection changes.</summary>
+    private void SelectSecond(int index, bool pinned)
+    {
+        if (_hover == index && _pinned == pinned) return;
         _hover = index;
-        _pinned = true;
+        _pinned = pinned;
+        AccessibleDescription = SelectedSample is { } sample
+            ? $"{IncidentPresentation.When(sample.Time)}. {IncidentPresentation.Evidence(sample)}. " +
+              string.Join(". ", _metrics.Select(m => $"{m.Label}: {(double.IsFinite(m.Value(sample)) ? m.Format(m.Value(sample)) : "not measured")}"))
+            : "Independent saved peaks, including lead-in. Each row has its own labeled scale. Gaps are not measured.";
+        AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
         SelectionChanged?.Invoke();
         Invalidate();
+        Update();
     }
 
-    /// <summary>Returns to independent peaks and the incident overview.</summary>
-    public void ShowPeaks()
+    /// <summary>Releases the chart's metadata typeface.</summary>
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) _meta.Dispose(); }
+
+    /// <summary>Resizes all aligned rows together.</summary>
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
+    /// <summary>Scales chart geometry for the current monitor.</summary>
+    private int Scale(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+}
+
+/// <summary>Shared honest line drawing for the report and compact live sparklines.</summary>
+internal static class SignalPlot
+{
+    private const long MaxConnectedGapMs = 1500;
+
+    /// <summary>A real-time axis preserves gaps and never spaces missing seconds as adjacent observations.</summary>
+    public static int X(long time, IReadOnlyList<ServiceMessage> samples, Rectangle plot) =>
+        samples.Count <= 1 ? plot.Left + plot.Width / 2
+        : plot.Left + (int)Math.Round(Math.Clamp((time - samples[0].Time) / (double)(samples[^1].Time - samples[0].Time), 0, 1) * plot.Width);
+
+    /// <summary>A stable floor prevents ordinary noise from being exaggerated; every report range is labeled.</summary>
+    public static double ScaleTop(IReadOnlyList<ServiceMessage> samples, SignalMetric metric) =>
+        Math.Max(metric.Floor, samples.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(0).Max());
+
+    /// <summary>Draws a thin trace, one salient point, and disconnected observations without false continuity.</summary>
+    public static void Draw(Graphics g, IReadOnlyList<ServiceMessage> samples, SignalMetric metric, Rectangle plot, double top, Color color, int focus = -1)
     {
-        _pinned = false;
-        _hover = -1;
-        SelectionChanged?.Invoke();
+        if (samples.Count == 0 || plot.Width <= 0 || plot.Height <= 0) return;
+        using var pen = new Pen(color, Math.Max(1, g.DpiX / 96f));
+        using var dot = new SolidBrush(color);
+        double[] values = samples.Select(metric.Value).ToArray();
+        PointF Point(int i) => new(X(samples[i].Time, samples, plot),
+            (float)(plot.Bottom - Math.Clamp(values[i] / top, 0, 1) * plot.Height));
+        int peak = -1;
+        for (int i = 0; i < samples.Count; i++)
+        {
+            if (!double.IsFinite(values[i])) continue;
+            if (peak < 0 || values[i] > values[peak]) peak = i;
+            bool before = i > 0 && double.IsFinite(values[i - 1]) && samples[i].Time - samples[i - 1].Time <= MaxConnectedGapMs;
+            bool after = i + 1 < samples.Count && double.IsFinite(values[i + 1]) && samples[i + 1].Time - samples[i].Time <= MaxConnectedGapMs;
+            if (before) g.DrawLine(pen, Point(i - 1), Point(i));
+            if (!before && !after)
+            {
+                PointF p = Point(i);
+                g.FillEllipse(dot, p.X - 1.5f, p.Y - 1.5f, 3, 3);
+            }
+        }
+        int highlight = focus >= 0 ? focus : peak;
+        if (highlight >= 0 && double.IsFinite(values[highlight]))
+        {
+            PointF p = Point(highlight);
+            if (focus >= 0)
+            {
+                using var ring = new SolidBrush(DarkUi.Background);
+                using var selected = new SolidBrush(DarkUi.Accent);
+                g.FillEllipse(ring, p.X - 4, p.Y - 4, 8, 8);
+                g.FillEllipse(selected, p.X - 2.5f, p.Y - 2.5f, 5, 5);
+            }
+            else g.FillEllipse(dot, p.X - 2, p.Y - 2, 4, 4);
+        }
+    }
+}
+
+/// <summary>Number and recent trend in one compact row, rather than a disconnected KPI tile.</summary>
+internal sealed class Sparkline : Control
+{
+    private IReadOnlyList<ServiceMessage> _samples = [];
+    private SignalMetric _metric = SignalMetric.AppWake;
+
+    /// <summary>Initializes a dark, flicker-free inline graph.</summary>
+    public Sparkline()
+    {
+        Height = 48;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        AccessibleRole = AccessibleRole.Chart;
+    }
+
+    /// <summary>Updates the same bounded live observations used by the adjacent diagnosis.</summary>
+    public void UpdateSignal(IReadOnlyList<ServiceMessage> samples, SignalMetric metric)
+    {
+        _samples = samples;
+        _metric = metric;
+        AccessibleName = metric.Label;
+        AccessibleDescription = samples.Count == 0 ? "Not measured"
+            : $"{metric.Label}: {(double.IsFinite(metric.Value(samples[^1])) ? metric.Format(metric.Value(samples[^1])) : "not measured")}. Last minute.";
         Invalidate();
     }
 
-    /// <summary>Reflows the chart to the viewport width without clipping the lower rows.</summary>
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        Invalidate();
-    }
-
-    /// <summary>Recomputes the scroll extent when moving between monitors with different DPI.</summary>
-    protected override void OnDpiChangedAfterParent(EventArgs e)
-    {
-        base.OnDpiChangedAfterParent(e);
-        Height = ContentHeight();
-        Invalidate();
-    }
-
-    /// <summary>Disposes fonts.</summary>
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) _bold.Dispose();
-        base.Dispose(disposing);
-    }
-
-    /// <summary>Paints header, strip, small multiples, axis, readout, and the hot-process table.</summary>
+    /// <summary>Labels the latest value directly; zero, missing, and time gaps remain distinct.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
-        Graphics g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        int pad = Scale(BasePadding);
-        int y = pad;
-
-        y = Write(g, "Responsiveness and resource pressure", pad, y, TextColor, _bold);
-        y = Write(g, "Peaks include the lead-in. Separate row scales; gaps mean not measured.", pad, y, Muted, Font);
-        if (_error is not null)
-        {
-            Write(g, _error, pad, y + LineHeight, Muted, Font);
-            return;
-        }
-        y = Write(g, "Shaded: incident. Gray verdict: no issue detected. Hover, click, or use arrow keys.", pad, y, Muted, Font) + Scale(BaseRowGap);
-
-        Rectangle plot = PlotBounds();
-        int focus = _hover >= 0 ? _hover : _worst;
-        ShadeIncident(g, plot);
-
-        y = plot.Top;
-        int strip = Scale(BaseStripHeight);
-        DrawLabel(g, "Verdict", y - (LineHeight - strip) / 2, LineHeight);
-        DrawStrip(g, plot.Left, plot.Width, y);
-        y += Scale(BaseStripHeight) + Scale(BaseRowGap);
-        DrawValueHeader(g, focus, plot.Top - LineHeight);
-
-        foreach (Metric m in AllMetrics)
-        {
-            DrawRow(g, m, plot.Left, plot.Width, y, focus);
-            y += Scale(BaseRowHeight);
-        }
-        if (_hover >= 0)
-        {
-            using var cursor = new Pen(Muted);
-            g.DrawLine(cursor, X(_hover, plot), plot.Top, X(_hover, plot), y);
-        }
-        y = DrawAxis(g, plot, y) + Scale(BaseRowGap);
-
-        ServiceMessage s = _seconds[focus];
-        string prefix = _hover >= 0 ? LocalTime(s.Time) : $"Worst second {LocalTime(s.Time)}";
-        y = Write(g, $"{prefix}: {s.Summary}", pad, y, HealthColor(s), _bold);
-        string top = string.Join(",  ", s.TopCpu.Take(3).Select(p => $"{p.Name} {p.Cpu:0}%"));
-        y = Write(g, $"Top CPU: {(top.Length > 0 ? top : "none")}", pad, y, Muted, Font) + Scale(BaseRowGap);
-
-        DrawHotTable(g, pad, y);
+        base.OnPaint(e);
+        double value = _samples.Count == 0 ? double.NaN : _metric.Value(_samples[^1]);
+        int labelWidth = (int)Math.Round(144 * DeviceDpi / 96.0);
+        double top = SignalPlot.ScaleTop(_samples, _metric);
+        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, 0, labelWidth, Height / 2), DarkUi.Muted);
+        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, Height / 2, labelWidth, Height / 2), DarkUi.Muted);
+        int valueWidth = (int)Math.Round(72 * DeviceDpi / 96.0);
+        int gap = (int)Math.Round(DarkUi.Grid * DeviceDpi / 96.0);
+        var plot = new Rectangle(labelWidth, gap, Width - labelWidth - valueWidth - gap, Math.Max(1, Height - 2 * gap));
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent);
+        DarkUi.Write(e.Graphics, double.IsFinite(value) ? _metric.Format(value) : "n/a", Font,
+            new Rectangle(Width - valueWidth, 0, valueWidth, Height), DarkUi.Text, TextFormatFlags.Right);
     }
-
-    /// <summary>Reads the timeline file (one sample per line). Errors become a user-facing message.</summary>
-    private static List<ServiceMessage> ReadTimeline(string path, out string? error)
-    {
-        error = null;
-        if (string.IsNullOrEmpty(path))
-        {
-            error = "No timeline was saved for this incident.";
-            return [];
-        }
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            var seconds = new List<ServiceMessage>();
-            while (reader.ReadLine() is { } line)
-            {
-                if (ServiceConnection.Parse(line) is { Type: "sample" } sample) seconds.Add(sample);
-            }
-            if (seconds.Count == 0) error = "The timeline file is empty.";
-            return seconds.OrderBy(s => s.Time).DistinctBy(s => s.Time).ToList();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            error = $"Timeline not available ({e.Message}). Only the newest timelines are kept.";
-            return [];
-        }
-    }
-
-    /// <summary>Index of the worst second inside the incident: stalls first, then bad, then warn.</summary>
-    private int WorstSecond()
-    {
-        int worst = Math.Max(0, _firstInIncident);
-        for (int i = _firstInIncident; i >= 0 && i <= _lastInIncident; i++)
-        {
-            if (Rank(_seconds[i]) > Rank(_seconds[worst])) worst = i;
-        }
-        return worst;
-
-        static int Rank(ServiceMessage s) => s.Stall ? 3 : s.Health == "bad" ? 2 : s.Health == "warn" ? 1 : 0;
-    }
-
-    /// <summary>
-    /// Aggregates the incident's seconds per process name: blamed processes first (most seconds),
-    /// then the busiest others by peak CPU.
-    /// </summary>
-    private List<HotProcess> HotProcesses()
-    {
-        var byName = new Dictionary<string, HotProcess>(StringComparer.Ordinal);
-        HotProcess Get(string name) => byName.TryGetValue(name, out HotProcess? p) ? p : byName[name] = new HotProcess(name);
-
-        for (int i = _firstInIncident; i >= 0 && i <= _lastInIncident; i++)
-        {
-            ServiceMessage s = _seconds[i];
-            foreach (ProcessRow r in s.TopCpu) Get(r.Name).PeakCpu = Math.Max(Get(r.Name).PeakCpu, r.Cpu);
-            foreach (ProcessRow r in s.TopHardFaults) Get(r.Name).PeakFaults = Math.Max(Get(r.Name).PeakFaults, r.HardFaults);
-            foreach (ProcessRow r in s.TopIo) Get(r.Name).PeakIoMb = Math.Max(Get(r.Name).PeakIoMb, r.IoBytes / BytesPerMb);
-            foreach (ProcessRow r in s.TopMemory) Get(r.Name).PeakMemoryMb = Math.Max(Get(r.Name).PeakMemoryMb, r.PrivateBytes / BytesPerMb);
-            foreach (string name in s.Findings.Where(f => f.BlamesProcess).Select(f => f.Culprit).Distinct())
-            {
-                HotProcess p = Get(name);
-                p.BlamedSeconds++;
-                p.BlamedBad |= s.Findings.Any(f => f.BlamesProcess && f.Culprit == name && f.Severity == "bad");
-            }
-        }
-        return byName.Values
-            .OrderByDescending(p => p.BlamedSeconds)
-            .ThenByDescending(p => p.PeakCpu)
-            .Take(HotRows)
-            .ToList();
-    }
-
-    /// <summary>Plot area for the strip and rows, between the label and value columns.</summary>
-    private Rectangle PlotBounds()
-    {
-        int pad = Scale(BasePadding);
-        int top = pad + 4 * LineHeight + Scale(BaseRowGap);
-        int left = pad + Scale(BaseLabelColumn);
-        int width = ClientSize.Width - left - pad - Scale(BaseValueColumn);
-        int height = Scale(BaseStripHeight) + Scale(BaseRowGap) + AllMetrics.Length * Scale(BaseRowHeight);
-        return new Rectangle(left, top, width, height);
-    }
-
-    /// <summary>Total height needed, fixed at construction.</summary>
-    private int ContentHeight()
-    {
-        int pad = Scale(BasePadding);
-        if (_error is not null) return 2 * pad + 4 * LineHeight;
-        int afterPlot = LineHeight + Scale(BaseRowGap)           // axis
-                        + 2 * LineHeight + Scale(BaseRowGap)     // readout
-                        + 3 * LineHeight + Math.Max(1, _hot.Count) * LineHeight;  // table
-        return PlotBounds().Bottom + afterPlot + pad;
-    }
-
-    /// <summary>Lightly shades the incident's seconds behind the strip and rows.</summary>
-    private void ShadeIncident(Graphics g, Rectangle plot)
-    {
-        int half = Math.Max(1, plot.Width / Math.Max(1, _seconds.Count) / 2);
-        int left = Math.Max(plot.Left, X(_firstInIncident, plot) - half);
-        int right = Math.Min(plot.Right, X(_lastInIncident, plot) + half);
-        using var brush = new SolidBrush(Shade);
-        g.FillRectangle(brush, left, plot.Top, Math.Max(1, right - left), plot.Height);
-    }
-
-    /// <summary>One cell per second, coloured by the collector's verdict (empty when healthy).</summary>
-    private void DrawStrip(Graphics g, int left, int width, int y)
-    {
-        double duration = _seconds.Count > 1 ? _seconds[^1].Time - _seconds[0].Time : MsPerSecond;
-        int halfCell = Math.Max(1, (int)Math.Round(width * MsPerSecond / duration / 2));
-        var plot = new Rectangle(left, y, width, Scale(BaseStripHeight));
-        for (int i = 0; i < _seconds.Count; i++)
-        {
-            ServiceMessage s = _seconds[i];
-            using var brush = new SolidBrush(s.Stall || s.Health is "bad" or "warn" ? HealthColor(s) : Faint);
-            int x = X(i, plot);
-            int cellLeft = Math.Max(left, x - halfCell);
-            int cellRight = Math.Min(left + width, x + halfCell);
-            g.FillRectangle(brush, cellLeft, y, Math.Max(1, cellRight - cellLeft - 1), Scale(BaseStripHeight));
-        }
-    }
-
-    /// <summary>One small multiple: baseline, line, peak dot, focus dot, and the focus/peak value at the right.</summary>
-    private void DrawRow(Graphics g, Metric m, int left, int width, int y, int focus)
-    {
-        int rowHeight = Scale(BaseRowHeight) - Scale(BaseRowGap);
-        double[] values = _seconds.Select(m.Value).ToArray();
-        double peak = values.Where(double.IsFinite).DefaultIfEmpty(0).Max();
-        int peakIndex = Array.IndexOf(values, peak);
-        double top = Math.Max(peak, m.ScaleFloor);
-        DrawLabel(g, m.Label, y, LineHeight);
-        DrawLabel(g, $"0 to {m.Format(top)}", y + LineHeight, LineHeight);
-        var plot = new Rectangle(left, y, width, rowHeight);
-        PointF Point(int i) => new(X(i, plot), (float)(plot.Bottom - values[i] / top * rowHeight));
-
-        using (var baseline = new Pen(Faint))
-            g.DrawLine(baseline, left, plot.Bottom, left + width, plot.Bottom);
-        if (values.Length > 1)
-        {
-            using var pen = new Pen(Line, Scale(1));
-            for (int i = 1; i < values.Length; i++)
-                if (double.IsFinite(values[i - 1]) && double.IsFinite(values[i]) &&
-                    _seconds[i].Time - _seconds[i - 1].Time <= MaxConnectedGapMs)
-                    g.DrawLine(pen, Point(i - 1), Point(i));
-        }
-        int dot = Scale(BaseDot);
-        if (peak > 0)
-        {
-            using var accent = new SolidBrush(Line);
-            PointF p = Point(peakIndex);
-            g.FillEllipse(accent, p.X - dot / 2f, p.Y - dot / 2f, dot, dot);
-        }
-        if (_hover >= 0 && double.IsFinite(values[_hover]))
-        {
-            using var white = new SolidBrush(TextColor);
-            PointF p = Point(_hover);
-            g.FillEllipse(white, p.X - dot / 2f, p.Y - dot / 2f, dot, dot);
-        }
-
-        double shown = _hover >= 0 ? values[focus] : peak;
-        var valueBounds = new Rectangle(left + width, y, Scale(BaseValueColumn), rowHeight);
-        string value = !double.IsFinite(shown) || !values.Any(double.IsFinite) ? "Not measured" : m.Format(shown);
-        TextRenderer.DrawText(g, value, _hover >= 0 ? _bold : Font, valueBounds, _hover >= 0 ? TextColor : Muted,
-            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-    }
-
-    /// <summary>Says what the right-hand values are: the peak, or the hovered second.</summary>
-    private void DrawValueHeader(Graphics g, int focus, int y)
-    {
-        Rectangle plot = PlotBounds();
-        string header = _hover >= 0 ? LocalTime(_seconds[focus].Time) : "Saved peaks";
-        var bounds = new Rectangle(plot.Right, y, Scale(BaseValueColumn), LineHeight);
-        TextRenderer.DrawText(g, header, Font, bounds, Muted, TextFormatFlags.Right | TextFormatFlags.NoPrefix);
-    }
-
-    /// <summary>Time labels relative to the incident start; labels that would collide are skipped.</summary>
-    private int DrawAxis(Graphics g, Rectangle plot, int y)
-    {
-        long start = _incident.Start;
-        string Relative(int i)
-        {
-            double s = Math.Round((_seconds[i].Time - start) / MsPerSecond);
-            return s == 0 ? $"start {LocalTime(start)}" : $"{s:+0;-0} s";
-        }
-        int minGap = Scale(BaseMinLabelGap);
-        var drawn = new List<int>();
-        foreach (int i in new[] { _firstInIncident, 0, _lastInIncident, _seconds.Count - 1 }.Distinct())
-        {
-            int x = X(i, plot);
-            if (drawn.Any(d => Math.Abs(d - x) < minGap)) continue;
-            drawn.Add(x);
-            string label = Relative(i);
-            Size size = TextRenderer.MeasureText(label, Font);
-            int left = Math.Clamp(x - size.Width / 2, plot.Left - Scale(BaseLabelColumn) / 2, plot.Right - size.Width);
-            TextRenderer.DrawText(g, label, Font, new Point(left, y), Muted, TextFormatFlags.NoPrefix);
-        }
-        return y + LineHeight;
-    }
-
-    /// <summary>Table of the processes that mattered, with a red/amber dot for those the analyzer blamed.</summary>
-    private void DrawHotTable(Graphics g, int left, int y)
-    {
-        Write(g, "Processes during the incident", left, y, Heading, _bold);
-        y += LineHeight;
-        Write(g, "Grouped by name; flagged = analyzer suspicion. Blank = not observed in that top list.", left, y, Muted, Font);
-        y += LineHeight;
-        int width = ClientSize.Width - 2 * left;
-        int nameWidth = width * 2 / 7;
-        int column = (width - nameWidth) / 5;
-        string[] headers = ["flagged", "peak CPU", "faults/s", "I/O MB/s", "memory MB"];
-        for (int c = 0; c < headers.Length; c++) Cell(g, headers[c], left + nameWidth + c * column, y, column, Muted, Font);
-        y += LineHeight;
-        if (_hot.Count == 0) Write(g, "  none recorded", left, y, Muted, Font);
-
-        int dot = Scale(BaseDot);
-        foreach (HotProcess p in _hot)
-        {
-            if (p.BlamedSeconds > 0)
-            {
-                using var brush = new SolidBrush(p.BlamedBad ? BadColor : WarnColor);
-                g.FillEllipse(brush, left, y + (LineHeight - dot) / 2f, dot, dot);
-            }
-            Write(g, p.Name, left + 2 * dot, y, TextColor, Font, nameWidth - 2 * dot);
-            // Blank, not 0, when the process never made that top-N list.
-            static string Peak(double v, string format) => v > 0 ? v.ToString(format) : "";
-            string[] cells =
-            [
-                p.BlamedSeconds > 0 ? $"{p.BlamedSeconds} s" : "",
-                p.PeakCpu > 0 ? $"{p.PeakCpu:0}%" : "",
-                Peak(p.PeakFaults, "0"),
-                Peak(p.PeakIoMb, "0.0"),
-                Peak(p.PeakMemoryMb, "0"),
-            ];
-            for (int c = 0; c < cells.Length; c++) Cell(g, cells[c], left + nameWidth + c * column, y, column, TextColor, Font);
-            y += LineHeight;
-        }
-    }
-
-    /// <summary>Row label, right-aligned against the plot.</summary>
-    private void DrawLabel(Graphics g, string label, int y, int height)
-    {
-        int pad = Scale(BasePadding);
-        var bounds = new Rectangle(pad, y, Scale(BaseLabelColumn) - Scale(BaseRowGap), height);
-        TextRenderer.DrawText(g, label, Font, bounds, Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-    }
-
-    /// <summary>Draws one line of left-aligned text; returns the y of the next line.</summary>
-    private int Write(Graphics g, string text, int x, int y, Color color, Font font, int? width = null)
-    {
-        var bounds = new Rectangle(x, y, width ?? ClientSize.Width - x - Scale(BasePadding), LineHeight);
-        TextRenderer.DrawText(g, text, font, bounds, color, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-        return y + LineHeight;
-    }
-
-    /// <summary>Draws one right-aligned table cell.</summary>
-    private static void Cell(Graphics g, string text, int x, int y, int width, Color color, Font font) =>
-        TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, font.Height), color, TextFormatFlags.Right | TextFormatFlags.NoPrefix);
-
-    /// <summary>The second under the mouse, or -1 when outside the plot.</summary>
-    private int IndexAt(Point p)
-    {
-        if (_error is not null || _seconds.Count == 0) return -1;
-        Rectangle plot = PlotBounds();
-        if (!plot.Contains(p)) return -1;
-        if (_seconds.Count == 1) return 0;
-        double time = _seconds[0].Time + (p.X - plot.Left) * (_seconds[^1].Time - _seconds[0].Time) / (double)plot.Width;
-        return Enumerable.Range(0, _seconds.Count).MinBy(i => Math.Abs(_seconds[i].Time - time));
-    }
-
-    /// <summary>X position of second <paramref name="index"/> within <paramref name="plot"/>.</summary>
-    private int X(int index, Rectangle plot) =>
-        _seconds.Count <= 1 ? plot.Left + plot.Width / 2 :
-            plot.Left + (int)Math.Round((_seconds[index].Time - _seconds[0].Time) * plot.Width / (double)(_seconds[^1].Time - _seconds[0].Time));
-
-    private static Color HealthColor(ServiceMessage s) => s.Stall || s.Health == "bad" ? BadColor : s.Health == "warn" ? WarnColor : TextColor;
-
-    private static string LocalTime(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime.ToString(TimeFormat);
-
-    private int LineHeight => Font.Height + Scale(BaseLineGap);
-
-    /// <summary>Converts 96-DPI pixels to device pixels.</summary>
-    private int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / DefaultDpi);
 }

@@ -1,48 +1,126 @@
 namespace Hotspot.Tray;
 
-/// <summary>Shared, evidence-based language for live status, history, and incident details.</summary>
+/// <summary>Short answers grounded in collector findings, never inferred from top usage alone.</summary>
 internal static class IncidentPresentation
 {
-    /// <summary>Describes how an incident was created, independently of its severity.</summary>
-    public static string Kind(ServiceMessage incident) => incident.Marked ? "Manual capture" : "Automatic";
+    /// <summary>Preserves the analyzer's ranked cause, preferring a resource finding over a symptom.</summary>
+    public static FindingRow? Cause(ServiceMessage message) =>
+        message.Findings.FirstOrDefault(f => f.Category is not ("latency" or "stall")) ?? message.Findings.FirstOrDefault();
 
-    /// <summary>Uses words as well as color to communicate the collector's verdict.</summary>
-    public static string Verdict(ServiceMessage message) => message.Stall ? "Stall"
-        : message.Health == "bad" ? "High pressure"
-        : message.Health == "warn" ? "Some pressure" : "No issue detected";
+    /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
+    public static string Who(ServiceMessage message) => Cause(message) is { } finding
+        ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system" ? "System" : finding.Culprit
+        : message.Stall ? "Unknown cause" : "No bottleneck detected";
 
-    /// <summary>Formats a dated local timestamp so incidents from different days cannot be confused.</summary>
-    public static string When(long unixMs) =>
-        DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime.ToString("g");
+    /// <summary>Names the mechanism, not the top process's activity.</summary>
+    public static string What(ServiceMessage message) => Cause(message)?.Category switch
+    {
+        "cpu" => "CPU contention", "memory" => "Memory pressure", "disk" => "Storage delay",
+        "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
+        "latency" => "Wake delay", "stall" => "Unidentified stall", _ => message.Stall ? "Unidentified stall" : "No measured issue"
+    };
+
+    /// <summary>Shows the actual measured evidence; the qualification stays short and adjacent to the claim.</summary>
+    public static string Evidence(ServiceMessage message) => Cause(message)?.Detail
+        ?? (message.Stall ? "Lag measured; cause unidentified." : "No measured pressure.");
+
+    /// <summary>Offers a reversible next step, never a suggestion to terminate system or driver processes.</summary>
+    public static string NextStep(ServiceMessage message) => Cause(message)?.Category switch
+    {
+        "cpu" => "Check its workload or priority.",
+        "memory" => "Reduce memory use; check paging.",
+        "disk" => "Pause heavy I/O; check the drive.",
+        "driver" or "interrupts" => "Check the driver or connected device.",
+        "stall" or "latency" => "Check drivers, GPU, and power settings.",
+        _ => ""
+    };
+
+    /// <summary>Includes the date for older incidents, seconds for same-day diagnosis.</summary>
+    public static string When(long unixMs)
+    {
+        DateTime time = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime;
+        return time.ToString(time.Date == DateTime.Today ? "HH:mm:ss" : "MMM d HH:mm");
+    }
 
     /// <summary>Formats the inclusive one-second incident window.</summary>
     public static string Duration(ServiceMessage incident) =>
         TimeSpan.FromMilliseconds(Math.Max(0, incident.End - incident.Start) + 1000).ToString(@"m\:ss");
 
-    /// <summary>Explains analyzer findings without equating top usage with proof of causation.</summary>
-    public static string Evidence(ServiceMessage message)
+    /// <summary>Uses the highest-priority finding to choose the one relevant resource graph.</summary>
+    public static SignalMetric Resource(ServiceMessage message) => Cause(message)?.Category switch
     {
-        string findings = message.Findings.Count == 0
-            ? message.Stall ? "Lag was measured, but its bottleneck is unidentified."
-                : "No measured bottleneck was identified. Unmeasured causes are still possible."
-            : string.Join(Environment.NewLine, message.Findings.Select(f => $"{Category(f.Category)} | {f.Culprit}: {f.Detail}"));
-        return $"{findings}{Environment.NewLine}{Environment.NewLine}Suspected causes are heuristic, not proof. High usage alone is not a diagnosis.";
+        "cpu" => SignalMetric.Cpu,
+        "memory" => Cause(message)!.Detail.Contains("fault", StringComparison.OrdinalIgnoreCase)
+            ? SignalMetric.Paging : Cause(message)!.Detail.StartsWith("commit", StringComparison.OrdinalIgnoreCase) ? SignalMetric.Commit : SignalMetric.Memory,
+        "disk" => SignalMetric.Disk,
+        "driver" or "interrupts" => SignalMetric.CoreInterrupts,
+        _ => SignalMetric.Cpu
+    };
+}
+
+/// <summary>A labeled signal with a stable minimum scale; unavailable values are NaN, never zero.</summary>
+internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format)
+{
+    public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms");
+    public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms");
+    public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%");
+    public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%");
+    public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%");
+    public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%");
+    public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults, 1000, v => $"{v:0}/s");
+    public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%");
+    public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms");
+}
+
+/// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.</summary>
+internal sealed class DiagnosisView : UserControl
+{
+    private readonly Label _what = new() { Dock = DockStyle.Top, Height = 24 };
+    private readonly Label _who = new() { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true };
+    private readonly Label _evidence = new() { Dock = DockStyle.Top, Height = 48, AutoEllipsis = true };
+    private readonly Label _next = new() { Dock = DockStyle.Top, Height = 24, AutoEllipsis = true };
+    private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
+    private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
+
+    /// <summary>Builds a compact, accessible text hierarchy without paragraphs or raw telemetry tables.</summary>
+    public DiagnosisView()
+    {
+        Height = 128;
+        AutoScaleMode = AutoScaleMode.Inherit;
+        BackColor = DarkUi.Background;
+        ForeColor = DarkUi.Text;
+        _who.Font = _nameFont;
+        _what.Font = _meta;
+        _next.Font = _meta;
+        _what.ForeColor = DarkUi.Accent;
+        _evidence.ForeColor = DarkUi.Text;
+        _next.ForeColor = DarkUi.Muted;
+        Controls.Add(_next);
+        Controls.Add(_evidence);
+        Controls.Add(_who);
+        Controls.Add(_what);
     }
 
-    /// <summary>Names resource domains without mislabeling interrupt load as per-core CPU saturation.</summary>
-    private static string Category(string category) => category switch
+    /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.</summary>
+    public void ShowDiagnosis(ServiceMessage? message, string? state = null)
     {
-        "cpu" => "CPU pressure", "memory" => "Memory / paging", "disk" => "Storage",
-        "driver" => "Driver", "interrupts" => "Interrupts (DPC / ISR)",
-        "latency" => "Responsiveness", "stall" => "Unidentified bottleneck", _ => category
-    };
+        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "driver" or "interrupts";
+        _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
+        _what.Text = state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
+            : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");
+        _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
+        _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
+        _next.Text = message is null ? "" : IncidentPresentation.NextStep(message);
+        _tip.SetToolTip(_who, _who.Text);
+        _tip.SetToolTip(_evidence, _evidence.Text);
+        AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
+    }
 
-    /// <summary>Reports measurements and missing capabilities in plain text for copying and assistive technology.</summary>
-    public static string Signals(ServiceMessage sample) =>
-        $"App wake delay: {sample.NormalLateMs:0.0} ms; time-critical wake delay: {sample.RtLateMs:0.0} ms\r\n" +
-        $"CPU: {sample.Cpu:0.0}%; memory used: {sample.MemoryLoad:0}%; hard page faults: {sample.HardFaults:0}/s\r\n" +
-        $"Memory available: {sample.AvailableMb:0} MB; committed: {sample.Commit:0}%\r\n" +
-        (sample.DiskLatencyMs < 0 ? "Disk latency and queue: not measured" : $"Disk latency: {sample.DiskLatencyMs:0.0} ms; queue: {sample.DiskQueue:0.0}") +
-        $"\r\nDPC: {sample.Dpc:0.0}%; ISR: {sample.Isr:0.0}%; busiest core interrupts: {sample.MaxCoreInterrupt:0.0}%\r\n" +
-        (sample.DriverTrace ? "Per-driver attribution: available" : "Per-driver attribution: unavailable (requires admin)");
+    /// <summary>Releases the owned type and tooltip resources.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) { _tip.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+    }
 }
