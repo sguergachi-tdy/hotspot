@@ -204,7 +204,7 @@ internal static class TrayTests
         Check(!Descendants(flyout).Any(c => c is TabControl or ListView), "live popup has no tabs or telemetry grid");
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var recentList = (IncidentList)Get(flyout, "_recent")!;
-        Check(recentList.Height >= flyout.Font.Height * 2, "compact popup has space for a readable recent incident");
+        Check(recentList.Height >= recentList.ItemHeight, "compact popup shows the whole recent incident row without clipping");
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
         Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
             "the recent incident is labeled as history, directly above its row");
@@ -261,6 +261,10 @@ internal static class TrayTests
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2, "live view has inline wake and resource sparklines");
         Check(((Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!).Height == DarkUi.Scale(24, flyout.DeviceDpi),
             "one-line evidence keeps the next step directly beneath it without an empty line");
+        var diagnosisView = (DiagnosisView)Get(flyout, "_diagnosis")!;
+        Check(diagnosisView.Controls.OfType<Label>().All(l => l.Visible == (l.Text.Length > 0)) &&
+            diagnosisView.Height == diagnosisView.Padding.Vertical + diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Sum(l => l.Height),
+            "diagnosis collapses empty lines, so the gap to the graphs is always one section gap");
         SaveScreenshot(flyout, screenshots, "live-status.png");
         flyout.Size = flyout.MinimumSize;
         Application.DoEvents();
@@ -269,6 +273,7 @@ internal static class TrayTests
             capture.ClientSize.Width >= TextRenderer.MeasureText(capture.Text.Replace("&", ""), capture.Font).Width + capture.Padding.Horizontal,
             "navigation and the complete Capture now label fit at the minimum popup width");
         SaveScreenshot(flyout, screenshots, "live-small.png");
+        Check(recentList.Height >= recentList.ItemHeight, "the minimum popup size still shows the whole recent incident row");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
         using (var disabled = new Bitmap(capture.Width, capture.Height))

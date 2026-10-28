@@ -283,21 +283,22 @@ internal sealed class Sparkline : Control
         Invalidate();
     }
 
-    /// <summary>Labels the latest value directly; zero, missing, and time gaps remain distinct.</summary>
+    /// <summary>Labels the latest value directly; zero, missing, and time gaps remain distinct. Padding is spacing, not plot area.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         double value = _samples.Count == 0 ? double.NaN : _metric.Value(_samples[^1]);
         int labelWidth = (int)Math.Round(144 * DeviceDpi / 96.0);
         double top = SignalPlot.ScaleTop(_samples, _metric);
-        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, 0, labelWidth, Height / 2), DarkUi.Muted);
-        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, Height / 2, labelWidth, Height / 2), DarkUi.Muted);
+        int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
+        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, labelWidth, height / 2), DarkUi.Muted);
+        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, y + height / 2, labelWidth, height / 2), DarkUi.Muted);
         int valueWidth = (int)Math.Round(72 * DeviceDpi / 96.0);
         int gap = (int)Math.Round(DarkUi.Grid * DeviceDpi / 96.0);
-        var plot = new Rectangle(labelWidth, gap, Width - labelWidth - valueWidth - gap, Math.Max(1, Height - 2 * gap));
+        var plot = new Rectangle(labelWidth, y + gap, Width - labelWidth - valueWidth - gap, Math.Max(1, height - 2 * gap));
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent);
         DarkUi.Write(e.Graphics, double.IsFinite(value) ? _metric.Format(value) : "n/a", Font,
-            new Rectangle(Width - valueWidth, 0, valueWidth, Height), DarkUi.Text, TextFormatFlags.Right);
+            new Rectangle(Width - valueWidth, y, valueWidth, height), DarkUi.Text, TextFormatFlags.Right);
     }
 }

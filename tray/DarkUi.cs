@@ -6,6 +6,10 @@ namespace Hotspot.Tray;
 internal static class DarkUi
 {
     public const int Grid = 8;
+    /// <summary>Space between related items inside one section.</summary>
+    public const int ItemGap = Grid;
+    /// <summary>Space between sections; always larger than any gap inside a section.</summary>
+    public const int SectionGap = 2 * Grid;
     public const float TitlePt = 16;
     public const float BodyPt = 10;
     public const float MetaPt = 9;

@@ -87,8 +87,8 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>Builds a compact, accessible text hierarchy without paragraphs or raw telemetry tables.</summary>
     public DiagnosisView()
     {
-        Height = 128;
         AutoScaleMode = AutoScaleMode.Inherit;
+        Padding = new Padding(0, 0, 0, DarkUi.SectionGap);
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
         _who.Font = _nameFont;
@@ -119,7 +119,7 @@ internal sealed class DiagnosisView : UserControl
         FitEvidence();
     }
 
-    /// <summary>Keeps the next step directly under one-line evidence; slack falls below the block, not inside it.</summary>
+    /// <summary>Keeps the next step directly under its evidence and collapses empty lines, so the block ends where its text ends.</summary>
     private void FitEvidence()
     {
         int line = DarkUi.Scale(24, DeviceDpi);
@@ -127,6 +127,14 @@ internal sealed class DiagnosisView : UserControl
             TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > _evidence.Width;
         int height = wraps ? 2 * line : line;
         if (_evidence.Height != height) _evidence.Height = height;
+        int content = Padding.Vertical;
+        foreach (Label label in (Label[])[_what, _who, _evidence, _next])
+        {
+            bool shown = label.Text.Length > 0;
+            if (label.Visible != shown) label.Visible = shown;
+            if (shown) content += label.Height;
+        }
+        if (Height != content) Height = content;
     }
 
     /// <summary>Rewraps evidence after docking gives it the current width.</summary>

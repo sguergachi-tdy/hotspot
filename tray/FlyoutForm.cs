@@ -7,12 +7,13 @@ internal sealed class FlyoutForm : DarkWindow
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
     private readonly Sparkline _wake = new() { Dock = DockStyle.Top };
-    private readonly Sparkline _resource = new() { Dock = DockStyle.Top };
+    private readonly Sparkline _resource = new() { Dock = DockStyle.Top, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
     private readonly IncidentList _recent = new() { Dock = DockStyle.Fill };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
-        Dock = DockStyle.Top, Height = 32, Padding = new Padding(0, 16, 0, 0), Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
+        Dock = DockStyle.Top, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
+        Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
     };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Button _capture;
@@ -30,12 +31,12 @@ internal sealed class FlyoutForm : DarkWindow
     /// <summary>Raised by history's saved-files action.</summary>
     public event Action? CapturesFolderRequested;
 
-    /// <summary>Builds one dark popup with in-place Live/History navigation and a shared capture action.</summary>
-    public FlyoutForm() : base("hotspot", new Size(480, 448))
+    /// <summary>Tall enough for the largest Live state (two-line evidence, last incident, and a status line) without clipping.</summary>
+    public FlyoutForm() : base("hotspot", new Size(480, 488))
     {
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        MinimumSize = new Size(432, 448);
+        MinimumSize = new Size(432, 488);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
         _capture.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -57,7 +58,7 @@ internal sealed class FlyoutForm : DarkWindow
         var navigation = new TableLayoutPanel
         {
             Dock = DockStyle.Top, Height = 48, ColumnCount = 2, RowCount = 1,
-            Padding = new Padding(0, 0, 0, 16)
+            Padding = new Padding(0, 0, 0, DarkUi.SectionGap)
         };
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

@@ -42,6 +42,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History** are underlined page selectors.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
+  Vertical spacing follows one rule: 8 px between items in a section, 16 px between sections; empty
+  diagnosis lines collapse instead of leaving gaps.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
