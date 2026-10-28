@@ -212,13 +212,15 @@ internal sealed class DarkLabel : Label
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
     public DarkLabel() => DoubleBuffered = true;
 
-    /// <summary>Avoids native font-dependent side bearings that shift the text off its control's grid anchor.</summary>
+    /// <summary>Avoids native font-dependent side bearings; one-line labels center like every painted row, so spacing is set by boxes, not hidden slack.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         Rectangle bounds = new(Padding.Left, Padding.Top,
             Math.Max(0, Width - Padding.Horizontal), Math.Max(0, Height - Padding.Vertical));
+        const TextFormatFlags common = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        bool singleLine = bounds.Height < 2 * Font.Height;
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
-            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter : TextFormatFlags.WordBreak));
     }
 }
 
@@ -377,7 +379,8 @@ internal class DarkWindow : Form
 /// <summary>Small dark incident index: one-line identity, one-line evidence, no grid chrome or extra columns.</summary>
 internal sealed class IncidentList : ListBox
 {
-    private const int RowHeight = 64;
+    private const int LineHeight = 24;
+    private const int RowHeight = 2 * LineHeight + DarkUi.SectionGap;
     private const int WsVScroll = 0x00200000;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private int _hoverIndex = -1;
@@ -471,16 +474,17 @@ internal sealed class IncidentList : ListBox
     }
 
     /// <summary>Draws one incident's identity, time, and evidence on the row grid.</summary>
+    /// <summary>Two text lines at the top of the row; the remaining height is the gap to the next row, so a heading above sits one line away.</summary>
     private void DrawRow(Graphics g, int index, int y, int right)
     {
         ServiceMessage incident = (ServiceMessage)Items[index];
         bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
         DarkUi.Write(g, IncidentPresentation.Who(incident), Font,
-            new Rectangle(0, y + Scale(8), right - Scale(144), Scale(24)), highlighted ? DarkUi.Accent : DarkUi.Text);
+            new Rectangle(0, y, right - Scale(144), Scale(LineHeight)), highlighted ? DarkUi.Accent : DarkUi.Text);
         DarkUi.Write(g, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(right - Scale(128), y + Scale(8), Scale(128), Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
+            new Rectangle(right - Scale(128), y, Scale(128), Scale(LineHeight)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
         DarkUi.Write(g, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(0, y + Scale(32), right, Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted);
+            _meta, new Rectangle(0, y + Scale(LineHeight), right, Scale(LineHeight)), highlighted ? DarkUi.Text : DarkUi.Muted);
     }
 
     /// <summary>Row bounds from the fixed row height, without a native round trip per row.</summary>

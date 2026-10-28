@@ -21,7 +21,10 @@ internal sealed class IncidentHistoryView : UserControl
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
         Dock = DockStyle.Fill;
-        var searchPanel = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = DarkUi.Surface, Cursor = Cursors.IBeam };
+        var searchPanel = new Panel { Dock = DockStyle.Fill, BackColor = DarkUi.Surface, Cursor = Cursors.IBeam };
+        // The field and the results are separate sections; rows start flush, so the gap lives here.
+        var searchRow = new Panel { Dock = DockStyle.Top, Height = 40 + DarkUi.SectionGap, Padding = new Padding(0, 0, 0, DarkUi.SectionGap) };
+        searchRow.Controls.Add(searchPanel);
         searchPanel.Controls.Add(_search);
         Rectangle IconBounds() => new(0, 0, 4 * DarkUi.Scale(DarkUi.Grid, searchPanel.DeviceDpi), searchPanel.Height);
         // A single-line TextBox is one glyph line tall; center it so the query sits on the field's optical middle.
@@ -36,7 +39,7 @@ internal sealed class IncidentHistoryView : UserControl
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&Files", openFolder));
         Controls.Add(_list);
-        Controls.Add(searchPanel);
+        Controls.Add(searchRow);
         Controls.Add(_status);
         Controls.Add(actions);
         _search.TextChanged += (_, _) => Rebuild();

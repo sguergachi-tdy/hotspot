@@ -32,11 +32,11 @@ internal sealed class FlyoutForm : DarkWindow
     public event Action? CapturesFolderRequested;
 
     /// <summary>Tall enough for the largest Live state (two-line evidence, last incident, and a status line) without clipping.</summary>
-    public FlyoutForm() : base("hotspot", new Size(480, 488))
+    public FlyoutForm() : base("hotspot", new Size(480, 496))
     {
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        MinimumSize = new Size(432, 488);
+        MinimumSize = new Size(432, 496);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
         _capture.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -57,8 +57,9 @@ internal sealed class FlyoutForm : DarkWindow
         tabs.Controls.AddRange([_liveTab, _historyTab]);
         var navigation = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 48, ColumnCount = 2, RowCount = 1,
-            Padding = new Padding(0, 0, 0, DarkUi.SectionGap)
+            Dock = DockStyle.Top, Height = 32 + DarkUi.SectionGap + DarkUi.Grid, ColumnCount = 2, RowCount = 1,
+            // The tab underline is ink at the box edge, unlike text lines with built-in leading; one extra grid step evens the section gap.
+            Padding = new Padding(0, 0, 0, DarkUi.SectionGap + DarkUi.Grid)
         };
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
