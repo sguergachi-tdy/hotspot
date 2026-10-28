@@ -1,0 +1,122 @@
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+
+namespace Hotspot.Tray;
+
+/// <summary>
+/// Keeps a connection to the service pipe forever: reads one JSON message per line, posts each to
+/// the UI thread, and reconnects with capped backoff whenever the pipe breaks.
+/// </summary>
+internal sealed class ServiceConnection : IDisposable
+{
+    private const string PipeName = "Hotspot";
+    private const int ConnectTimeoutMs = 2000;
+    private const int MinBackoffMs = 1000;
+    private const int MaxBackoffMs = 10000;
+    private const int MaxLineChars = 1024 * 1024;
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly SynchronizationContext _ui;
+    private readonly Action<ServiceMessage> _onMessage;
+    private readonly Action<bool> _onConnectedChanged;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly object _writeGate = new();
+    private StreamWriter? _writer;
+
+    /// <summary>Starts the background loop. Callbacks always run on <paramref name="ui"/>.</summary>
+    public ServiceConnection(SynchronizationContext ui, Action<ServiceMessage> onMessage, Action<bool> onConnectedChanged)
+    {
+        _ui = ui;
+        _onMessage = onMessage;
+        _onConnectedChanged = onConnectedChanged;
+        _ = Task.Run(RunAsync);
+    }
+
+    /// <summary>Sends a command line to the service; silently dropped while disconnected.</summary>
+    public void Send(string command)
+    {
+        lock (_writeGate)
+        {
+            try
+            {
+                _writer?.WriteLine(command);
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                // The read loop notices the broken pipe and reconnects.
+            }
+        }
+    }
+
+    /// <summary>Stops the loop and closes the pipe.</summary>
+    public void Dispose()
+    {
+        _stop.Cancel();
+        lock (_writeGate) _writer = null;
+    }
+
+    /// <summary>Connect / read / reconnect loop. Exits only on dispose.</summary>
+    private async Task RunAsync()
+    {
+        int backoffMs = MinBackoffMs;
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await pipe.ConnectAsync(ConnectTimeoutMs, _stop.Token).ConfigureAwait(false);
+                using var reader = new StreamReader(pipe, new UTF8Encoding(false));
+                lock (_writeGate) _writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+                _ui.Post(_ => _onConnectedChanged(true), null);
+                backoffMs = MinBackoffMs;
+
+                while (await reader.ReadLineAsync(_stop.Token).ConfigureAwait(false) is { } line)
+                {
+                    if (line.Length > MaxLineChars) continue;
+                    ServiceMessage? message = Parse(line);
+                    if (message is not null) _ui.Post(_ => _onMessage(message), null);
+                }
+            }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                // Service not running, restarting, or pipe broke: retry below.
+            }
+            finally
+            {
+                lock (_writeGate) _writer = null;
+            }
+
+            if (_stop.IsCancellationRequested) return;
+            _ui.Post(_ => _onConnectedChanged(false), null);
+            try
+            {
+                await Task.Delay(backoffMs, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            backoffMs = Math.Min(backoffMs * 2, MaxBackoffMs);
+        }
+    }
+
+    /// <summary>Parses one line; malformed input is logged and skipped rather than tearing down the connection.</summary>
+    private static ServiceMessage? Parse(string line)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<ServiceMessage>(line, JsonOptions);
+        }
+        catch (JsonException e)
+        {
+            TrayLog.Write($"bad message: {e.Message}");
+            return null;
+        }
+    }
+}

@@ -1,0 +1,177 @@
+// Unit tests for hotspotd's pure logic. Exit code 0 = all passed.
+
+#include <cstdio>
+#include <string>
+
+#include "../service/analyzer.h"
+#include "../service/capture_policy.h"
+#include "../service/driver_trace.h"
+#include "../service/json.h"
+#include "../service/metrics.h"
+#include "../service/model.h"
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+#define CHECK(condition)                                                  \
+  do {                                                                    \
+    ++g_checks;                                                           \
+    if (!(condition)) {                                                   \
+      ++g_failures;                                                       \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+    }                                                                     \
+  } while (0)
+
+using namespace hs;
+
+void testJson() {
+  JsonWriter w;
+  w.beginObject().field("a", 1).field("s", "q\"\\\n").key("arr").beginArray().value(1.5).value(true).endArray().endObject();
+  CHECK(w.str() == "{\"a\":1,\"s\":\"q\\\"\\\\\\u000a\",\"arr\":[1.50,true]}");
+
+  JsonWriter empty;
+  empty.beginObject().key("x").beginArray().endArray().key("o").beginObject().endObject().endObject();
+  CHECK(empty.str() == R"({"x":[],"o":{}})");
+}
+
+void testMetrics() {
+  CHECK(ratePerSecond(150, 100, 0.5) == 100);
+  CHECK(ratePerSecond(10, 100, 1) == 0);  // counter reset
+  CHECK(percentOf(5, 0) == 0);
+  CHECK(percentOf(200, 100) == 100);
+
+  // Two cores over 1 s (1e7 ticks each). Core 0: 50% busy with 20% DPC; core 1 idle.
+  std::vector<ProcessorTimes> a(2), b(2);
+  b[0] = {5'000'000, 7'000'000, 3'000'000, 2'000'000, 0};
+  b[1] = {10'000'000, 10'000'000, 0, 0, 0};
+  const CpuBreakdown cpu = computeCpu(a, b);
+  CHECK(cpu.busyPercent == 25);
+  CHECK(cpu.dpcPercent == 10);
+  CHECK(cpu.maxCoreInterruptPercent == 20);
+  CHECK(computeCpu({}, b).busyPercent == 0);
+}
+
+void testDriverTable() {
+  DriverTable t;
+  t.assign({{0x3000, "c.sys"}, {0x1000, "a.sys"}, {0, "zero.sys"}, {0x2000, "b.sys"}});
+  CHECK(t.size() == 3);
+  CHECK(t.find(0x500) == DriverTable::kNotFound);
+  CHECK(t.name(t.find(0x1000)) == "a.sys");
+  CHECK(t.name(t.find(0x2fff)) == "b.sys");
+  CHECK(t.name(t.find(0x3500)) == "c.sys");
+  CHECK(t.find(0x3000 + 0x8000000) == DriverTable::kNotFound);  // beyond any plausible module
+}
+
+void testAnalyzer() {
+  Sample calm;
+  calm.diskLatencyMs = 1;
+  calm.diskQueueDepth = 0;
+  Assessment ok = assess(calm);
+  CHECK(ok.health == Health::Good);
+  CHECK(!ok.stall);
+  CHECK(ok.summary == "OK");
+
+  Sample busy = calm;
+  busy.cpuPercent = 97;
+  busy.topCpu.push_back({42, "hog.exe", 80, 0, 0, 0});
+  Assessment cpu = assess(busy);
+  CHECK(cpu.health == Health::Bad);
+  CHECK(!cpu.findings.empty() && cpu.findings[0].culprit == "hog.exe");
+
+  Sample driver = calm;
+  driver.topDrivers.push_back({"ndis.sys", 20, 0, 5, 100});
+  driver.rtLatenessMs = 20;
+  Assessment drv = assess(driver);
+  CHECK(drv.stall);
+  CHECK(drv.findings[0].category == "driver" && drv.findings[0].culprit == "ndis.sys");
+
+  Sample mystery = calm;
+  mystery.normalLatenessMs = 150;
+  Assessment unknown = assess(mystery);
+  CHECK(unknown.stall);
+  CHECK(unknown.findings[0].category == "stall");
+
+  Sample unknownDisk;  // -1 = not measured: must not raise a disk finding
+  CHECK(assess(unknownDisk).health == Health::Good);
+}
+
+void testEpisodes() {
+  EpisodeTracker tracker;
+  Sample calm;
+  Sample stalled;
+  stalled.rtLatenessMs = 30;
+  const Assessment good = assess(calm);
+  const Assessment bad = assess(stalled);
+
+  CHECK(!tracker.onTick(1000, calm, good));
+  CHECK(!tracker.onTick(2000, stalled, bad));
+  CHECK(!tracker.onTick(3000, stalled, bad));
+  CHECK(!tracker.onTick(4000, calm, good));
+  CHECK(!tracker.onTick(5000, calm, good));
+  auto incident = tracker.onTick(6000, calm, good);
+  CHECK(incident.has_value());
+  if (incident) {
+    CHECK(incident->startMs == 2000 && incident->endMs == 3000);
+    CHECK(incident->stall);
+    CHECK(incident->peakRtLatenessMs == 30);
+  }
+
+  EpisodeTracker longRunning;
+  std::optional<Incident> split;
+  for (int64_t t = 0; t <= limits::kIncidentMaxMs + 1000 && !split; t += 1000) split = longRunning.onTick(t, stalled, bad);
+  CHECK(split.has_value());
+}
+
+void testCapturePolicy() {
+  using namespace capture_limits;
+  CapturePolicy p;
+  int64_t t = 0;
+  CHECK(p.onTick(t += 1000, Health::Good, false, false) == CaptureAction::None);
+  CHECK(p.onTick(t += 1000, Health::Warn, false, false) == CaptureAction::None);
+  CHECK(p.onTick(t += 1000, Health::Warn, false, false) == CaptureAction::None);
+  CHECK(p.onTick(t += 1000, Health::Warn, false, false) == CaptureAction::Arm);
+  CHECK(p.armed());
+  // Stall too soon after arming: buffer not filled yet.
+  CHECK(p.onTick(t += 1000, Health::Bad, true, false) == CaptureAction::None);
+  t += kMinArmedBeforeSaveMs;
+  CHECK(p.onTick(t, Health::Bad, true, false) == CaptureAction::Save);
+  CHECK(!p.armed());
+  CHECK(p.onTick(t += 1000, Health::Bad, true, false) == CaptureAction::Arm);
+  // Cooldown blocks an immediate second automatic save...
+  CHECK(p.onTick(t += kMinArmedBeforeSaveMs, Health::Bad, true, false) == CaptureAction::None);
+  // ...but a user request after the shorter cooldown saves.
+  CHECK(p.onTick(t += kUserSaveCooldownMs, Health::Good, false, true) == CaptureAction::Save);
+  CHECK(p.onTick(t += 1000, Health::Good, false, true) == CaptureAction::Arm);
+  // Quiet long enough: disarm.
+  CHECK(p.onTick(t += kDisarmAfterQuietMs, Health::Good, false, false) == CaptureAction::Disarm);
+
+  CapturePolicy off;
+  off.setMode(CaptureMode::Off);
+  CHECK(off.onTick(1000, Health::Bad, true, true) == CaptureAction::None);
+
+  CapturePolicy always;
+  always.setMode(CaptureMode::Always);
+  CHECK(always.onTick(1000, Health::Good, false, false) == CaptureAction::Arm);
+  CHECK(always.onTick(1000 + kDisarmAfterQuietMs * 2, Health::Good, false, false) == CaptureAction::None);
+  always.setMode(CaptureMode::Off);
+  CHECK(always.onTick(1000 + kDisarmAfterQuietMs * 3, Health::Good, false, false) == CaptureAction::Disarm);
+
+  CaptureMode mode;
+  CHECK(parseCaptureMode("always", mode) && mode == CaptureMode::Always);
+  CHECK(!parseCaptureMode("bogus", mode));
+}
+
+}  // namespace
+
+int main() {
+  testJson();
+  testMetrics();
+  testDriverTable();
+  testAnalyzer();
+  testEpisodes();
+  testCapturePolicy();
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

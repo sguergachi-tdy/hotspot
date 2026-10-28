@@ -1,0 +1,89 @@
+#pragma once
+// Data model shared by collectors, analyzer and protocol.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace hs {
+
+/// Per-process rates over the last sampling interval.
+struct ProcessStat {
+  uint32_t pid = 0;
+  std::string name;
+  double cpuPercent = 0;        // % of all logical processors
+  double hardFaultsPerSec = 0;  // page faults that had to read from disk
+  double ioBytesPerSec = 0;     // read + write + other transfer bytes
+  uint64_t privateBytes = 0;    // commit charge
+};
+
+/// Kernel DPC/ISR time attributed to one driver over the last interval.
+struct DriverStat {
+  std::string name;
+  double dpcMs = 0;
+  double isrMs = 0;
+  double maxMs = 0;  // longest single DPC or ISR
+  uint32_t count = 0;
+};
+
+/// One second of system state.
+struct Sample {
+  int64_t unixMs = 0;
+
+  double cpuPercent = 0;
+  double dpcPercent = 0;
+  double isrPercent = 0;
+  double maxCoreInterruptPercent = 0;  // worst single core DPC+ISR share
+
+  uint32_t memoryLoadPercent = 0;
+  uint64_t availableMb = 0;
+  double commitPercent = 0;
+  double hardFaultsPerSec = 0;
+
+  double diskLatencyMs = -1;  // worst disk average latency, -1 = unknown
+  double diskQueueDepth = -1; // worst disk queue depth, -1 = unknown
+
+  double rtLatenessMs = 0;      // worst wake-up delay of a time-critical thread
+  double normalLatenessMs = 0;  // worst wake-up delay of a normal-priority thread
+
+  std::vector<ProcessStat> topCpu;
+  std::vector<ProcessStat> topHardFaults;
+  std::vector<ProcessStat> topIo;
+  std::vector<ProcessStat> topMemory;
+  std::vector<DriverStat> topDrivers;
+  bool driverTraceActive = false;
+};
+
+enum class Health { Good = 0, Warn = 1, Bad = 2 };
+
+/// A suspected cause, ranked by `score`.
+struct Finding {
+  std::string category;  // driver, interrupts, cpu, memory, disk, latency, stall
+  std::string culprit;   // process/driver name
+  std::string detail;    // human-readable evidence
+  Health severity = Health::Warn;
+  double score = 0;
+};
+
+struct Assessment {
+  Health health = Health::Good;
+  bool stall = false;
+  std::vector<Finding> findings;  // sorted by score, descending
+  std::string summary;
+};
+
+/// A contiguous period of bad health and/or stalls.
+struct Incident {
+  int64_t startMs = 0;
+  int64_t endMs = 0;
+  bool stall = false;
+  Health worst = Health::Good;
+  double peakRtLatenessMs = 0;
+  double peakNormalLatenessMs = 0;
+  std::string summary;
+  std::vector<Finding> findings;  // from the worst second of the episode
+};
+
+const char* healthName(Health health);
+
+}  // namespace hs

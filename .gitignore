@@ -1,0 +1,6 @@
+bin/
+obj/
+tray/bin/
+tray/obj/
+*.etl
+obj_build.cmd

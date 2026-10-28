@@ -1,0 +1,80 @@
+namespace Hotspot.Tray;
+
+/// <summary>One process row from a top-N list.</summary>
+internal sealed class ProcessRow
+{
+    public int Pid { get; init; }
+    public string Name { get; init; } = "";
+    public double Cpu { get; init; }
+    public double HardFaults { get; init; }
+    public double IoBytes { get; init; }
+    public long PrivateBytes { get; init; }
+}
+
+/// <summary>Per-driver DPC/ISR time over the last second.</summary>
+internal sealed class DriverRow
+{
+    public string Name { get; init; } = "";
+    public double DpcMs { get; init; }
+    public double IsrMs { get; init; }
+    public double MaxMs { get; init; }
+    public long Count { get; init; }
+}
+
+/// <summary>A ranked suspected cause.</summary>
+internal sealed class FindingRow
+{
+    public string Category { get; init; } = "";
+    public string Culprit { get; init; } = "";
+    public string Detail { get; init; } = "";
+    public string Severity { get; init; } = "";
+}
+
+/// <summary>Deep-capture (WPR) status.</summary>
+internal sealed class CaptureInfo
+{
+    public string Mode { get; init; } = "";
+    public string State { get; init; } = "";
+    public string LastFile { get; init; } = "";
+}
+
+/// <summary>
+/// One line from the service. <see cref="Type"/> is "sample" or "incident"; fields not used by
+/// that type keep their defaults. A single shape keeps parsing to one call.
+/// </summary>
+internal sealed class ServiceMessage
+{
+    public string Type { get; init; } = "";
+    public string Health { get; init; } = "";
+    public bool Stall { get; init; }
+    public string Summary { get; init; } = "";
+    public List<FindingRow> Findings { get; init; } = [];
+
+    // sample
+    public long Time { get; init; }
+    public double Cpu { get; init; }
+    public double Dpc { get; init; }
+    public double Isr { get; init; }
+    public double MaxCoreInterrupt { get; init; }
+    public double MemoryLoad { get; init; }
+    public double AvailableMb { get; init; }
+    public double Commit { get; init; }
+    public double HardFaults { get; init; }
+    public double DiskLatencyMs { get; init; }
+    public double DiskQueue { get; init; }
+    public double RtLateMs { get; init; }
+    public double NormalLateMs { get; init; }
+    public bool DriverTrace { get; init; }
+    public List<ProcessRow> TopCpu { get; init; } = [];
+    public List<ProcessRow> TopHardFaults { get; init; } = [];
+    public List<ProcessRow> TopIo { get; init; } = [];
+    public List<ProcessRow> TopMemory { get; init; } = [];
+    public List<DriverRow> Drivers { get; init; } = [];
+    public CaptureInfo Capture { get; init; } = new();
+
+    // incident
+    public long Start { get; init; }
+    public long End { get; init; }
+    public double PeakRtLateMs { get; init; }
+    public double PeakNormalLateMs { get; init; }
+}
