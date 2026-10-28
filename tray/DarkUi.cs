@@ -35,21 +35,72 @@ internal static class DarkUi
         return button;
     }
 
+    /// <summary>Creates an underlined page selector with native mutually exclusive selection and keyboard navigation.</summary>
+    public static RadioButton Tab(string text)
+    {
+        var tab = new DarkTab
+        {
+            Text = text, Appearance = Appearance.Button, AutoSize = true, MinimumSize = new Size(0, 32),
+            FlatStyle = FlatStyle.Flat, BackColor = Background, ForeColor = Muted,
+            Padding = new Padding(0, 0, 16, 0), Margin = new Padding(0, 0, 8, 0),
+            TextAlign = ContentAlignment.MiddleCenter, UseVisualStyleBackColor = false, Cursor = Cursors.Hand
+        };
+        tab.FlatAppearance.BorderSize = 0;
+        tab.FlatAppearance.CheckedBackColor = Background;
+        tab.FlatAppearance.MouseOverBackColor = Surface;
+        tab.FlatAppearance.MouseDownBackColor = Border;
+        tab.CheckedChanged += (_, _) =>
+        {
+            tab.ForeColor = tab.Checked ? Text : Muted;
+            tab.Invalidate();
+        };
+        return tab;
+    }
+
+    /// <summary>Rounds measured hit targets to the same DPI-scaled grid without guessing glyph widths.</summary>
+    private static Size GridSize(Size measured, int dpi)
+    {
+        int step = Math.Max(1, (int)Math.Round(Grid * dpi / 96.0));
+        return new Size((measured.Width + step - 1) / step * step, Math.Max(measured.Height, 4 * step));
+    }
+
+    /// <summary>Draws page selection as text and an underline, never as an action-button box.</summary>
+    private sealed class DarkTab : RadioButton
+    {
+        /// <summary>Uses the same measured grid as actions while retaining native radio-group behavior.</summary>
+        public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
+
+        /// <summary>Aligns tab text to the page's text origin and makes selection and focus explicit.</summary>
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
+            e.Graphics.Clear(hover ? Surface : Background);
+            Write(e.Graphics, Text.Replace("&", ""), Font,
+                new Rectangle(0, 0, Width - Padding.Right, Height), ForeColor);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, DarkUi.Text, Background);
+            if (!Checked) return;
+            int thickness = Math.Max(1, (int)Math.Round(2 * DeviceDpi / 96.0));
+            using var brush = new SolidBrush(Accent);
+            int textWidth = TextRenderer.MeasureText(Text.Replace("&", ""), Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+            e.Graphics.FillRectangle(brush, 0, Height - thickness, Math.Min(textWidth, Width), thickness);
+        }
+    }
+
     /// <summary>Keeps disabled action text readable instead of native black-on-charcoal rendering.</summary>
     private sealed class DarkButton : Button
     {
         /// <summary>Measures real glyphs, then rounds the hit target to the monitor's spacing grid.</summary>
-        public override Size GetPreferredSize(Size proposedSize)
-        {
-            Size measured = base.GetPreferredSize(proposedSize);
-            int step = Math.Max(1, (int)Math.Round(Grid * DeviceDpi / 96.0));
-            return new Size((measured.Width + step - 1) / step * step, Math.Max(measured.Height, 4 * step));
-        }
+        public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
 
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Enabled) { base.OnPaint(e); return; }
             e.Graphics.Clear(BackColor);
+            if (FlatAppearance.BorderSize > 0)
+            {
+                using var border = new Pen(Muted, FlatAppearance.BorderSize);
+                e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            }
             DarkUi.Write(e.Graphics, Text.Replace("&", ""), Font, ClientRectangle, DarkUi.Muted, TextFormatFlags.HorizontalCenter);
         }
     }
@@ -58,7 +109,7 @@ internal static class DarkUi
     public static void Write(Graphics g, string text, Font font, Rectangle bounds, Color color,
         TextFormatFlags alignment = TextFormatFlags.Left) =>
         TextRenderer.DrawText(g, text, font, bounds, color,
-            alignment | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+            alignment | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
 
     /// <summary>Styles the tray menu and its dropdowns without white native chrome.</summary>
     public static void StyleMenu(ToolStrip menu, Font font)
@@ -90,6 +141,19 @@ internal static class DarkUi
         public override Color SeparatorLight => Background;
         public override Color CheckBackground => Surface;
         public override Color CheckSelectedBackground => Surface;
+    }
+}
+
+/// <summary>Left-aligned text uses the same unpadded glyph origin as the custom graphs and incident rows.</summary>
+internal sealed class DarkLabel : Label
+{
+    /// <summary>Avoids native font-dependent side bearings that shift the text off its control's grid anchor.</summary>
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Rectangle bounds = new(Padding.Left, Padding.Top,
+            Math.Max(0, Width - Padding.Horizontal), Math.Max(0, Height - Padding.Vertical));
+        TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
     }
 }
 
@@ -276,11 +340,11 @@ internal sealed class IncidentList : ListBox
         using (var background = new SolidBrush(highlighted ? DarkUi.Border : DarkUi.Background))
             e.Graphics.FillRectangle(background, e.Bounds);
         string who = IncidentPresentation.Who(incident);
-        DarkUi.Write(e.Graphics, who, Font, new Rectangle(Scale(8), y + Scale(8), Width - Scale(152), Scale(24)), DarkUi.Text);
+        DarkUi.Write(e.Graphics, who, Font, new Rectangle(0, y + Scale(8), Width - Scale(144), Scale(24)), DarkUi.Text);
         DarkUi.Write(e.Graphics, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(Width - Scale(144), y + Scale(8), Scale(128), Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
+            new Rectangle(Width - Scale(128), y + Scale(8), Scale(128), Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
         DarkUi.Write(e.Graphics, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(Scale(8), y + Scale(32), Width - Scale(16), Scale(24)), DarkUi.Muted);
+            _meta, new Rectangle(0, y + Scale(32), Width, Scale(24)), DarkUi.Muted);
         if (Items.Count > Capacity)
         {
             int height = Math.Max(Scale(16), Height * Capacity / Items.Count);

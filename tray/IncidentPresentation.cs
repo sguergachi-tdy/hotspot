@@ -76,10 +76,10 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.</summary>
 internal sealed class DiagnosisView : UserControl
 {
-    private readonly Label _what = new() { Dock = DockStyle.Top, Height = 24 };
-    private readonly Label _who = new() { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true };
-    private readonly Label _evidence = new() { Dock = DockStyle.Top, Height = 48, AutoEllipsis = true };
-    private readonly Label _next = new() { Dock = DockStyle.Top, Height = 24, AutoEllipsis = true };
+    private readonly Label _what = new DarkLabel { Dock = DockStyle.Top, Height = 24 };
+    private readonly Label _who = new DarkLabel { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true };
+    private readonly Label _evidence = new DarkLabel { Dock = DockStyle.Top, Height = 48, AutoEllipsis = true };
+    private readonly Label _next = new DarkLabel { Dock = DockStyle.Top, Height = 24, AutoEllipsis = true };
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };

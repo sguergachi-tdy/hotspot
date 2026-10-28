@@ -1,7 +1,7 @@
 namespace Hotspot.Tray;
 
 /// <summary>A compact searchable incident index, not another diagnostics dashboard.</summary>
-internal sealed class IncidentHistoryForm : DarkWindow
+internal sealed class IncidentHistoryView : UserControl
 {
     private readonly TextBox _search = new()
     {
@@ -9,21 +9,21 @@ internal sealed class IncidentHistoryForm : DarkWindow
         BackColor = DarkUi.Surface, ForeColor = DarkUi.Text, AccessibleName = "Search incidents"
     };
     private readonly IncidentList _list = new() { Dock = DockStyle.Fill };
-    private readonly Button _capture;
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 25, AutoEllipsis = true, ForeColor = DarkUi.Muted };
+    private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private List<ServiceMessage> _incidents = [];
 
-    /// <summary>Routes search, row activation, capture, and file recovery through the existing tray actions.</summary>
-    public IncidentHistoryForm(Action<ServiceMessage> showTimeline, Action capture, Action openFolder)
-        : base("hotspot / history", new Size(560, 480))
+    /// <summary>Embeds search, row activation, and file recovery inside the tray popup.</summary>
+    public IncidentHistoryView(Action<ServiceMessage> showTimeline, Action openFolder)
     {
-        MinimumSize = new Size(440, 320);
+        SuspendLayout();
+        AutoScaleMode = AutoScaleMode.Inherit;
+        BackColor = DarkUi.Background;
+        ForeColor = DarkUi.Text;
+        Dock = DockStyle.Fill;
         var searchPanel = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(8), BackColor = DarkUi.Surface };
         searchPanel.Controls.Add(_search);
-        searchPanel.Controls.Add(new Label { Text = "Search", Dock = DockStyle.Left, Width = 72, ForeColor = DarkUi.Muted });
-        _capture = DarkUi.Action("&Capture", capture);
+        searchPanel.Controls.Add(new DarkLabel { Text = "Search", Dock = DockStyle.Left, Width = 72, ForeColor = DarkUi.Muted });
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
-        actions.Controls.Add(_capture);
         actions.Controls.Add(DarkUi.Action("&Files", openFolder));
         Controls.Add(_list);
         Controls.Add(searchPanel);
@@ -49,10 +49,8 @@ internal sealed class IncidentHistoryForm : DarkWindow
     }
 
     /// <summary>Shows only meaningful progress or failure instead of permanent instructional copy.</summary>
-    public void UpdateCaptureState(bool ready, bool pending, string status)
+    public void UpdateCaptureState(bool ready, string status)
     {
-        _capture.Enabled = ready && !pending;
-        _capture.Text = pending ? "Saving..." : "&Capture";
         _status.Text = status.Length > 0 ? status : _list.Count == 0 ? _incidents.Count == 0 ? "No incidents yet" : "No matches"
             : ready ? "" : "Offline / saved incidents available";
     }
@@ -76,4 +74,7 @@ internal sealed class IncidentHistoryForm : DarkWindow
         if (keyData == (Keys.Control | Keys.F)) { _search.Focus(); _search.SelectAll(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
+
+    /// <summary>Moves keyboard focus into the in-place history search.</summary>
+    public void FocusSearch() => _search.Focus();
 }

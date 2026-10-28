@@ -6,7 +6,7 @@ internal sealed class TimelineForm : DarkWindow
     private readonly ServiceMessage _incident;
     private readonly TimelineChart _chart;
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
+    private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
 
     /// <summary>Raised by the report's history action.</summary>
     public event Action? HistoryRequested;

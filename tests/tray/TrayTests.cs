@@ -49,9 +49,9 @@ internal static class TrayTests
             Type = "incident", Start = start, End = start + 3000, Marked = true, Stall = true, Health = "bad",
             Timeline = timeline, Summary = "App wake delay with CPU pressure", Findings = first.Findings
         };
-        Check(IncidentHistoryForm.Matches(incident, "RENDER-worker"), "search includes finding names case-insensitively");
-        Check(!IncidentHistoryForm.Matches(incident, "absent"), "unmatched history search is empty");
-        Check(IncidentHistoryForm.Matches(incident, "cpu"), "search includes resource categories");
+        Check(IncidentHistoryView.Matches(incident, "RENDER-worker"), "search includes finding names case-insensitively");
+        Check(!IncidentHistoryView.Matches(incident, "absent"), "unmatched history search is empty");
+        Check(IncidentHistoryView.Matches(incident, "cpu"), "search includes resource categories");
         Check(IncidentPresentation.Duration(incident) == "0:04", "duration includes the final sample");
         var disk = new ServiceMessage { DiskLatencyMs = -1, Findings = [new FindingRow { Category = "disk" }] };
         Check(double.IsNaN(IncidentPresentation.Resource(disk).Value(disk)), "missing disk data is not labeled healthy");
@@ -90,8 +90,16 @@ internal static class TrayTests
         }
 
         ServiceMessage? opened = null;
-        using var history = new IncidentHistoryForm(i => opened = i, () => { }, () => { });
-        history.Show();
+        using var historyHost = new FlyoutForm();
+        var history = (IncidentHistoryView)Get(historyHost, "_history")!;
+        historyHost.IncidentClicked += i => opened = i;
+        historyHost.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+        IntPtr popupHandle = historyHost.Handle;
+        Rectangle popupBounds = historyHost.Bounds;
+        int formsBeforeHistory = Application.OpenForms.Count;
+        ((RadioButton)Get(historyHost, "_historyTab")!).PerformClick();
+        Check(history.Visible && historyHost.Handle == popupHandle && historyHost.Bounds == popupBounds && Application.OpenForms.Count == formsBeforeHistory,
+            "History changes the same popup content without creating, resizing, or moving a window");
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
         var search = (TextBox)Get(history, "_search")!;
         var list = (IncidentList)Get(history, "_list")!;
@@ -100,6 +108,7 @@ internal static class TrayTests
         list.AccessibilityObject.GetChild(0)!.Select(AccessibleSelection.TakeSelection | AccessibleSelection.TakeFocus);
         Key(list, Keys.Enter);
         Check(ReferenceEquals(opened, incident), "accessible selection and Enter open the actual incident");
+        historyHost.Show();
         search.Text = "render";
         Check(list.Count == 1, "search updates the visible list");
         search.Text = "no matching process";
@@ -123,9 +132,23 @@ internal static class TrayTests
         Check((int)Get(list, "_hoverIndex")! == list.IndexFromPoint(hoverRow) && list.SelectedIndex == selectedBeforeHover,
             "row hover feedback is synchronous and never steals the keyboard selection");
         Mouse(list, "OnMouseLeave", Point.Empty);
-        CheckDarkWindow(history);
-        SaveScreenshot(history, screenshots, "incident-history.png");
-        history.Close();
+        historyHost.Show();
+        search.Clear();
+        CheckDarkWindow(historyHost);
+        SaveScreenshot(historyHost, screenshots, "incident-history.png");
+        search.Text = "render";
+        ((RadioButton)Get(historyHost, "_liveTab")!).PerformClick();
+        Check(!history.Visible && ((Panel)Get(historyHost, "_live")!).Visible, "Live returns in place to the diagnosis");
+        ((RadioButton)Get(historyHost, "_historyTab")!).PerformClick();
+        Check(search.Text == "render" && historyHost.Handle == popupHandle && Application.OpenForms.Count == formsBeforeHistory,
+            "switching tabs preserves history search and creates no additional form");
+        historyHost.UpdateContent(false, null, [incident], [], captureStatus: "Disconnected");
+        Check(history.Visible && list.Count == 1 && search.Text == "render" && !((Button)Get(historyHost, "_capture")!).Enabled,
+            "offline updates keep in-place history, preserve search, and disable the shared capture action");
+        historyHost.UpdateContent(true, first, [incident], [], capturePending: true, captureStatus: "Saving");
+        Check(history.Visible && ((Button)Get(historyHost, "_capture")!).Text == "Saving...",
+            "capture progress updates in place without navigating away from history");
+        historyHost.Hide();
 
         using var flyout = new FlyoutForm();
         for (int i = 0; i < 60; i++)
@@ -140,10 +163,54 @@ internal static class TrayTests
         Check(recentList.Height >= flyout.Font.Height * 2, "compact popup has space for a readable recent incident");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         CheckDarkWindow(flyout);
+        var liveTab = (RadioButton)Get(flyout, "_liveTab")!;
+        var historyTab = (RadioButton)Get(flyout, "_historyTab")!;
+        var capture = (Button)Get(flyout, "_capture")!;
+        int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
+        Check(new Control[] { liveTab, historyTab, capture }.All(c => c.Width % navigationGrid == 0) &&
+            liveTab.PointToScreen(Point.Empty).Y == capture.PointToScreen(Point.Empty).Y,
+            "navigation and capture use measured grid widths and exactly the same top anchor");
+        Check(liveTab.Checked && !historyTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
+            "Live and History expose mutually exclusive navigation with an accessible selected state");
+        Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
+            capture.PointToScreen(Point.Empty).X - historyTab.PointToScreen(new Point(historyTab.Width, 0)).X >= 2 * DarkUi.Grid * flyout.DeviceDpi / 96 &&
+            capture.Right == capture.Parent!.ClientSize.Width && capture.FlatAppearance.BorderSize > 0 &&
+            liveTab.FlatAppearance.BorderSize == 0 && liveTab.FlatAppearance.CheckedBackColor == DarkUi.Background,
+            "Capture now is a separately grouped right-aligned outlined action, not a third tab");
+        int captureRequests = 0;
+        flyout.CaptureRequested += () => captureRequests++;
+        capture.PerformClick();
+        Check(captureRequests == 1 && liveTab.Checked && !historyTab.Checked,
+            "Capture invokes its action without changing the selected page");
+        historyTab.PerformClick();
+        capture.PerformClick();
+        Check(captureRequests == 2 && historyTab.Checked && !liveTab.Checked,
+            "the same capture action works from History without acting as navigation");
+        liveTab.PerformClick();
+        Control[] leftAligned = [(DiagnosisView)Get(flyout, "_diagnosis")!, (Sparkline)Get(flyout, "_wake")!,
+            (Sparkline)Get(flyout, "_resource")!, recentList, (Label)Get(flyout, "_status")!];
+        Check(leftAligned.All(c => flyout.PointToClient(c.PointToScreen(Point.Empty)).X == flyout.Padding.Left &&
+            flyout.PointToClient(c.PointToScreen(new Point(c.Width, 0))).X == flyout.ClientSize.Width - flyout.Padding.Right),
+            "diagnosis, graphs, recent incident and status share exact left and right content anchors");
+        Check(Descendants((Control)Get(flyout, "_diagnosis")!).OfType<Label>().All(l => l is DarkLabel && l.Left == 0),
+            "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2, "live view has inline wake and resource sparklines");
         SaveScreenshot(flyout, screenshots, "live-status.png");
+        flyout.Size = flyout.MinimumSize;
+        Application.DoEvents();
+        Check(capture.Parent!.ClientRectangle.Contains(capture.Bounds) &&
+            liveTab.Parent!.ClientRectangle.Contains(historyTab.Bounds) &&
+            capture.ClientSize.Width >= TextRenderer.MeasureText(capture.Text.Replace("&", ""), capture.Font).Width + capture.Padding.Horizontal,
+            "navigation and the complete Capture now label fit at the minimum popup width");
+        SaveScreenshot(flyout, screenshots, "live-small.png");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
+        using (var disabled = new Bitmap(capture.Width, capture.Height))
+        {
+            capture.DrawToBitmap(disabled, capture.ClientRectangle);
+            Check(disabled.GetPixel(0, 0).ToArgb() != capture.BackColor.ToArgb(),
+                "disabled capture retains its button outline instead of resembling another tab");
+        }
         Check(Descendants(flyout).OfType<Sparkline>().All(s => s.AccessibleDescription == "Not measured"), "offline graphs do not show stale data as live");
         SaveScreenshot(flyout, screenshots, "live-offline.png");
         flyout.UpdateContent(true, new ServiceMessage { Time = start - 60000 }, [incident], []);
@@ -230,7 +297,7 @@ internal static class TrayTests
         Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
         int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
         Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");
-        Check(Descendants(form).OfType<Button>().Where(b => b.Text.Length > 2).All(b =>
+        Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
             b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
             "action labels are fully visible after DPI scaling");
     }
@@ -264,6 +331,9 @@ internal static class TrayTests
         Set(tray, "_incidents", new LinkedList<ServiceMessage>());
         Set(tray, "_modeItems", Array.Empty<ToolStripMenuItem>());
         Set(tray, "_collector", new CollectorSupervisor());
+        var hungProbe = (HungWindowProbe)RuntimeHelpers.GetUninitializedObject(typeof(HungWindowProbe));
+        Set(hungProbe, "_current", Array.Empty<HungWindow>());
+        Set(tray, "_hungProbe", hungProbe);
 
         var sample = new ServiceMessage { Type = "sample", Time = 1000, Health = "offline" };
         var marked = new ServiceMessage { Type = "incident", Marked = true, Start = 1000, End = 1000, Timeline = timeline };
@@ -305,8 +375,10 @@ internal static class TrayTests
             Invoke(tray, "OnMessage", new ServiceMessage { Type = "incident", Marked = true });
             Check(!Pending(tray) && Viewer(tray) is null, "failed timeline save clears pending without opening");
             Invoke(tray, "ShowHistory");
-            ((Form)Get(tray, "_history")!).Close();
-            Check(Get(tray, "_history") is null, "closing history clears its reference before future samples and incidents");
+            Check(flyout.Visible && ((IncidentHistoryView)Get(flyout, "_history")!).Visible,
+                "tray history route uses the existing flyout instead of a separate window");
+            flyout.Close();
+            Check(!flyout.IsDisposed && !flyout.Visible, "closing history dismisses the reusable tray popup");
 
             Invoke(tray, "CaptureNow");
             Invoke(tray, "OnConnectedChanged", false);

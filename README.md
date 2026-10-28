@@ -37,8 +37,13 @@ The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Conso
 with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
 
 * **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
-  next step, and last-minute sparklines. **Capture** saves and opens a report. **History** searches
-  the newest 50 incidents, retained across restarts. Click a row or use arrows and Enter;
+  next step, and last-minute sparklines. The separate **Capture now** button saves and opens a report;
+  it is an action, not a page. **Live / History** are underlined page selectors.
+  Diagnosis, graph labels, incident rows, and status share the same text origin.
+  **History** switches
+  the same tray popup in place to search the newest 50 incidents, retained across restarts.
+  **Live** switches back without moving or resizing the popup; search and selection are preserved.
+  Only opening an incident creates a report window. Click a row or use arrows and Enter;
   Ctrl+F searches. Saved history stays available offline.
 * **Incident report**: the diagnosis sits above aligned small multiples. Hover to inspect a second,
   click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that

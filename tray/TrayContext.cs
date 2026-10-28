@@ -32,7 +32,6 @@ internal sealed class TrayContext : ApplicationContext
     private string _captureStatus = "";
     private DateTime _lastBalloon = DateTime.MinValue;
     private TimelineForm? _timeline;
-    private IncidentHistoryForm? _history;
     private readonly System.Windows.Forms.Timer _refreshTimer;
 
     /// <summary>Builds the UI and starts connecting to the service.</summary>
@@ -73,7 +72,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _flyout.IncidentClicked += ShowTimeline;
         _flyout.CaptureRequested += CaptureNow;
-        _flyout.HistoryRequested += ShowHistory;
+        _flyout.CapturesFolderRequested += OpenCapturesFolder;
         _hotkey = new HotkeyWindow(CaptureNow);
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -97,7 +96,6 @@ internal sealed class TrayContext : ApplicationContext
             _icon.Dispose();
             _flyout.Dispose();
             _timeline?.Dispose();
-            _history?.Dispose();
             foreach (Icon icon in _icons.Values) icon.Dispose();
         }
         base.Dispose(disposing);
@@ -125,7 +123,6 @@ internal sealed class TrayContext : ApplicationContext
             }
             _incidents.AddFirst(message);
             if (_incidents.Count > MaxIncidents) _incidents.RemoveLast();
-            _history?.UpdateIncidents(_incidents);
             MaybeNotify(message);
             if (_capturePending && message.Marked)
             {
@@ -177,7 +174,6 @@ internal sealed class TrayContext : ApplicationContext
         foreach (ToolStripMenuItem item in _modeItems) item.Checked = (string?)item.Tag == mode;
 
         if (_flyout.Visible) UpdateFlyout();
-        _history?.UpdateCaptureState(_connected && _lastSample is not null, _capturePending, CaptureStatus);
     }
 
     /// <summary>Shows a balloon for a fresh stall incident, at most once per cooldown (backlog incidents are old and skipped).</summary>
@@ -217,22 +213,13 @@ internal sealed class TrayContext : ApplicationContext
         ? "Still saving / viewer opens when ready"
         : _captureStatus;
 
-    /// <summary>Shows retained incidents without interrupting collection or replacing the current timeline.</summary>
+    /// <summary>Shows history inside the existing tray popup, never in another top-level window.</summary>
     private void ShowHistory()
     {
-        if (_history is null || _history.IsDisposed)
-        {
-            _history = new IncidentHistoryForm(ShowTimeline, CaptureNow, OpenCapturesFolder);
-            _history.FormClosed += (sender, _) =>
-            {
-                if (ReferenceEquals(sender, _history)) _history = null;
-            };
-        }
-        _history.UpdateIncidents(_incidents);
-        _history.UpdateCaptureState(_connected && _lastSample is not null, _capturePending, CaptureStatus);
-        _history.Show();
-        if (_history.WindowState == FormWindowState.Minimized) _history.WindowState = FormWindowState.Normal;
-        _history.Activate();
+        UpdateFlyout();
+        _flyout.ShowHistory();
+        if (!_flyout.Visible) _flyout.ShowNear(Cursor.Position);
+        else _flyout.Activate();
     }
 
     /// <summary>Requests a marked incident and opens its timeline once saved (plus WPR when usable).</summary>
