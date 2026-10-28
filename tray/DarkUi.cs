@@ -221,6 +221,7 @@ internal class DarkWindow : Form
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
     private const int WsExComposited = 0x02000000;
+    private const int DwmwaTransitionsForceDisabled = 3;
     private const int DwmwaCloak = 13;
     private readonly Button _close;
     private readonly Font _mono;
@@ -277,14 +278,21 @@ internal class DarkWindow : Form
         if (!value || Visible) { base.SetVisibleCore(value); return; }
         if (IsHandleCreated) Cloak(true);
         base.SetVisibleCore(true);
+        OnBeforeReveal();
         Refresh();
         Cloak(false);
     }
 
-    /// <summary>Cloaks a new hidden window before its first show without forcing early handle creation, which would skip DPI scaling.</summary>
+    /// <summary>Runs while shown but still cloaked, after any monitor DPI change, so final bounds never visibly jump.</summary>
+    protected virtual void OnBeforeReveal() { }
+
+    /// <summary>Cloaks a new hidden window before its first show without forcing early handle creation, which would skip DPI scaling;
+    /// DWM's show/hide animations are disabled so the window appears and disappears in one frame.</summary>
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        int disabled = 1;
+        _ = DwmSetWindowAttribute(Handle, DwmwaTransitionsForceDisabled, ref disabled, sizeof(int));
         if (!Visible) Cloak(true);
     }
 

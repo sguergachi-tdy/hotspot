@@ -16,6 +16,7 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly IncidentHistoryView _history;
     private readonly RadioButton _historyTab;
     private readonly RadioButton _liveTab;
+    private Screen? _screen;
 
     /// <summary>Raised when a recent incident is activated.</summary>
     public event Action<ServiceMessage>? IncidentClicked;
@@ -125,17 +126,36 @@ internal sealed class FlyoutForm : DarkWindow
         if (_samples.Count > MaxSamples) _samples.RemoveAt(0);
     }
 
-    /// <summary>Fits the popup beside the tray after monitor DPI scaling.</summary>
+    /// <summary>Shows the popup docked to the notification-area corner of the taskbar's screen.</summary>
     public void ShowNear(Point anchor)
     {
         PerformAutoScale();
-        Rectangle area = Screen.FromPoint(anchor).WorkingArea;
-        MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
-        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-        Location = new Point(Math.Clamp(anchor.X - Width / 2, area.Left, area.Right - Width),
-            Math.Clamp(anchor.Y - Height, area.Top, area.Bottom - Height));
+        _screen = TaskbarScreen(anchor);
+        // Show on the target monitor first, so any DPI rescale happens while the window is still cloaked.
+        if (!Visible) Location = _screen.WorkingArea.Location;
         Show();
         Activate();
+    }
+
+    /// <summary>Applies final bounds at the target monitor's DPI, before the first frame is revealed.</summary>
+    protected override void OnBeforeReveal()
+    {
+        if (_screen is null) return;
+        Rectangle area = _screen.WorkingArea, bounds = _screen.Bounds;
+        int gap = Px(DarkUi.Grid);
+        MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        // The tray sits at the right end of a horizontal taskbar and the bottom of a vertical one.
+        int x = area.Left > bounds.Left ? area.Left + gap : area.Right - Width - gap;
+        int y = area.Top > bounds.Top ? area.Top + gap : area.Bottom - Height - gap;
+        Location = new Point(Math.Max(area.Left, x), Math.Max(area.Top, y));
+    }
+
+    /// <summary>The screen whose taskbar was clicked; keyboard and menu invocations use the primary taskbar, which hosts the tray.</summary>
+    private static Screen TaskbarScreen(Point anchor)
+    {
+        Screen screen = Screen.FromPoint(anchor);
+        return screen.Bounds.Contains(anchor) && !screen.WorkingArea.Contains(anchor) ? screen : Screen.PrimaryScreen ?? screen;
     }
 
     /// <summary>The tray popup is reusable; closing it never stops collection.</summary>

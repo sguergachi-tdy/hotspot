@@ -38,7 +38,8 @@ with an eight-point spacing grid and distinct culprit, evidence, and metadata ty
 Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
 
 * **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
-  next step, and last-minute sparklines. The separate **Capture now** button saves and opens a report;
+  next step, and last-minute sparklines. The popup always docks to the notification-area corner,
+  directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History** are underlined page selectors.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
   **History** switches

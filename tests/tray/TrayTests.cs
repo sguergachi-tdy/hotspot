@@ -204,6 +204,14 @@ internal static class TrayTests
         var recentList = (IncidentList)Get(flyout, "_recent")!;
         Check(recentList.Height >= flyout.Font.Height * 2, "compact popup has space for a readable recent incident");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
+        Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;
+        int trayGap = DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi);
+        Check(flyout.Bottom == trayArea.Bottom - trayGap && flyout.Right == trayArea.Right - trayGap,
+            "popup docks to the notification-area corner, directly above the taskbar");
+        flyout.Hide();
+        flyout.ShowNear(new Point(trayArea.Left + trayArea.Width / 2, trayArea.Top));
+        Check(flyout.Bottom == trayArea.Bottom - trayGap && flyout.Right == trayArea.Right - trayGap,
+            "hotkey or menu invocation away from the taskbar still docks above the tray");
         CheckDarkWindow(flyout);
         var liveTab = (RadioButton)Get(flyout, "_liveTab")!;
         var historyTab = (RadioButton)Get(flyout, "_historyTab")!;
