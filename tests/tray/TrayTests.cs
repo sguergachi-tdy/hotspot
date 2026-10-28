@@ -134,9 +134,11 @@ internal static class TrayTests
         const int WheelDelta = 120;
         historyHost.Show();
         Application.DoEvents();
-        Check((GetWindowLong(historyHost.Handle, ExtendedWindowStyle) & Composited) != 0 &&
-            (GetWindowLong(list.Handle, ExtendedWindowStyle) & Composited) == 0,
-            "the whole popup presents one composited frame; the ListBox's private-DC class never gets the style itself");
+        Check((GetWindowLong(historyHost.Handle, ExtendedWindowStyle) & Composited) == 0 &&
+            Descendants(historyHost).Where(c => c is DarkLabel or IncidentList or Sparkline || c.GetType().Name is "DarkButton" or "DarkTab")
+                .All(c => (bool)typeof(Control).GetMethod("GetStyle", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(c, [ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint])!),
+            "each painted control presents its own buffered frame, so a hover or live update never repaints the whole popup");
         list.TopIndex = 0;
         int selectionBeforeScroll = list.SelectedIndex;
         int repaints = 0;
@@ -167,7 +169,7 @@ internal static class TrayTests
             "scrolling beyond the last incident stays bounded without changing selection");
         Key(list, Keys.Home);
         Key(list, Keys.PageDown);
-        Check(list.TopIndex > 0, "keyboard paging still scrolls the composited list");
+        Check(list.TopIndex > 0, "keyboard paging still scrolls the buffered list");
         int selectedBeforeHover = list.SelectedIndex;
         var hoverRow = new Point(12, 12);
         Mouse(list, "OnMouseMove", hoverRow);

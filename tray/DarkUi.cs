@@ -107,8 +107,12 @@ internal static class DarkUi
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Hover { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Pressed { get; set; }
 
-        /// <summary>Starts pointer tracking for instant underline feedback.</summary>
-        public DarkTab() => TrackPointer(this);
+        /// <summary>Starts pointer tracking for instant underline feedback, painted off-screen in one blit.</summary>
+        public DarkTab()
+        {
+            DoubleBuffered = true;
+            TrackPointer(this);
+        }
 
         /// <summary>Uses the same measured grid as actions while retaining native radio-group behavior.</summary>
         public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
@@ -136,8 +140,12 @@ internal static class DarkUi
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Hover { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Pressed { get; set; }
 
-        /// <summary>Starts pointer tracking for instant fill feedback.</summary>
-        public DarkButton() => TrackPointer(this);
+        /// <summary>Starts pointer tracking for instant fill feedback, painted off-screen in one blit.</summary>
+        public DarkButton()
+        {
+            DoubleBuffered = true;
+            TrackPointer(this);
+        }
 
         /// <summary>Measures real glyphs, then rounds the hit target to the monitor's spacing grid.</summary>
         public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
@@ -197,6 +205,9 @@ internal static class DarkUi
 /// <summary>Left-aligned text uses the same unpadded glyph origin as the custom graphs and incident rows.</summary>
 internal sealed class DarkLabel : Label
 {
+    /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
+    public DarkLabel() => DoubleBuffered = true;
+
     /// <summary>Avoids native font-dependent side bearings that shift the text off its control's grid anchor.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -220,8 +231,8 @@ internal class DarkWindow : Form
     private const int HtBottom = 15;
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
-    private const int WsExComposited = 0x02000000;
     private const int DwmwaTransitionsForceDisabled = 3;
+    private const uint RdwInvalidate = 0x0001, RdwErase = 0x0004, RdwAllChildren = 0x0080, RdwUpdateNow = 0x0100;
     private const int DwmwaCloak = 13;
     private readonly Button _close;
     private readonly Font _mono;
@@ -261,25 +272,15 @@ internal class DarkWindow : Form
     /// <summary>Converts logical pixels consistently for custom layout.</summary>
     protected int Px(int value) => DarkUi.Scale(value, DeviceDpi);
 
-    /// <summary>Presents every child window in one buffered frame, so opening, scrolling, and updates never paint piecemeal.</summary>
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            CreateParams parameters = base.CreateParams;
-            parameters.ExStyle |= WsExComposited;
-            return parameters;
-        }
-    }
-
-    /// <summary>Keeps the window cloaked until its first complete frame exists, so it never appears half-drawn.</summary>
+    /// <summary>Keeps the window cloaked until it and every child have painted, so it never appears half-drawn.
+    /// Each control double-buffers itself, so later hovers and live updates repaint only what changed, never the whole window.</summary>
     protected override void SetVisibleCore(bool value)
     {
         if (!value || Visible) { base.SetVisibleCore(value); return; }
         if (IsHandleCreated) Cloak(true);
         base.SetVisibleCore(true);
         OnBeforeReveal();
-        Refresh();
+        RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwErase | RdwAllChildren | RdwUpdateNow);
         Cloak(false);
     }
 
@@ -305,6 +306,9 @@ internal class DarkWindow : Form
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr window, IntPtr update, IntPtr region, uint flags);
 
     /// <summary>Positions the only window-chrome control above the content.</summary>
     protected override void OnLayout(LayoutEventArgs e)
@@ -401,6 +405,8 @@ internal sealed class IncidentList : ListBox
         Cursor = Cursors.Hand;
         AccessibleName = "Incidents";
         AccessibleRole = AccessibleRole.List;
+        // Every visible row is composed off-screen and presented in one blit; the native control keeps items, scrolling, and accessibility.
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
     }
 
     /// <summary>Keeps native item accessibility and scrolling without the light nonclient scrollbar.</summary>
@@ -439,33 +445,54 @@ internal sealed class IncidentList : ListBox
     /// <summary>Visible row capacity at the current DPI.</summary>
     private int Capacity => Math.Max(1, Height / Math.Max(1, Scale(RowHeight)));
 
-    /// <summary>Paints only visible rows and a narrow dark scroll-position marker.</summary>
-    protected override void OnDrawItem(DrawItemEventArgs e)
+    /// <summary>Paints the visible rows and a narrow dark scroll-position marker into one back buffer.</summary>
+    protected override void OnPaint(PaintEventArgs e)
     {
-        if (e.Index < 0 || e.Index >= Items.Count) return;
-        ServiceMessage incident = (ServiceMessage)Items[e.Index];
-        int y = e.Bounds.Top;
-        using (var background = new SolidBrush(DarkUi.Background))
-            e.Graphics.FillRectangle(background, e.Bounds);
+        e.Graphics.Clear(DarkUi.Background);
         bool scrollable = Items.Count > Capacity;
-        // A partly visible row would be cut through its text; the next scroll step reveals it whole.
-        if (scrollable && e.Bounds.Bottom > ClientSize.Height) return;
-        bool highlighted = e.Index == _hoverIndex || e.Index == SelectedIndex && Focused;
         int right = Width - (scrollable ? Scale(DarkUi.Grid) : 0);
-        DarkUi.Write(e.Graphics, IncidentPresentation.Who(incident), Font,
-            new Rectangle(0, y + Scale(8), right - Scale(144), Scale(24)), highlighted ? DarkUi.Accent : DarkUi.Text);
-        DarkUi.Write(e.Graphics, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(right - Scale(128), y + Scale(8), Scale(128), Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
-        DarkUi.Write(e.Graphics, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(0, y + Scale(32), right, Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted);
-        if (scrollable)
+        for (int index = TopIndex; index < Items.Count; index++)
         {
-            int height = Math.Max(Scale(16), Height * Capacity / Items.Count);
-            int top = (Height - height) * TopIndex / Math.Max(1, Items.Count - Capacity);
-            Rectangle marker = Rectangle.Intersect(e.Bounds, new Rectangle(Width - Scale(2), top, Scale(1), height));
-            using var brush = new SolidBrush(DarkUi.Border);
-            if (!marker.IsEmpty) e.Graphics.FillRectangle(brush, marker);
+            Rectangle row = RowBounds(index);
+            if (row.Top >= ClientSize.Height) break;
+            // A partly visible row would be cut through its text; the next scroll step reveals it whole.
+            if (scrollable && row.Bottom > ClientSize.Height) break;
+            if (row.IntersectsWith(e.ClipRectangle)) DrawRow(e.Graphics, index, row.Top, right);
         }
+        if (!scrollable) return;
+        int height = Math.Max(Scale(16), Height * Capacity / Items.Count);
+        int top = (Height - height) * TopIndex / Math.Max(1, Items.Count - Capacity);
+        using var brush = new SolidBrush(DarkUi.Border);
+        e.Graphics.FillRectangle(brush, Width - Scale(2), top, Scale(1), height);
+    }
+
+    /// <summary>Draws one incident's identity, time, and evidence on the row grid.</summary>
+    private void DrawRow(Graphics g, int index, int y, int right)
+    {
+        ServiceMessage incident = (ServiceMessage)Items[index];
+        bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
+        DarkUi.Write(g, IncidentPresentation.Who(incident), Font,
+            new Rectangle(0, y + Scale(8), right - Scale(144), Scale(24)), highlighted ? DarkUi.Accent : DarkUi.Text);
+        DarkUi.Write(g, IncidentPresentation.When(incident.Start), _meta,
+            new Rectangle(right - Scale(128), y + Scale(8), Scale(128), Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
+        DarkUi.Write(g, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
+            _meta, new Rectangle(0, y + Scale(32), right, Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted);
+    }
+
+    /// <summary>Row bounds from the fixed row height, without a native round trip per row.</summary>
+    private Rectangle RowBounds(int index) => new(0, (index - TopIndex) * ItemHeight, Width, ItemHeight);
+
+    /// <summary>Native selection and focus drawing would bypass the back buffer; route it through one buffered repaint instead.</summary>
+    protected override void OnDrawItem(DrawItemEventArgs e) => Invalidate();
+
+    /// <summary>Repaints only the rows whose hover cue changed.</summary>
+    private void SetHover(int index)
+    {
+        if (_hoverIndex == index) return;
+        if (_hoverIndex >= 0) Invalidate(RowBounds(_hoverIndex));
+        _hoverIndex = index;
+        if (index >= 0) Invalidate(RowBounds(index));
+        Update();
     }
 
     /// <summary>Shows the action target immediately without changing the keyboard selection or waiting for a tooltip.</summary>
@@ -474,19 +501,14 @@ internal sealed class IncidentList : ListBox
         base.OnMouseMove(e);
         int next = IndexFromPoint(e.Location);
         Cursor = next == NoMatches ? Cursors.Default : Cursors.Hand;
-        if (_hoverIndex == next) return;
-        _hoverIndex = next;
-        Invalidate();
-        Update();
+        SetHover(next);
     }
 
     /// <summary>Removes the hover cue immediately when the pointer leaves.</summary>
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        _hoverIndex = -1;
-        Invalidate();
-        Update();
+        SetHover(-1);
     }
 
     /// <summary>Clicking a row opens it immediately; the row under the pointer is resolved at click time.</summary>
@@ -513,9 +535,11 @@ internal sealed class IncidentList : ListBox
         if (notches == 0 || lines == 0 || Items.Count == 0) return;
         int next = Math.Clamp(TopIndex - notches * (lines < 0 ? Capacity : lines), 0, Math.Max(0, Items.Count - Capacity));
         if (next == TopIndex) return;
+        // The native list would draw every row itself while scrolling; suppress that and repaint once from the back buffer.
+        BeginUpdate();
         TopIndex = next;
         _hoverIndex = -1;
-        Invalidate();
+        EndUpdate();
     }
 
     /// <summary>Reserves list navigation keys while leaving Tab available to reach actions.</summary>
@@ -543,6 +567,7 @@ internal sealed class IncidentList : ListBox
     protected override void OnSelectedIndexChanged(EventArgs e)
     {
         base.OnSelectedIndexChanged(e);
+        Invalidate();
         AccessibleDescription = Selected is { } incident
             ? $"{IncidentPresentation.When(incident.Start)}. {IncidentPresentation.Who(incident)}. {IncidentPresentation.Evidence(incident)}. Enter to open."
             : "No incidents";

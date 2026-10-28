@@ -131,24 +131,32 @@ internal sealed class FlyoutForm : DarkWindow
     {
         PerformAutoScale();
         _screen = TaskbarScreen(anchor);
-        // Show on the target monitor first, so any DPI rescale happens while the window is still cloaked.
-        if (!Visible) Location = _screen.WorkingArea.Location;
+        // Docking while hidden is free; if the target monitor's DPI differs, the rescale and re-dock happen while still cloaked.
+        if (!Visible) Bounds = DockedBounds(_screen);
         Show();
         Activate();
     }
 
-    /// <summary>Applies final bounds at the target monitor's DPI, before the first frame is revealed.</summary>
+    /// <summary>Re-docks at the target monitor's DPI before the first frame is revealed; an unchanged position costs nothing.</summary>
     protected override void OnBeforeReveal()
     {
         if (_screen is null) return;
-        Rectangle area = _screen.WorkingArea, bounds = _screen.Bounds;
-        int gap = Px(DarkUi.Grid);
+        Rectangle area = _screen.WorkingArea;
         MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
-        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        Rectangle docked = DockedBounds(_screen);
+        if (Bounds != docked) Bounds = docked;
+    }
+
+    /// <summary>The popup's current size fitted to the work area and placed at the tray corner with one grid step of clearance.</summary>
+    private Rectangle DockedBounds(Screen screen)
+    {
+        Rectangle area = screen.WorkingArea, bounds = screen.Bounds;
+        int gap = Px(DarkUi.Grid);
+        var size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
         // The tray sits at the right end of a horizontal taskbar and the bottom of a vertical one.
-        int x = area.Left > bounds.Left ? area.Left + gap : area.Right - Width - gap;
-        int y = area.Top > bounds.Top ? area.Top + gap : area.Bottom - Height - gap;
-        Location = new Point(Math.Max(area.Left, x), Math.Max(area.Top, y));
+        int x = area.Left > bounds.Left ? area.Left + gap : area.Right - size.Width - gap;
+        int y = area.Top > bounds.Top ? area.Top + gap : area.Bottom - size.Height - gap;
+        return new Rectangle(new Point(Math.Max(area.Left, x), Math.Max(area.Top, y)), size);
     }
 
     /// <summary>The screen whose taskbar was clicked; keyboard and menu invocations use the primary taskbar, which hosts the tray.</summary>
