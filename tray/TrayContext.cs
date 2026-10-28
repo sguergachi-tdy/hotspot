@@ -10,8 +10,11 @@ internal sealed class TrayContext : ApplicationContext
     private const int MaxTooltipChars = 127;
     private const int MaxIncidents = 50;
     private const int BalloonTimeoutMs = 5000;
+    private const int UiRefreshIntervalMs = 2000;
     private static readonly TimeSpan BalloonCooldown = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FreshIncident = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CaptureDelayNotice = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan StaleSample = TimeSpan.FromSeconds(10);
 
     private readonly NotifyIcon _icon;
     private readonly Dictionary<string, Icon> _icons;
@@ -25,8 +28,12 @@ internal sealed class TrayContext : ApplicationContext
     private ServiceMessage? _lastSample;
     private bool _connected;
     private bool _capturePending;
+    private DateTime _captureRequestedAt;
+    private string _captureStatus = "";
     private DateTime _lastBalloon = DateTime.MinValue;
     private TimelineForm? _timeline;
+    private IncidentHistoryForm? _history;
+    private readonly System.Windows.Forms.Timer _refreshTimer;
 
     /// <summary>Builds the UI and starts connecting to the service.</summary>
     public TrayContext()
@@ -46,8 +53,10 @@ internal sealed class TrayContext : ApplicationContext
         deepCapture.DropDownItems.AddRange(_modeItems);
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Show hotspots", null, (_, _) => ToggleFlyout());
+        menu.Items.Add("Live status", null, (_, _) => ToggleFlyout());
         menu.Items.Add("Capture now (Ctrl+Alt+L)", null, (_, _) => CaptureNow());
+        menu.Items.Add("Incident history...", null, (_, _) => ShowHistory());
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(deepCapture);
         menu.Items.Add("Open captures folder", null, (_, _) => OpenCapturesFolder());
         Autostart.Initialize();
@@ -62,10 +71,15 @@ internal sealed class TrayContext : ApplicationContext
 
         _flyout = new FlyoutForm();
         _flyout.IncidentClicked += ShowTimeline;
+        _flyout.CaptureRequested += CaptureNow;
+        _flyout.HistoryRequested += ShowHistory;
         _hotkey = new HotkeyWindow(CaptureNow);
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _connection = new ServiceConnection(ui, OnMessage, OnConnectedChanged, _collector.EnsureRunning);
+        _refreshTimer = new System.Windows.Forms.Timer { Interval = UiRefreshIntervalMs };
+        _refreshTimer.Tick += (_, _) => Refresh();
+        _refreshTimer.Start();
         Refresh();
     }
 
@@ -75,12 +89,14 @@ internal sealed class TrayContext : ApplicationContext
         if (disposing)
         {
             _connection.Dispose();
+            _refreshTimer.Dispose();
             _hungProbe.Dispose();
             _hotkey.Dispose();
             _icon.Visible = false;
             _icon.Dispose();
             _flyout.Dispose();
             _timeline?.Dispose();
+            _history?.Dispose();
             foreach (Icon icon in _icons.Values) icon.Dispose();
         }
         base.Dispose(disposing);
@@ -95,14 +111,28 @@ internal sealed class TrayContext : ApplicationContext
         }
         else if (message.Type == "incident")
         {
+            LinkedListNode<ServiceMessage>? duplicate = _incidents.First;
+            while (duplicate is not null)
+            {
+                if (duplicate.Value.Start == message.Start && duplicate.Value.End == message.End && duplicate.Value.Marked == message.Marked)
+                {
+                    _incidents.Remove(duplicate);
+                    break;
+                }
+                duplicate = duplicate.Next;
+            }
             _incidents.AddFirst(message);
             if (_incidents.Count > MaxIncidents) _incidents.RemoveLast();
+            _history?.UpdateIncidents(_incidents);
             MaybeNotify(message);
             if (_capturePending && message.Marked)
             {
                 _capturePending = false;
+                _captureStatus = string.IsNullOrEmpty(message.Timeline)
+                    ? "The incident was recorded, but its timeline could not be saved. Check the captures folder and collector log."
+                    : $"Capture saved at {IncidentPresentation.When(message.End)}. Find it again in Incident history.";
                 if (!string.IsNullOrEmpty(message.Timeline)) ShowTimeline(message);
-                else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Could not save the incident timeline.", ToolTipIcon.Warning);
+                else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, ToolTipIcon.Warning);
             }
         }
         Refresh();
@@ -118,34 +148,40 @@ internal sealed class TrayContext : ApplicationContext
         {
             _lastSample = null;
             if (_capturePending)
+            {
+                _captureStatus = "Collector disconnected before capture completed. After reconnecting, check Incident history or capture again.";
                 _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector disconnected before capture completed. Try Capture now again.", ToolTipIcon.Warning);
+            }
             _capturePending = false;
         }
-        else _incidents.Clear();  // the service resends its backlog on connect
+        // Keep history visible while reconnecting; replayed incidents replace matching entries below.
         Refresh();
     }
 
     /// <summary>Updates icon, tooltip, menu checks, and the flyout if it is visible.</summary>
     private void Refresh()
     {
-        string health = _connected && _lastSample is not null ? _lastSample.Health : "offline";
+        bool fresh = _lastSample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastSample.Time <= StaleSample.TotalMilliseconds;
+        string health = _connected && fresh ? _lastSample!.Health : "offline";
         _icon.Icon = _icons.GetValueOrDefault(health, _icons["offline"]);
 
         string tip = !_connected ? "Hotspot: starting collector..."
             : _lastSample is null ? "Hotspot: waiting for data"
+            : !fresh ? "Hotspot: measurements delayed"
             : $"Hotspot: {_lastSample.Summary}";
         _icon.Text = tip.Length > MaxTooltipChars ? tip[..MaxTooltipChars] : tip;
 
         string mode = _lastSample?.Capture.Mode ?? "";
         foreach (ToolStripMenuItem item in _modeItems) item.Checked = (string?)item.Tag == mode;
 
-        if (_flyout.Visible) _flyout.UpdateContent(_connected, _lastSample, _incidents, _hungProbe.Current);
+        if (_flyout.Visible) UpdateFlyout();
+        _history?.UpdateCaptureState(_connected && _lastSample is not null, _capturePending, CaptureStatus);
     }
 
     /// <summary>Shows a balloon for a fresh stall incident, at most once per cooldown (backlog incidents are old and skipped).</summary>
     private void MaybeNotify(ServiceMessage incident)
     {
-        if (!incident.Stall) return;
+        if (!incident.Stall || _lastSample is null) return; // Backlog precedes the first live sample.
         DateTime end = DateTimeOffset.FromUnixTimeMilliseconds(incident.End).UtcDateTime;
         DateTime now = DateTime.UtcNow;
         if (now - end > FreshIncident || now - _lastBalloon < BalloonCooldown) return;
@@ -161,8 +197,40 @@ internal sealed class TrayContext : ApplicationContext
             _flyout.Hide();
             return;
         }
-        _flyout.UpdateContent(_connected, _lastSample, _incidents, _hungProbe.Current);
+        UpdateFlyout();
         _flyout.ShowNear(Cursor.Position);
+    }
+
+    /// <summary>Keeps capture and delayed-data feedback visible even when Windows suppresses balloons.</summary>
+    private void UpdateFlyout()
+    {
+        string status = CaptureStatus;
+        if (_lastSample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastSample.Time > StaleSample.TotalMilliseconds)
+            status = "Measurements are delayed. Values below are the last received, not current. " + status;
+        _flyout.UpdateContent(_connected, _lastSample, _incidents, _hungProbe.Current, _capturePending, status);
+    }
+
+    /// <summary>Explains delayed completion without falsely cancelling or submitting a duplicate capture.</summary>
+    private string CaptureStatus => _capturePending && DateTime.UtcNow - _captureRequestedAt > CaptureDelayNotice
+        ? "Still waiting for the saved incident. The viewer will open when it arrives."
+        : _captureStatus;
+
+    /// <summary>Shows retained incidents without interrupting collection or replacing the current timeline.</summary>
+    private void ShowHistory()
+    {
+        if (_history is null || _history.IsDisposed)
+        {
+            _history = new IncidentHistoryForm(ShowTimeline, CaptureNow, OpenCapturesFolder);
+            _history.FormClosed += (sender, _) =>
+            {
+                if (ReferenceEquals(sender, _history)) _history = null;
+            };
+        }
+        _history.UpdateIncidents(_incidents);
+        _history.UpdateCaptureState(_connected && _lastSample is not null, _capturePending, CaptureStatus);
+        _history.Show();
+        if (_history.WindowState == FormWindowState.Minimized) _history.WindowState = FormWindowState.Normal;
+        _history.Activate();
     }
 
     /// <summary>Requests a marked incident and opens its timeline once saved (plus WPR when usable).</summary>
@@ -170,20 +238,25 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (!_connected)
         {
+            _captureStatus = "Collector disconnected. Wait for reconnection before capturing.";
             _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector not running; cannot capture.", ToolTipIcon.Info);
             return;
         }
         // Backlog incidents precede the first sample, so do not arm auto-open until they are drained.
         if (_lastSample is null)
         {
+            _captureStatus = "Loading incident history. Try Capture now when current measurements arrive.";
             _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Waiting for collector data; try Capture now again shortly.", ToolTipIcon.Info);
             return;
         }
         if (_capturePending) return; // The collector coalesces requests until its next tick.
         _capturePending = _connection.Send("capture");
-        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _capturePending
+        _captureRequestedAt = DateTime.UtcNow;
+        _captureStatus = _capturePending
             ? "Capture requested. The incident viewer will open when saved."
-            : "Could not request capture. Try Capture now again.", _capturePending ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            : "Could not request capture. Try Capture now again.";
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, _capturePending ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        Refresh();
     }
 
     /// <summary>Opens the timeline window for <paramref name="incident"/>, replacing any open one.</summary>
@@ -191,6 +264,8 @@ internal sealed class TrayContext : ApplicationContext
     {
         _timeline?.Close();
         _timeline = new TimelineForm(incident);
+        _timeline.HistoryRequested += ShowHistory;
+        _timeline.CapturesFolderRequested += OpenCapturesFolder;
         _timeline.FormClosed += (sender, _) =>
         {
             if (ReferenceEquals(sender, _timeline)) _timeline = null;
@@ -215,7 +290,11 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     /// <summary>Sets the deep-capture mode on the service.</summary>
-    private void SetMode(string mode) => _connection.Send($"mode {mode}");
+    private void SetMode(string mode)
+    {
+        if (_connection.Send($"mode {mode}")) return;
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Could not change the recording mode. Wait for the collector to reconnect and try again.", ToolTipIcon.Warning);
+    }
 
     /// <summary>Opens the folder of the last capture, else the service's or console-mode captures folder.</summary>
     private void OpenCapturesFolder()

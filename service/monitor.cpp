@@ -1,7 +1,10 @@
 #include "monitor.h"
 
 #include <format>
+#include <filesystem>
+#include <fstream>
 
+#include "incident_history.h"
 #include "protocol.h"
 
 namespace hs {
@@ -60,6 +63,7 @@ void Monitor::onSessionChange(DWORD eventType, DWORD sessionId) {
 }
 
 void Monitor::run(HANDLE stopEvent) {
+  restoreIncidents();
   rtCanary_.start();
   normalCanary_.start();
   driverTrace_.start();
@@ -95,6 +99,26 @@ void Monitor::run(HANDLE stopEvent) {
   driverTrace_.stop();
   normalCanary_.stop();
   rtCanary_.stop();
+}
+
+void Monitor::restoreIncidents() {
+  // Read the older rotated file first, before any pipe clients or tick writes can race restoration.
+  for (const wchar_t* name : {L"incidents.jsonl.1", L"incidents.jsonl"}) {
+    const std::filesystem::path path = std::filesystem::path(dataDirectory_) / name;
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+      if (error) logger::warn("history: cannot inspect {} ({})", toUtf8(path.wstring()), error.message());
+      continue;
+    }
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+      logger::warn("history: cannot read {}", toUtf8(path.wstring()));
+      continue;
+    }
+    const size_t rejected = appendIncidentHistory(input, recentIncidents_, kRecentIncidents);
+    if (rejected) logger::warn("history: skipped {} incomplete or invalid frames", rejected);
+    if (input.bad()) logger::warn("history: read failed for {}", toUtf8(path.wstring()));
+  }
 }
 
 void Monitor::tick() {

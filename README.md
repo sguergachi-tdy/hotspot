@@ -31,6 +31,33 @@ With admin, the **adaptive deep capture** also arms WPR in memory-only circular 
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
 
+## Find the cause, then return to your work
+
+* **Live status** (left-click the tray icon): current verdict, suspected bottlenecks, current
+  signals, and the latest incidents. **Processes** and **Drivers and recording** keep technical
+  detail out of the overview without hiding it. Text and process-list updates pause while those
+  controls have focus so you can read or copy them; collection continues.
+* **Incident history** (tray menu or any viewer): search summaries, process names, and findings;
+  filter manual captures, automatic incidents, or stalls. Dates distinguish incidents from
+  different days. Arrow keys select an incident, Enter opens it, and Ctrl+F focuses search.
+  The collector restores the newest 50 incidents from its rotating log after a restart.
+  History remains visible during a disconnect, with replayed incidents deduplicated.
+* **Incident details**: suspected causes come before the timeline. Hover a second, click to pin it,
+  or Tab to the chart and use Left/Right, Home, and End. The evidence and accessible measurement
+  text follow that second. **Show saved peaks** returns to the incident overview; its chart
+  values are independent peaks across the saved timeline, including the lead-in, not one moment.
+  Resize or scroll to reach all rows. **Copy report** copies the current evidence for support.
+
+Findings are heuristic, not proof: a busy process is not necessarily a bottleneck. Unidentified
+lag stays unidentified. Interrupt load is DPC/ISR, **not** per-core CPU saturation. Missing disk
+measurements show as gaps or "Not measured," never as zero; recording and attribution capabilities
+are explained separately. Each timeline row names its own scale and uses elapsed time, preserving
+gaps between samples. Capture progress and failures remain visible in Live status even when
+Windows suppresses notifications.
+
+Retention is bounded: the newest 50 timeline files are kept. Incident metadata can outlive a file;
+history labels unavailable timelines and the viewer explains missing data rather than inventing it.
+
 ## Build
 
 Needs MSVC x64 build tools (VS 2019+) and the .NET 9 SDK.
@@ -40,7 +67,8 @@ build.cmd
 ```
 
 This builds `bin\hotspotd.exe`, runs the collector unit tests (`bin\hotspot_tests.exe`), publishes
-`bin\HotspotTray.exe`, and runs the tray capture-lifecycle tests (which briefly open test viewers).
+`bin\HotspotTray.exe`, and runs the tray capture-lifecycle and native UX tests (which briefly open
+test viewers). Production code contains no test-only hooks.
 
 ## Run (no admin needed)
 

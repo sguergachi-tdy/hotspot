@@ -36,6 +36,8 @@ class Monitor {
   void governSelf();
   void handleCommand(const std::string& command);
   void recordIncident(const Incident& incident);
+  /// Restores retained metadata from the rotating log before starting pipe clients.
+  void restoreIncidents();
   /// Saves the samples around `incident` to captures\incident-<start>-<end>.jsonl; returns the
   /// UTF-8 path, or "" if it could not be written. Needs no privileges.
   std::string writeTimeline(const Incident& incident);

@@ -1,288 +1,190 @@
 namespace Hotspot.Tray;
 
-/// <summary>
-/// Borderless, custom-painted hotspot panel. Builds a list of text lines and paints them; no child
-/// controls, so updating once a second costs a single repaint and nothing when hidden.
-/// </summary>
+/// <summary>Stable-size live status with native keyboard-accessible controls and progressive technical detail.</summary>
 internal sealed class FlyoutForm : Form
 {
-    private const int BaseWidth = 520;
-    private const int BasePadding = 12;
-    private const int BaseLineGap = 2;
-    private const int TopRows = 5;
-    private const int RecentIncidents = 5;
-    // Fixed panel height in lines, so the flyout never resizes as content changes. Typical
-    // content fits; anything beyond is cut with a "more" line. Clamped to the screen.
-    private const int VisibleLines = 56;
-    private const int BaseMarkerDiameter = 8;
     private const double BytesPerMb = 1024.0 * 1024.0;
-    private const double DefaultDpi = 96.0;
+    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 35, AutoEllipsis = true, AccessibleName = "Collector status" };
+    private readonly TextBox _evidence = Readout("Suspected bottlenecks");
+    private readonly TextBox _signals = Readout("Current signals");
+    private readonly TextBox _drivers = Readout("Driver and recording capabilities");
+    private readonly Label _captureStatus = new() { Dock = DockStyle.Bottom, Height = 48, AutoEllipsis = true };
+    private readonly Button _capture = new() { Text = "&Capture now", AutoSize = true, Enabled = false };
+    private readonly ListView _processes = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, AccessibleName = "Processes observed in top usage lists" };
+    private readonly ListView _recent = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, AccessibleName = "Latest incidents" };
+    private readonly Label _time = new() { Dock = DockStyle.Bottom, Height = 25 };
 
-    private static readonly Color Background = Color.FromArgb(0x1F, 0x1F, 0x1F);
-    private static readonly Color TextColor = Color.FromArgb(0xE6, 0xE6, 0xE6);
-    private static readonly Color Muted = Color.FromArgb(0x9A, 0x9A, 0x9A);
-    private static readonly Color Heading = Color.FromArgb(0x6C, 0xB6, 0xFF);
-    private static readonly Color WarnColor = Color.FromArgb(0xE3, 0xA0, 0x08);
-    private static readonly Color BadColor = Color.FromArgb(0xFF, 0x5C, 0x5C);
-
-    private static readonly Color HoverBackground = Color.FromArgb(0x33, 0x33, 0x33);
-
-    private readonly List<(string Text, Color Color, bool Bold, Color? Marker)> _lines = [];
-    // Line index -> incident, for the clickable "Recent incidents" lines.
-    private readonly Dictionary<int, ServiceMessage> _incidentLines = [];
-    private readonly Font _bold;
-    private int _hoverLine = -1;
-
-    /// <summary>Raised when the user clicks a recent incident; the flyout hides first.</summary>
+    /// <summary>Raised by an explicit keyboard or pointer activation of a recent incident.</summary>
     public event Action<ServiceMessage>? IncidentClicked;
+    /// <summary>Raised by the primary capture button.</summary>
+    public event Action? CaptureRequested;
+    /// <summary>Raised by the permanent incident-history action.</summary>
+    public event Action? HistoryRequested;
 
-    /// <summary>Creates the hidden flyout.</summary>
+    /// <summary>Builds a compact overview; process and driver details are available on separate tabs.</summary>
     public FlyoutForm()
     {
-        FormBorderStyle = FormBorderStyle.None;
+        Text = "Hotspot - Live status";
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
         ShowInTaskbar = false;
-        TopMost = true;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Background;
-        Font = new Font("Consolas", 9f);
-        _bold = new Font(Font, FontStyle.Bold);
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        Font = new Font("Segoe UI", 10);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(650, 600);
+        MinimumSize = new Size(420, 400);
+        Padding = new Padding(12);
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var overview = new TabPage("Overview") { Padding = new Padding(8) };
+        var overviewLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        overviewLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 95));
+        overviewLayout.Controls.Add(Heading("Suspected bottlenecks"), 0, 0);
+        overviewLayout.Controls.Add(_evidence, 0, 1);
+        overviewLayout.Controls.Add(Heading("Current signals"), 0, 2);
+        overviewLayout.Controls.Add(_signals, 0, 3);
+        overviewLayout.Controls.Add(Heading("Latest incidents - Enter to open"), 0, 4);
+        _recent.Columns.Add("When", 135);
+        _recent.Columns.Add("Summary", 400);
+        overviewLayout.Controls.Add(_recent, 0, 5);
+        overview.Controls.Add(overviewLayout);
+        var processes = new TabPage("Processes") { Padding = new Padding(8) };
+        foreach (var (label, width) in new[] { ("Process", 160), ("PID", 65), ("CPU %", 70), ("Faults/s", 80), ("I/O MB/s", 80), ("Private MB", 85), ("Finding", 110) })
+            _processes.Columns.Add(label, width);
+        processes.Controls.Add(_processes);
+        processes.Controls.Add(new Label { Text = "Top usage is not proof of cause. Blank means not in that top-5 list.", Dock = DockStyle.Top, Height = 45 });
+        var drivers = new TabPage("Drivers and recording") { Padding = new Padding(8) };
+        drivers.Controls.Add(_drivers);
+        tabs.TabPages.AddRange([overview, processes, drivers]);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 0, 0, 8) };
+        var history = new Button { Text = "Incident &history...", AutoSize = true };
+        actions.Controls.AddRange([_capture, history]);
+        Controls.Add(tabs);
+        Controls.Add(_time);
+        Controls.Add(_captureStatus);
+        Controls.Add(_status);
+        Controls.Add(actions);
+        _capture.Click += (_, _) => CaptureRequested?.Invoke();
+        history.Click += (_, _) => { Hide(); HistoryRequested?.Invoke(); };
+        _recent.ItemActivate += (_, _) =>
+        {
+            if (_recent.SelectedItems.Count == 0 || _recent.SelectedItems[0].Tag is not ServiceMessage incident) return;
+            Hide();
+            IncidentClicked?.Invoke(incident);
+        };
         Deactivate += (_, _) => Hide();
     }
 
-    /// <summary>Rebuilds the text and repaints.</summary>
-    public void UpdateContent(bool connected, ServiceMessage? s, IEnumerable<ServiceMessage> incidents, IReadOnlyList<HungWindow> hung)
+    /// <summary>Refreshes measurements without moving focus, changing tabs, or rebuilding incident selection.</summary>
+    public void UpdateContent(bool connected, ServiceMessage? sample, IEnumerable<ServiceMessage> incidents, IReadOnlyList<HungWindow> hung,
+        bool capturePending = false, string captureStatus = "")
     {
-        _lines.Clear();
-        _incidentLines.Clear();
-        var recent = incidents.Take(RecentIncidents).ToList();
-        if (!connected)
+        _capture.Enabled = connected && sample is not null && !capturePending;
+        _capture.Text = capturePending ? "Saving capture..." : "&Capture now";
+        _captureStatus.Text = captureStatus.Length > 0 ? captureStatus : "Feel lag? Capture now (Ctrl+Alt+L) saves recent measurements and opens the viewer.";
+        _status.Text = !connected ? "Collector disconnected - reconnecting..."
+            : sample is null ? "Connected - loading recent history..." : IncidentPresentation.Verdict(sample);
+        bool inspecting = _evidence.Focused || _signals.Focused || _drivers.Focused || _processes.Focused;
+        bool stale = sample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - sample.Time > TimeSpan.FromSeconds(10).TotalMilliseconds;
+        if (connected && stale) _status.Text = "Measurements delayed - showing last received values";
+        _time.Text = inspecting ? "Display paused while focused; collection continues."
+            : sample is null ? "No current measurements." : $"Last measurement: {IncidentPresentation.When(sample.Time)}";
+        SetReadout(_evidence, sample is null ? "Waiting for current measurements. Saved incidents remain available in Incident history."
+            : (hung.Count > 0 ? string.Join("\r\n", hung.Select(h => $"Not responding: {h.Process} ({h.Duration.TotalSeconds:0} s) - {h.Title}")) + "\r\n\r\n" : "") +
+              IncidentPresentation.Evidence(sample));
+        SetReadout(_signals, sample is null ? "Measurements unavailable while disconnected." : IncidentPresentation.Signals(sample));
+        SetReadout(_drivers, sample is null ? "Driver and recording status unavailable while disconnected."
+            : (sample.DriverTrace ? sample.Drivers.Count == 0 ? "No driver activity recorded." :
+                string.Join("\r\n", sample.Drivers.Select(d => $"{d.Name}: DPC {d.DpcMs:0.00} ms; ISR {d.IsrMs:0.00} ms; max {d.MaxMs:0.00} ms"))
+                : "Per-driver attribution is unavailable without admin. Overall interrupt measurements are still available.") +
+              $"\r\n\r\nWPR mode: {sample.Capture.Mode}\r\nWPR state: {sample.Capture.State}\r\n" +
+              (sample.Capture.State == "unavailable" ? "WPR deep traces require admin. Incident timelines still work.\r\n" : "") +
+              $"Last WPR trace: {(sample.Capture.LastFile.Length > 0 ? sample.Capture.LastFile : "None")}");
+        UpdateProcesses(sample);
+        ServiceMessage[] recent = incidents.Take(3).ToArray();
+        if (!_recent.Items.Cast<ListViewItem>().Select(i => i.Tag).SequenceEqual(recent))
         {
-            Add("Starting collector...", BadColor, true);
-            Add("If this persists, see %LOCALAPPDATA%\\Hotspot\\tray.log", Muted);
-            AddIncidents(recent);
-        }
-        else if (s is null)
-        {
-            Add("Waiting for data...", Muted);
-            AddIncidents(recent);
-        }
-        else
-        {
-            BuildSample(s, hung, recent);
-        }
-
-        Invalidate();
-    }
-
-    /// <summary>Adds the recent incidents as clickable lines (each opens its timeline).</summary>
-    private void AddIncidents(List<ServiceMessage> recent)
-    {
-        if (recent.Count == 0) return;
-        Section("Recent incidents (click for timeline)");
-        foreach (ServiceMessage i in recent)
-        {
-            string when = DateTimeOffset.FromUnixTimeMilliseconds(i.Start).LocalDateTime.ToString("HH:mm:ss");
-            double seconds = (i.End - i.Start) / 1000.0 + 1;
-            string kind = i.Marked ? "MARKED " : i.Stall ? "STALL " : "";
-            _incidentLines[_lines.Count] = i;
-            Add($"  {when} {seconds,4:0}s {kind}{i.Summary}", i.Stall ? BadColor : WarnColor);
+            _recent.BeginUpdate();
+            _recent.Items.Clear();
+            foreach (ServiceMessage incident in recent)
+                _recent.Items.Add(new ListViewItem([IncidentPresentation.When(incident.Start), $"{IncidentPresentation.Kind(incident)}: {incident.Summary}"]) { Tag = incident });
+            _recent.EndUpdate();
         }
     }
 
-    /// <summary>Shows a hand cursor and highlight over incident lines.</summary>
-    protected override void OnMouseMove(MouseEventArgs e)
+    /// <summary>Shows the union of all top lists, retaining selection by PID and leaving unmeasured entries blank.</summary>
+    private void UpdateProcesses(ServiceMessage? sample)
     {
-        base.OnMouseMove(e);
-        int top = Scale(BasePadding);
-        int line = e.Y >= top ? (e.Y - top) / LineHeight : -1;
-        int hover = _incidentLines.ContainsKey(line) ? line : -1;
-        if (hover == _hoverLine) return;
-        _hoverLine = hover;
-        Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
-        Invalidate();
+        if (_processes.Focused) return;
+        int? selectedPid = _processes.SelectedItems.Count > 0 ? _processes.SelectedItems[0].Tag as int? : null;
+        _processes.BeginUpdate();
+        _processes.Items.Clear();
+        if (sample is not null)
+        {
+            var all = sample.TopCpu.Concat(sample.TopHardFaults).Concat(sample.TopIo).Concat(sample.TopMemory)
+                .DistinctBy(p => p.Pid).OrderByDescending(p => sample.Findings.Any(f => f.BlamesProcess && f.Culprit == p.Name)).ThenByDescending(p => p.Cpu);
+            foreach (ProcessRow process in all)
+            {
+                ProcessRow? cpu = sample.TopCpu.FirstOrDefault(p => p.Pid == process.Pid);
+                ProcessRow? faults = sample.TopHardFaults.FirstOrDefault(p => p.Pid == process.Pid);
+                ProcessRow? io = sample.TopIo.FirstOrDefault(p => p.Pid == process.Pid);
+                ProcessRow? memory = sample.TopMemory.FirstOrDefault(p => p.Pid == process.Pid);
+                var row = new ListViewItem([process.Name, process.Pid.ToString(), cpu?.Cpu.ToString("0.0") ?? "",
+                    faults?.HardFaults.ToString("0") ?? "", io is null ? "" : (io.IoBytes / BytesPerMb).ToString("0.0"),
+                    memory is null ? "" : (memory.PrivateBytes / BytesPerMb).ToString("0"),
+                    sample.Findings.Any(f => f.BlamesProcess && f.Culprit == process.Name) ? "Suspected" : ""]) { Tag = process.Pid };
+                _processes.Items.Add(row);
+                row.Selected = selectedPid == process.Pid;
+            }
+        }
+        _processes.EndUpdate();
     }
 
-    /// <summary>Clears the hover highlight.</summary>
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        base.OnMouseLeave(e);
-        if (_hoverLine < 0) return;
-        _hoverLine = -1;
-        Cursor = Cursors.Default;
-        Invalidate();
-    }
-
-    /// <summary>Opens the clicked incident's timeline.</summary>
-    protected override void OnMouseClick(MouseEventArgs e)
-    {
-        base.OnMouseClick(e);
-        if (e.Button != MouseButtons.Left || !_incidentLines.TryGetValue(_hoverLine, out ServiceMessage? incident)) return;
-        Hide();
-        IncidentClicked?.Invoke(incident);
-    }
-
-    /// <summary>Sizes the flyout, positions it in the working area of the screen under <paramref name="anchor"/>, and shows it.</summary>
+    /// <summary>Clamps both dimensions to the working area; size stays stable as measurements change.</summary>
     public void ShowNear(Point anchor)
     {
+        PerformAutoScale();
         Rectangle area = Screen.FromPoint(anchor).WorkingArea;
-        LayoutSize(area);
-        int x = Math.Clamp(anchor.X - Width / 2, area.Left, area.Right - Width);
-        int y = Math.Clamp(anchor.Y - Height, area.Top, area.Bottom - Height);
-        Location = new Point(x, y);
+        MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        Location = new Point(Math.Clamp(anchor.X - Width / 2, area.Left, Math.Max(area.Left, area.Right - Width)),
+            Math.Clamp(anchor.Y - Height, area.Top, Math.Max(area.Top, area.Bottom - Height)));
         Show();
         Activate();
     }
 
-    /// <summary>Hides instead of closing on Alt+F4 so the form is reused.</summary>
+    /// <summary>Preserves the user's live-view tab and size when dismissed.</summary>
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (e.CloseReason == CloseReason.UserClosing)
-        {
-            e.Cancel = true;
-            Hide();
-        }
+        if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
         base.OnFormClosing(e);
     }
 
-    /// <summary>Esc hides the flyout.</summary>
+    /// <summary>Escape dismisses the live view without interrupting collection.</summary>
     protected override bool ProcessDialogKey(Keys keyData)
     {
-        if (keyData == Keys.Escape)
-        {
-            Hide();
-            return true;
-        }
+        if (keyData == Keys.Escape) { Hide(); return true; }
         return base.ProcessDialogKey(keyData);
     }
 
-    /// <summary>Paints the lines that fit; if some don't, the last visible line says how many were cut.</summary>
-    protected override void OnPaint(PaintEventArgs e)
+    /// <summary>Creates a selectable and scrollable native text equivalent for diagnostic evidence.</summary>
+    private static TextBox Readout(string name) => new()
     {
-        int padding = Scale(BasePadding);
-        int y = padding;
-        int lineHeight = LineHeight;
-        int capacity = Math.Max(1, (ClientSize.Height - 2 * padding) / lineHeight);
-        int shown = _lines.Count <= capacity ? _lines.Count : capacity - 1;
-        var bounds = new Rectangle(padding, 0, ClientSize.Width - 2 * padding, lineHeight);
-        const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-        int diameter = Scale(BaseMarkerDiameter);
-        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int index = 0;
-        foreach (var (text, color, bold, marker) in _lines.Take(shown))
-        {
-            bounds.Y = y;
-            if (index++ == _hoverLine)
-            {
-                using var highlight = new SolidBrush(HoverBackground);
-                e.Graphics.FillRectangle(highlight, 1, y, ClientSize.Width - 2, lineHeight);
-            }
-            if (marker is Color dot)
-            {
-                using var brush = new SolidBrush(dot);
-                e.Graphics.FillEllipse(brush, padding, y + (lineHeight - diameter) / 2, diameter, diameter);
-            }
-            TextRenderer.DrawText(e.Graphics, text, bold ? _bold : Font, bounds, color, flags);
-            y += lineHeight;
-        }
-        if (shown < _lines.Count)
-        {
-            bounds.Y = y;
-            TextRenderer.DrawText(e.Graphics, $"  ... {_lines.Count - shown} more lines", Font, bounds, Muted, flags);
-        }
-        using var border = new Pen(Muted);
-        e.Graphics.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+        BorderStyle = BorderStyle.None, AccessibleName = name, BackColor = SystemColors.Window
+    };
+
+    /// <summary>Keeps live updates from resetting a user's text selection or rewriting unchanged evidence.</summary>
+    private static void SetReadout(TextBox box, string value)
+    {
+        if (box.Text == value || box.Focused) return;
+        box.Text = value;
     }
 
-    /// <summary>Disposes fonts.</summary>
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) _bold.Dispose();
-        base.Dispose(disposing);
-    }
-
-    /// <summary>Builds the lines for a live sample, most actionable first.</summary>
-    private void BuildSample(ServiceMessage s, IReadOnlyList<HungWindow> hung, List<ServiceMessage> recent)
-    {
-        Color headline = s.Health switch { "bad" => BadColor, "warn" => WarnColor, _ => TextColor };
-        Add(s.Stall ? $"STALL: {s.Summary}" : s.Summary, headline, true);
-        foreach (FindingRow f in s.Findings.Skip(1)) Add($"  {f.Culprit}: {f.Detail}", f.Severity == "bad" ? BadColor : WarnColor);
-
-        if (hung.Count > 0)
-        {
-            Section("Not responding");
-            foreach (HungWindow h in hung) Add($"  {h.Process,-20} {h.Duration.TotalSeconds,5:0}s  {h.Title}", BadColor);
-        }
-
-                    AddIncidents(recent);
-        Section("System");
-        Add($"  CPU {s.Cpu,5:0.0}%   DPC {s.Dpc,4:0.0}%   ISR {s.Isr,4:0.0}%   worst core intr {s.MaxCoreInterrupt,4:0.0}%");
-        Add($"  Mem {s.MemoryLoad,5:0}%   avail {s.AvailableMb,6:0} MB   commit {s.Commit,4:0}%   hard faults {s.HardFaults,5:0}/s");
-        Add(s.DiskLatencyMs < 0 ? "  Disk latency n/a (needs admin)" : $"  Disk {s.DiskLatencyMs,5:0.0} ms   queue {s.DiskQueue,4:0.0}");
-        Add($"  Wake lateness: realtime {s.RtLateMs,5:0.0} ms   normal {s.NormalLateMs,5:0.0} ms");
-
-        Dictionary<string, Color> hotspots = ProcessHotspots(s.Findings);
-        ProcessSection("Top CPU", s.TopCpu, hotspots, p => $"{p.Cpu,6:0.0}%");
-        ProcessSection("Top hard faults (paging)", s.TopHardFaults, hotspots, p => $"{p.HardFaults,6:0}/s");
-        ProcessSection("Top disk/IO", s.TopIo, hotspots, p => $"{p.IoBytes / BytesPerMb,6:0.0} MB/s");
-        ProcessSection("Top memory (private)", s.TopMemory, hotspots, p => $"{p.PrivateBytes / BytesPerMb,7:0} MB");
-
-        Section("Drivers (DPC/ISR)");
-        if (!s.DriverTrace) Add("  per-driver attribution needs admin; see DPC/ISR % above", Muted);
-        else if (s.Drivers.Count == 0) Add("  none", Muted);
-        foreach (DriverRow d in s.Drivers.Take(TopRows))
-            Add($"  {d.Name,-20} dpc {d.DpcMs,6:0.00} ms  isr {d.IsrMs,6:0.00} ms  max {d.MaxMs,6:0.00} ms");
-
-        Section("Capture");
-        if (s.Capture.State == "unavailable") Add("  WPR trace         needs admin; incident timelines still saved", Muted);
-                else Add($"  WPR mode {s.Capture.Mode}, {s.Capture.State}", Muted);
-        if (!string.IsNullOrEmpty(s.Capture.LastFile)) Add($"  trace: {Path.GetFileName(s.Capture.LastFile)}", Muted);
-    }
-
-    /// <summary>
-    /// Maps each process the collector's analyzer blamed to the colour of its worst finding
-    /// (red for "bad", amber for "warn"). The analyzer stays the single source of truth for what a hotspot is.
-    /// </summary>
-    private static Dictionary<string, Color> ProcessHotspots(List<FindingRow> findings)
-    {
-        var hotspots = new Dictionary<string, Color>(StringComparer.Ordinal);
-        foreach (FindingRow f in findings.Where(f => f.BlamesProcess))
-        {
-            if (f.Severity == "bad") hotspots[f.Culprit] = BadColor;
-            else hotspots.TryAdd(f.Culprit, WarnColor);
-        }
-        return hotspots;
-    }
-
-    /// <summary>Adds a top-N process table, skipping empty lists; blamed processes get a coloured dot.</summary>
-    private void ProcessSection(string title, List<ProcessRow> rows, Dictionary<string, Color> hotspots, Func<ProcessRow, string> metric)
-    {
-        if (rows.Count == 0) return;
-        Section(title);
-        foreach (ProcessRow p in rows.Take(TopRows))
-            _lines.Add(($"  {p.Name,-24} {p.Pid,7}  {metric(p)}", TextColor, false, hotspots.GetValueOrDefault(p.Name)));
-    }
-
-    /// <summary>Adds a blank line and a section heading.</summary>
-    private void Section(string title)
-    {
-        Add("", TextColor);
-        Add(title, Heading, true);
-    }
-
-    /// <summary>Adds one line of text.</summary>
-    private void Add(string text, Color? color = null, bool bold = false) => _lines.Add((text, color ?? TextColor, bold, null));
-
-    /// <summary>Height of one text line at the current DPI.</summary>
-    private int LineHeight => Font.Height + Scale(BaseLineGap);
-
-    /// <summary>Sets the fixed size at the current DPI, no taller than <paramref name="area"/>.</summary>
-    private void LayoutSize(Rectangle area)
-    {
-        int height = 2 * Scale(BasePadding) + VisibleLines * LineHeight;
-        ClientSize = new Size(Scale(BaseWidth), Math.Min(height, area.Height));
-    }
-
-    /// <summary>Converts 96-DPI pixels to device pixels.</summary>
-    private int Scale(int pixels) => (int)Math.Round(pixels * DeviceDpi / DefaultDpi);
+    /// <summary>Creates a concise in-page section label rather than repeating the window title.</summary>
+    private static Label Heading(string text) => new() { Text = text, AutoSize = true, Padding = new Padding(0, 6, 0, 4) };
 }

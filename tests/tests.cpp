@@ -2,11 +2,13 @@
 
 #include <cstdio>
 #include <string>
+#include <sstream>
 
 #include "../service/analyzer.h"
 #include "../service/capture_policy.h"
 #include "../service/driver_trace.h"
 #include "../service/json.h"
+#include "../service/incident_history.h"
 #include "../service/metrics.h"
 #include "../service/model.h"
 #include "../service/timeline.h"
@@ -35,6 +37,25 @@ void testJson() {
   JsonWriter empty;
   empty.beginObject().key("x").beginArray().endArray().key("o").beginObject().endObject().endObject();
   CHECK(empty.str() == R"({"x":[],"o":{}})");
+}
+
+/// Verifies bounded replay across rotated logs, including interrupted writes.
+void testIncidentHistory() {
+  const std::string first = R"({"type":"incident","start":1})";
+  const std::string second = R"({"type":"incident","start":2})";
+  const std::string third = R"({"type":"incident","start":3})";
+  std::deque<std::string> history;
+  std::istringstream older(first + "\r\n\n" + second + "\n");
+  CHECK(appendIncidentHistory(older, history, 2) == 0);
+  CHECK(history.size() == 2 && history.front() == first && history.back() == second);
+  std::istringstream newer(third + "\n{\"type\":\"incident\",\"start\":4");
+  CHECK(appendIncidentHistory(newer, history, 2) == 1);
+  CHECK(history.size() == 2 && history.front() == second && history.back() == third);
+  std::istringstream invalid("not json\n{\"type\":\"sample\",\"time\":0}\n" + first);
+  CHECK(appendIncidentHistory(invalid, history, 2) == 3);
+  CHECK(history.size() == 2 && history.back() == third);
+  std::istringstream noRetention(first + "\n");
+  CHECK(appendIncidentHistory(noRetention, history, 0) == 0 && history.empty());
 }
 
 void testMetrics() {
@@ -197,6 +218,7 @@ void testSampleHistory() {
 
 int main() {
   testJson();
+  testIncidentHistory();
   testMetrics();
   testDriverTable();
   testAnalyzer();

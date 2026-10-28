@@ -11,19 +11,120 @@ internal static class TrayTests
 
     /// <summary>Runs capture lifecycle checks on an STA thread; a failed check exits nonzero.</summary>
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        ApplicationConfiguration.Initialize();
         string timeline = Path.GetTempFileName();
         try
         {
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
+            RunPresentationChecks(timeline, args.FirstOrDefault());
             Console.WriteLine($"{_checks} tray checks passed");
         }
         finally
         {
             File.Delete(timeline);
         }
+    }
+
+    /// <summary>Verifies native controls, filter semantics, missing data, and keyboard chart exploration.</summary>
+    private static void RunPresentationChecks(string timeline, string? screenshots)
+    {
+        long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 3000;
+        var first = new ServiceMessage
+        {
+            Type = "sample", Time = start, Health = "bad", Cpu = 96, NormalLateMs = 160, RtLateMs = 5,
+            DiskLatencyMs = -1, MemoryLoad = 65, HardFaults = 120, MaxCoreInterrupt = 8,
+            Summary = "render-worker.exe: sustained CPU pressure",
+            Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", Detail = "96% CPU; a suspected source of delayed app work", Severity = "bad" }],
+            TopCpu = [new ProcessRow { Pid = 42, Name = "render-worker.exe", Cpu = 88 }],
+            Capture = new CaptureInfo { Mode = "adaptive", State = "unavailable" }
+        };
+        var last = new ServiceMessage { Type = "sample", Time = start + 3000, Health = "good", DiskLatencyMs = 2, Cpu = 12 };
+        File.WriteAllText(timeline, System.Text.Json.JsonSerializer.Serialize(first, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n" +
+            System.Text.Json.JsonSerializer.Serialize(last, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n");
+        var incident = new ServiceMessage
+        {
+            Type = "incident", Start = start, End = start + 3000, Marked = true, Stall = true, Health = "bad",
+            Timeline = timeline, Summary = "App wake delay with CPU pressure", Findings = first.Findings
+        };
+        Check(IncidentHistoryForm.Matches(incident, "RENDER-worker", 1), "search includes finding names case-insensitively");
+        Check(!IncidentHistoryForm.Matches(incident, "absent", 0), "unmatched history search is empty");
+        Check(!IncidentHistoryForm.Matches(incident, "", 2), "automatic filter excludes manual capture");
+        Check(IncidentHistoryForm.Matches(incident, " ", 3), "stall filter includes marked stalls");
+        Check(IncidentPresentation.Duration(incident) == "0:04", "duration includes the final sample");
+        Check(IncidentPresentation.Signals(first).Contains("not measured"), "missing disk data is not labeled healthy");
+        Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
+        Check(IncidentPresentation.Evidence(incident).Contains("not proof"), "suspected causes remain qualified");
+        Check(ServiceConnection.Parse("{\"type\":\"incident\",\"start\":999999999999999999,\"end\":999999999999999999}") is null,
+            "corrupt timestamps in saved metadata cannot crash date formatting");
+        Check(ServiceConnection.Parse("{\"type\":\"incident\",\"start\":2,\"end\":1}") is null, "reversed incident windows are rejected");
+        Check(ServiceConnection.Parse("{\"type\":\"sample\",\"findings\":null}") is null, "null finding arrays are rejected");
+        Check(ServiceConnection.Parse("{\"type\":\"incident\",\"findings\":[null]}") is null, "null findings are rejected");
+
+        using var chart = new TimelineChart(incident) { Width = 900 };
+        Check(chart.SelectedSample is null && chart.TabStop, "chart starts in peaks mode and supports keyboard focus");
+        typeof(TimelineChart).GetMethod("OnKeyDown", PrivateInstance)!.Invoke(chart, [new KeyEventArgs(Keys.Home)]);
+        Check(chart.SelectedSample?.Time == start, "Home selects the first measured second");
+        typeof(TimelineChart).GetMethod("OnKeyDown", PrivateInstance)!.Invoke(chart, [new KeyEventArgs(Keys.End)]);
+        Check(chart.SelectedSample?.Time == start + 3000, "End selects the last measured second");
+        chart.ShowPeaks();
+        Check(chart.SelectedSample is null, "show peaks clears pinned selection");
+
+        using var history = new IncidentHistoryForm(_ => { }, () => { }, () => { });
+        history.Show();
+        history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
+        var search = (TextBox)Get(history, "_search")!;
+        var list = (ListView)Get(history, "_list")!;
+        Check(list.Items.Count == 2 && list.SelectedItems.Count == 1, "history exposes all incidents with a native selection");
+        search.Text = "render";
+        Check(list.Items.Count == 1, "search updates the visible native list");
+        search.Text = "no matching process";
+        Check(list.Items.Count == 0 && !((Button)Get(history, "_open")!).Enabled, "empty results disable open");
+        search.Clear();
+        list.Items[1].Selected = true;
+        history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
+        Check(list.SelectedItems[0].Text == IncidentPresentation.When(start - 5000), "history refresh preserves selection");
+        SaveScreenshot(history, screenshots, "incident-history.png");
+        history.Close();
+
+        using var flyout = new FlyoutForm();
+        flyout.UpdateContent(true, first, [incident], []);
+        Check(flyout.Controls.Count > 0, "live status exposes native accessible controls");
+        flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+        var recentList = (ListView)Get(flyout, "_recent")!;
+        Check(recentList.ClientSize.Height >= recentList.Font.Height * 2 + SystemInformation.HorizontalScrollBarHeight,
+            "compact overview leaves room for the recent incident header and row");
+        Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
+        SaveScreenshot(flyout, screenshots, "live-status.png");
+        flyout.Hide();
+        using var viewer = new TimelineForm(incident);
+        viewer.Show();
+        Application.DoEvents();
+        Panel viewport = viewer.Controls.OfType<Panel>().Single(p => p.AutoScroll);
+        Check(viewport.AutoScroll, "timeline has a native scroll viewport");
+        SaveScreenshot(viewer, screenshots, "incident-details.png");
+        viewer.Size = new Size(740, 450);
+        Application.DoEvents();
+        Check(viewport.VerticalScroll.Visible, "short windows can scroll to lower chart rows");
+        SaveScreenshot(viewer, screenshots, "incident-details-small.png");
+        viewer.Close();
+        using var missing = new TimelineForm(new ServiceMessage { Type = "incident", Start = start, End = start });
+        missing.Show();
+        SaveScreenshot(missing, screenshots, "unavailable-timeline.png");
+        missing.Close();
+    }
+
+    /// <summary>Optionally captures native rendering as review artifacts, never production app data.</summary>
+    private static void SaveScreenshot(Form form, string? directory, string name)
+    {
+        if (directory is null) return;
+        Directory.CreateDirectory(directory);
+        Application.DoEvents();
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+        bitmap.Save(Path.Combine(directory, name));
     }
 
     /// <summary>Checks request failures, coalescing, completion, reconnects, and viewer replacement.</summary>
@@ -84,6 +185,9 @@ internal static class TrayTests
             Invoke(tray, "CaptureNow");
             Invoke(tray, "OnMessage", new ServiceMessage { Type = "incident", Marked = true });
             Check(!Pending(tray) && Viewer(tray) is null, "failed timeline save clears pending without opening");
+            Invoke(tray, "ShowHistory");
+            ((Form)Get(tray, "_history")!).Close();
+            Check(Get(tray, "_history") is null, "closing history clears its reference before future samples and incidents");
 
             Invoke(tray, "CaptureNow");
             Invoke(tray, "OnConnectedChanged", false);
@@ -91,6 +195,8 @@ internal static class TrayTests
             Invoke(tray, "OnConnectedChanged", true);
             Invoke(tray, "OnMessage", marked);
             Check(Viewer(tray) is null, "replayed pending capture does not open on reconnect");
+            Check(((LinkedList<ServiceMessage>)Get(tray, "_incidents")!).Count(i => i.Start == marked.Start && i.End == marked.End && i.Marked) == 1,
+                "reconnect replay does not duplicate retained incidents");
             Invoke(tray, "CaptureNow");
             Check(!Pending(tray), "reconnected capture still waits for first sample");
             Invoke(tray, "OnMessage", sample);
