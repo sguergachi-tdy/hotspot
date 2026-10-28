@@ -18,9 +18,12 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
 | Hung windows | Tray: `IsHungAppWindow` | "Not Responding" apps |
 
-Bad seconds are grouped into **incidents** (in `incidents.jsonl`). A stall incident, or
-**Capture now** (Ctrl+Alt+L), saves a **snapshot**: the last 120 one-second samples as
-`captures\hotspot-<time>.jsonl` (newest 10 kept, at most one automatic snapshot every 2 minutes).
+Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
+**timeline**: every one-second sample from 30 s before it to its end, as
+`captures\incident-<start>-<end>.jsonl` (newest 50 kept). Click an incident in the flyout to see it:
+a per-second verdict strip, small multiples of wake delay, CPU, DPC/ISR, memory, hard faults and
+disk latency, and the processes that were hot. If you feel lag the detector missed, press
+**Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline.
 With admin, the **adaptive deep capture** also arms WPR in memory-only circular mode and saves an
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
@@ -43,7 +46,7 @@ Run `bin\HotspotTray.exe`. That's it:
 * The collector restarts the tray if the tray crashes. If you choose **Exit** in the tray menu, the collector exits too.
 * On first run, the tray adds itself to sign-in startup (`HKCU\...\Run`). To turn this off, untick **Start at sign-in**.
 
-Data, logs and snapshots are in `%LOCALAPPDATA%\Hotspot`.
+Data, logs and incident timelines are in `%LOCALAPPDATA%\Hotspot`.
 
 ## Optional: install as a service (admin)
 
@@ -69,6 +72,6 @@ when it is running, and never starts a per-user collector next to it. Service da
 
 ## Limitations
 
-* Without admin, the driver trace and WPR are unavailable. DPC/ISR load still shows per core (not per driver), and snapshots are still saved.
+* Without admin, the driver trace and WPR are unavailable. DPC/ISR load still shows per core (not per driver), and incident timelines are still saved.
 * GPU stalls are not measured directly; they show up as an "unknown stall".
 * Viewing `.etl` captures requires WPA (Windows Performance Toolkit).

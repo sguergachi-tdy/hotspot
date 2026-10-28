@@ -78,23 +78,24 @@ std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStat
       .field("mode", captureModeName(capture.mode))
       .field("state", capture.state)
       .field("lastFile", capture.lastFile)
-      .field("lastSnapshot", capture.lastSnapshot)
       .endObject();
   w.endObject();
   return w.str();
 }
 
-std::string incidentToJson(const Incident& incident) {
+std::string incidentToJson(const Incident& incident, const std::string& timelinePath) {
   JsonWriter w;
   w.beginObject()
       .field("type", "incident")
       .field("start", incident.startMs)
       .field("end", incident.endMs)
       .field("stall", incident.stall)
+      .field("marked", incident.marked)
       .field("health", healthName(incident.worst))
       .field("peakRtLateMs", incident.peakRtLatenessMs)
       .field("peakNormalLateMs", incident.peakNormalLatenessMs)
-      .field("summary", incident.summary);
+      .field("summary", incident.summary)
+      .field("timeline", timelinePath);
   writeFindings(w, incident.findings);
   w.endObject();
   return w.str();

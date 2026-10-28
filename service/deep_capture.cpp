@@ -193,7 +193,7 @@ bool DeepCapture::wprUsable() const {
     return false;
   }
   if (!processIsElevated()) {
-    logger::info("deep capture (WPR) needs admin; only sample snapshots will be saved");
+    logger::info("deep capture (WPR) needs admin; incident timelines are still saved");
     return false;
   }
   return true;

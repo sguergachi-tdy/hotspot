@@ -46,6 +46,9 @@ constexpr int64_t kIncidentMaxMs = 60'000;
 /// Evaluates one sample against the limits above.
 Assessment assess(const Sample& sample);
 
+/// How bad one second was, for picking the worst second of a period: stalls first, then findings.
+double severityScore(const Assessment& assessment);
+
 /// Groups consecutive troubled seconds into a single Incident.
 class EpisodeTracker {
  public:

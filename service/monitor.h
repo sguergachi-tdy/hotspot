@@ -17,6 +17,7 @@
 #include "driver_trace.h"
 #include "pipe_server.h"
 #include "sampler.h"
+#include "timeline.h"
 #include "tray_launcher.h"
 
 namespace hs {
@@ -35,8 +36,9 @@ class Monitor {
   void governSelf();
   void handleCommand(const std::string& command);
   void recordIncident(const Incident& incident);
-  /// Writes the last few minutes of samples to captures\hotspot-<time>.jsonl. Needs no privileges.
-  void writeSnapshot(const char* reason);
+  /// Saves the samples around `incident` to captures\incident-<start>-<end>.jsonl; returns the
+  /// UTF-8 path, or "" if it could not be written. Needs no privileges.
+  std::string writeTimeline(const Incident& incident);
   std::vector<std::string> backlog();
 
   std::wstring dataDirectory_;
@@ -54,12 +56,10 @@ class Monitor {
   std::deque<std::string> recentIncidents_;
   std::string lastSampleLine_;
 
-  // Tick-thread only.
-  std::deque<std::string> recentSamples_;
-  std::string lastSnapshot_;
-  int64_t lastAutoSnapshotMs_ = 0;
+  // Tick-thread only (history_ is constructed after pipe_, matching the init list).
+  SampleHistory history_;
   bool stopRequested_ = false;
-  std::atomic<bool> snapshotRequested_{false};
+  std::atomic<bool> markRequested_{false};
 
   uint64_t tickCount_ = 0;
   uint64_t lastOwnCpu100ns_ = 0;

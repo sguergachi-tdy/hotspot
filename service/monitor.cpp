@@ -1,5 +1,7 @@
 #include "monitor.h"
 
+#include <format>
+
 #include "protocol.h"
 
 namespace hs {
@@ -21,10 +23,16 @@ constexpr double kSelfCpuBudgetPercent = 3.0;
 constexpr int kOverBudgetTicksToPause = 30;
 constexpr int64_t kGovernorPauseMs = 600'000;
 constexpr double k100nsPerSecond = 1e7;
-// Sample snapshots: the poor man's flight recorder that works without admin.
-constexpr size_t kSnapshotSamples = 120;
-constexpr size_t kMaxSnapshotFiles = 10;
-constexpr int64_t kAutoSnapshotCooldownMs = 120'000;
+// Incident timelines: every incident saves the seconds around it so the tray can show what led up
+// to it. Works without admin. The history must cover the longest incident plus the lead-in and
+// the quiet seconds that close it.
+constexpr size_t kHistorySamples = 120;
+constexpr int64_t kTimelineLeadMs = 30'000;
+constexpr int64_t kMarkLookbackMs = 60'000;
+constexpr size_t kMaxTimelineFiles = 50;
+static_assert(kHistorySamples * kTickMs >=
+              limits::kIncidentMaxMs + kTimelineLeadMs + limits::kIncidentQuietSeconds * kTickMs);
+static_assert(kHistorySamples * kTickMs >= kMarkLookbackMs + kTimelineLeadMs);
 
 uint64_t ownCpuTime100ns() {
   FILETIME creation, exit, kernel, user;
@@ -40,7 +48,8 @@ Monitor::Monitor(std::wstring dataDirectory, std::optional<TrayScope> trayScope)
       normalCanary_("normal", THREAD_PRIORITY_NORMAL, kNormalCanaryPeriodMs),
       capture_(dataDirectory_),
       trayScope_(trayScope),
-      pipe_(kPipeName, [this](const std::string& c) { handleCommand(c); }, [this] { return backlog(); }) {
+      pipe_(kPipeName, [this](const std::string& c) { handleCommand(c); }, [this] { return backlog(); }),
+      history_(kHistorySamples) {
   if (trayScope) {
     trayLauncher_ = std::make_unique<TrayLauncher>(executableDirectory() + L"\\" + kTrayExecutable, *trayScope);
   }
@@ -100,19 +109,17 @@ void Monitor::tick() {
 
   const Assessment assessment = assess(sample);
   capture_.tick(sample.unixMs, assessment.health, assessment.stall);
-  CaptureStatus captureStatus = capture_.status();
-  captureStatus.lastSnapshot = lastSnapshot_;
+  const CaptureStatus captureStatus = capture_.status();
   const std::string line = sampleToJson(sample, assessment, captureStatus);
   {
     std::lock_guard lock(backlogMutex_);
     lastSampleLine_ = line;
   }
   pipe_.broadcast(line);
-  recentSamples_.push_back(line);
-  if (recentSamples_.size() > kSnapshotSamples) recentSamples_.pop_front();
-  if (snapshotRequested_.exchange(false)) writeSnapshot("user request");
+  history_.add(sample, line, assessment);
 
   if (auto incident = episodes_.onTick(sample.unixMs, sample, assessment)) recordIncident(*incident);
+  if (markRequested_.exchange(false)) recordIncident(history_.markedIncident(sample.unixMs, kMarkLookbackMs));
 
   governSelf();
   if (trayLauncher_ && tickCount_ % kTrayCheckTicks == 1) {
@@ -125,26 +132,26 @@ void Monitor::tick() {
   if (tickCount_ % kDriverRefreshTicks == 0) driverTrace_.refreshDrivers();
 }
 
-void Monitor::writeSnapshot(const char* reason) {
+std::string Monitor::writeTimeline(const Incident& incident) {
   const std::wstring directory = dataDirectory_ + L"\\captures";
   createDirectoryTree(directory);
-  const std::wstring path = directory + L"\\hotspot-" + localTimeStamp() + L".jsonl";
+  // Zero-padded start/end times keep names unique and in chronological (= pruning) order.
+  const std::wstring path = std::format(L"{}\\incident-{:013}-{:013}.jsonl", directory, incident.startMs, incident.endMs);
   UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!file) {
-    logger::error("snapshot: cannot create {} (error {})", toUtf8(path), GetLastError());
-    return;
+    logger::error("timeline: cannot create {} (error {})", toUtf8(path), GetLastError());
+    return {};
   }
-  std::string content;
-  for (const std::string& line : recentSamples_) content.append(line).push_back('\n');
+  const std::string content = history_.linesSince(incident.startMs - kTimelineLeadMs);
   DWORD written = 0;
-  if (!WriteFile(file.get(), content.data(), static_cast<DWORD>(content.size()), &written, nullptr)) {
-    logger::error("snapshot: write failed (error {})", GetLastError());
-    return;
+  if (!WriteFile(file.get(), content.data(), static_cast<DWORD>(content.size()), &written, nullptr) ||
+      written != content.size()) {
+    logger::error("timeline: write failed (error {})", GetLastError());
+    return {};
   }
-  lastSnapshot_ = toUtf8(path);
-  logger::info("snapshot ({}): {}", reason, lastSnapshot_);
-  pruneOldestFiles(directory, L"hotspot-*.jsonl", kMaxSnapshotFiles);
+  pruneOldestFiles(directory, L"incident-*.jsonl", kMaxTimelineFiles);
+  return toUtf8(path);
 }
 
 void Monitor::governSelf() {
@@ -166,7 +173,7 @@ void Monitor::handleCommand(const std::string& command) {
   if (command == "capture") {
     logger::info("command: capture");
     capture_.requestSave();
-    snapshotRequested_ = true;
+    markRequested_ = true;
   } else if (command.starts_with("mode ")) {
     CaptureMode mode;
     if (parseCaptureMode(command.substr(5), mode)) capture_.setMode(mode);
@@ -176,7 +183,7 @@ void Monitor::handleCommand(const std::string& command) {
 }
 
 void Monitor::recordIncident(const Incident& incident) {
-  const std::string line = incidentToJson(incident);
+  const std::string line = incidentToJson(incident, writeTimeline(incident));
   logger::info("incident: {}", incident.summary);
   {
     std::lock_guard lock(backlogMutex_);
@@ -184,11 +191,6 @@ void Monitor::recordIncident(const Incident& incident) {
     if (recentIncidents_.size() > kRecentIncidents) recentIncidents_.pop_front();
   }
   pipe_.broadcast(line);
-
-  if (incident.stall && incident.endMs - lastAutoSnapshotMs_ >= kAutoSnapshotCooldownMs) {
-    lastAutoSnapshotMs_ = incident.endMs;
-    writeSnapshot("stall");
-  }
 
   const std::wstring path = dataDirectory_ + L"\\incidents.jsonl";
   WIN32_FILE_ATTRIBUTE_DATA info;

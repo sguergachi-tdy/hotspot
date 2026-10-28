@@ -25,6 +25,7 @@ internal sealed class TrayContext : ApplicationContext
     private ServiceMessage? _lastSample;
     private bool _connected;
     private DateTime _lastBalloon = DateTime.MinValue;
+    private TimelineForm? _timeline;
 
     /// <summary>Builds the UI and starts connecting to the service.</summary>
     public TrayContext()
@@ -59,6 +60,7 @@ internal sealed class TrayContext : ApplicationContext
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
 
         _flyout = new FlyoutForm();
+        _flyout.IncidentClicked += ShowTimeline;
         _hotkey = new HotkeyWindow(CaptureNow);
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -77,6 +79,7 @@ internal sealed class TrayContext : ApplicationContext
             _icon.Visible = false;
             _icon.Dispose();
             _flyout.Dispose();
+            _timeline?.Dispose();
             foreach (Icon icon in _icons.Values) icon.Dispose();
         }
         base.Dispose(disposing);
@@ -149,7 +152,7 @@ internal sealed class TrayContext : ApplicationContext
         _flyout.ShowNear(Cursor.Position);
     }
 
-    /// <summary>Asks the collector to save a snapshot (and a deep capture when WPR is usable).</summary>
+    /// <summary>Marks "lag now" on the collector: it becomes an incident with a timeline (plus a WPR capture when usable).</summary>
     private void CaptureNow()
     {
         if (!_connected)
@@ -158,7 +161,21 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
         _connection.Send("capture");
-        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Snapshot requested.", ToolTipIcon.Info);
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Marked. It will appear in Recent incidents.", ToolTipIcon.Info);
+    }
+
+    /// <summary>Opens the timeline window for <paramref name="incident"/>, replacing any open one.</summary>
+    private void ShowTimeline(ServiceMessage incident)
+    {
+        _timeline?.Close();
+        _timeline = new TimelineForm(incident);
+        _timeline.FormClosed += (sender, _) =>
+        {
+            if (ReferenceEquals(sender, _timeline)) _timeline = null;
+            ((Form)sender!).Dispose();
+        };
+        _timeline.Show();
+        _timeline.Activate();
     }
 
     /// <summary>Applies the "Start at sign-in" toggle; reverts the check mark if the registry write fails.</summary>
@@ -181,7 +198,7 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>Opens the folder of the last capture, else the service's or console-mode captures folder.</summary>
     private void OpenCapturesFolder()
     {
-        string? last = _lastSample?.Capture.LastSnapshot is { Length: > 0 } snapshot ? snapshot : _lastSample?.Capture.LastFile;
+        string? last = _incidents.First?.Value.Timeline is { Length: > 0 } timeline ? timeline : _lastSample?.Capture.LastFile;
         string[] candidates =
         [
             string.IsNullOrEmpty(last) ? "" : Path.GetDirectoryName(last) ?? "",

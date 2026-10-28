@@ -82,6 +82,7 @@ struct Incident {
   double peakNormalLatenessMs = 0;
   std::string summary;
   std::vector<Finding> findings;  // from the worst second of the episode
+  bool marked = false;            // created by the user (Capture now) rather than detected
 };
 
 const char* healthName(Health health);

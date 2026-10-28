@@ -115,7 +115,7 @@ internal sealed class ServiceConnection : IDisposable
     }
 
     /// <summary>Parses one line; malformed input is logged and skipped rather than tearing down the connection.</summary>
-    private static ServiceMessage? Parse(string line)
+    internal static ServiceMessage? Parse(string line)
     {
         try
         {

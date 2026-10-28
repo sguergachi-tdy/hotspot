@@ -9,6 +9,7 @@
 #include "../service/json.h"
 #include "../service/metrics.h"
 #include "../service/model.h"
+#include "../service/timeline.h"
 
 namespace {
 
@@ -163,6 +164,35 @@ void testCapturePolicy() {
   CHECK(!parseCaptureMode("bogus", mode));
 }
 
+void testSampleHistory() {
+  constexpr size_t kCapacity = 3;
+  SampleHistory history(kCapacity);
+  Sample calm;
+  Sample stalled;
+  stalled.rtLatenessMs = 30;
+  for (int64_t t = 1000; t <= 4000; t += 1000) {
+    Sample s = t == 3000 ? stalled : calm;
+    s.unixMs = t;
+    history.add(s, std::to_string(t), assess(s));
+  }
+  // Capacity drops the oldest second; lines are filtered by time and newline-terminated.
+  CHECK(history.linesSince(0) == "2000\n3000\n4000\n");
+  CHECK(history.linesSince(3000) == "3000\n4000\n");
+
+  const Incident marked = history.markedIncident(4000, 2000);
+  CHECK(marked.marked);
+  CHECK(marked.startMs == 2000 && marked.endMs == 4000);
+  CHECK(marked.stall && marked.worst == Health::Bad);
+  CHECK(marked.peakRtLatenessMs == 30);
+  CHECK(!marked.findings.empty());
+  CHECK(marked.summary.starts_with("You marked lag: ") && marked.summary.find("unknown") != std::string::npos);
+
+  // A calm window still yields a marked incident, saying nothing was found.
+  const Incident quiet = history.markedIncident(4000, 0);
+  CHECK(quiet.startMs == 4000 && quiet.worst == Health::Good && quiet.findings.empty());
+  CHECK(quiet.summary == "You marked lag: nothing measured looked wrong");
+}
+
 }  // namespace
 
 int main() {
@@ -172,6 +202,7 @@ int main() {
   testAnalyzer();
   testEpisodes();
   testCapturePolicy();
+  testSampleHistory();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

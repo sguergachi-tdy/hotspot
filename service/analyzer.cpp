@@ -120,6 +120,12 @@ Assessment assess(const Sample& sample) {
   return a;
 }
 
+double severityScore(const Assessment& assessment) {
+  double score = assessment.stall ? kSeverityWeight * 10 : 0;
+  for (const Finding& f : assessment.findings) score += f.score;
+  return score;
+}
+
 std::optional<Incident> EpisodeTracker::onTick(int64_t nowMs, const Sample& sample, const Assessment& assessment) {
   const bool troubled = assessment.stall || assessment.health == Health::Bad;
   std::optional<Incident> finished;
@@ -142,8 +148,7 @@ std::optional<Incident> EpisodeTracker::onTick(int64_t nowMs, const Sample& samp
     inc.worst = std::max(inc.worst, assessment.health);
     inc.peakRtLatenessMs = std::max(inc.peakRtLatenessMs, sample.rtLatenessMs);
     inc.peakNormalLatenessMs = std::max(inc.peakNormalLatenessMs, sample.normalLatenessMs);
-    double score = assessment.stall ? kSeverityWeight * 10 : 0;
-    for (const Finding& f : assessment.findings) score += f.score;
+    const double score = severityScore(assessment);
     if (score > worstScore_) {
       worstScore_ = score;
       inc.findings = assessment.findings;

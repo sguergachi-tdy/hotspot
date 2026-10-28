@@ -19,7 +19,6 @@ struct CaptureStatus {
   CaptureMode mode = CaptureMode::Adaptive;
   std::string state;  // off | idle | armed | busy | unavailable
   std::string lastFile;
-  std::string lastSnapshot;  // filled by Monitor (sample snapshots work without admin)
 };
 
 class DeepCapture {

@@ -28,6 +28,9 @@ internal sealed class FindingRow
     public string Culprit { get; init; } = "";
     public string Detail { get; init; } = "";
     public string Severity { get; init; } = "";
+
+    /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
+    public bool BlamesProcess => Category is "cpu" or "memory" or "disk";
 }
 
 /// <summary>Deep-capture (WPR) status.</summary>
@@ -36,7 +39,6 @@ internal sealed class CaptureInfo
     public string Mode { get; init; } = "";
     public string State { get; init; } = "";
     public string LastFile { get; init; } = "";
-    public string LastSnapshot { get; init; } = "";
 }
 
 /// <summary>
@@ -76,6 +78,8 @@ internal sealed class ServiceMessage
     // incident
     public long Start { get; init; }
     public long End { get; init; }
+    public bool Marked { get; init; }
+    public string Timeline { get; init; } = "";
     public double PeakRtLateMs { get; init; }
     public double PeakNormalLateMs { get; init; }
 }

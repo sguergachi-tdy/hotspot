@@ -15,8 +15,6 @@ internal sealed class FlyoutForm : Form
     // content fits; anything beyond is cut with a "more" line. Clamped to the screen.
     private const int VisibleLines = 56;
     private const int BaseMarkerDiameter = 8;
-    // Finding categories whose culprit is a process name (others name drivers or "system").
-    private static readonly HashSet<string> ProcessCategories = ["cpu", "memory", "disk"];
     private const double BytesPerMb = 1024.0 * 1024.0;
     private const double DefaultDpi = 96.0;
 
@@ -27,8 +25,16 @@ internal sealed class FlyoutForm : Form
     private static readonly Color WarnColor = Color.FromArgb(0xE3, 0xA0, 0x08);
     private static readonly Color BadColor = Color.FromArgb(0xFF, 0x5C, 0x5C);
 
+    private static readonly Color HoverBackground = Color.FromArgb(0x33, 0x33, 0x33);
+
     private readonly List<(string Text, Color Color, bool Bold, Color? Marker)> _lines = [];
+    // Line index -> incident, for the clickable "Recent incidents" lines.
+    private readonly Dictionary<int, ServiceMessage> _incidentLines = [];
     private readonly Font _bold;
+    private int _hoverLine = -1;
+
+    /// <summary>Raised when the user clicks a recent incident; the flyout hides first.</summary>
+    public event Action<ServiceMessage>? IncidentClicked;
 
     /// <summary>Creates the hidden flyout.</summary>
     public FlyoutForm()
@@ -48,33 +54,72 @@ internal sealed class FlyoutForm : Form
     public void UpdateContent(bool connected, ServiceMessage? s, IEnumerable<ServiceMessage> incidents, IReadOnlyList<HungWindow> hung)
     {
         _lines.Clear();
+        _incidentLines.Clear();
+        var recent = incidents.Take(RecentIncidents).ToList();
         if (!connected)
         {
             Add("Starting collector...", BadColor, true);
             Add("If this persists, see %LOCALAPPDATA%\\Hotspot\\tray.log", Muted);
+            AddIncidents(recent);
         }
         else if (s is null)
         {
             Add("Waiting for data...", Muted);
+            AddIncidents(recent);
         }
         else
         {
-            BuildSample(s, hung);
-        }
-
-        var recent = incidents.Take(RecentIncidents).ToList();
-        if (recent.Count > 0)
-        {
-            Section("Recent incidents");
-            foreach (ServiceMessage i in recent)
-            {
-                string when = DateTimeOffset.FromUnixTimeMilliseconds(i.Start).LocalDateTime.ToString("HH:mm:ss");
-                double seconds = (i.End - i.Start) / 1000.0 + 1;
-                Add($"{when} {seconds,4:0}s {(i.Stall ? "STALL " : "")}{i.Summary}", i.Stall ? BadColor : WarnColor);
-            }
+            BuildSample(s, hung, recent);
         }
 
         Invalidate();
+    }
+
+    /// <summary>Adds the recent incidents as clickable lines (each opens its timeline).</summary>
+    private void AddIncidents(List<ServiceMessage> recent)
+    {
+        if (recent.Count == 0) return;
+        Section("Recent incidents (click for timeline)");
+        foreach (ServiceMessage i in recent)
+        {
+            string when = DateTimeOffset.FromUnixTimeMilliseconds(i.Start).LocalDateTime.ToString("HH:mm:ss");
+            double seconds = (i.End - i.Start) / 1000.0 + 1;
+            string kind = i.Marked ? "MARKED " : i.Stall ? "STALL " : "";
+            _incidentLines[_lines.Count] = i;
+            Add($"  {when} {seconds,4:0}s {kind}{i.Summary}", i.Stall ? BadColor : WarnColor);
+        }
+    }
+
+    /// <summary>Shows a hand cursor and highlight over incident lines.</summary>
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int top = Scale(BasePadding);
+        int line = e.Y >= top ? (e.Y - top) / LineHeight : -1;
+        int hover = _incidentLines.ContainsKey(line) ? line : -1;
+        if (hover == _hoverLine) return;
+        _hoverLine = hover;
+        Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    /// <summary>Clears the hover highlight.</summary>
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverLine < 0) return;
+        _hoverLine = -1;
+        Cursor = Cursors.Default;
+        Invalidate();
+    }
+
+    /// <summary>Opens the clicked incident's timeline.</summary>
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button != MouseButtons.Left || !_incidentLines.TryGetValue(_hoverLine, out ServiceMessage? incident)) return;
+        Hide();
+        IncidentClicked?.Invoke(incident);
     }
 
     /// <summary>Sizes the flyout, positions it in the working area of the screen under <paramref name="anchor"/>, and shows it.</summary>
@@ -123,9 +168,15 @@ internal sealed class FlyoutForm : Form
         const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
         int diameter = Scale(BaseMarkerDiameter);
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int index = 0;
         foreach (var (text, color, bold, marker) in _lines.Take(shown))
         {
             bounds.Y = y;
+            if (index++ == _hoverLine)
+            {
+                using var highlight = new SolidBrush(HoverBackground);
+                e.Graphics.FillRectangle(highlight, 1, y, ClientSize.Width - 2, lineHeight);
+            }
             if (marker is Color dot)
             {
                 using var brush = new SolidBrush(dot);
@@ -151,7 +202,7 @@ internal sealed class FlyoutForm : Form
     }
 
     /// <summary>Builds the lines for a live sample, most actionable first.</summary>
-    private void BuildSample(ServiceMessage s, IReadOnlyList<HungWindow> hung)
+    private void BuildSample(ServiceMessage s, IReadOnlyList<HungWindow> hung, List<ServiceMessage> recent)
     {
         Color headline = s.Health switch { "bad" => BadColor, "warn" => WarnColor, _ => TextColor };
         Add(s.Stall ? $"STALL: {s.Summary}" : s.Summary, headline, true);
@@ -163,6 +214,7 @@ internal sealed class FlyoutForm : Form
             foreach (HungWindow h in hung) Add($"  {h.Process,-20} {h.Duration.TotalSeconds,5:0}s  {h.Title}", BadColor);
         }
 
+                    AddIncidents(recent);
         Section("System");
         Add($"  CPU {s.Cpu,5:0.0}%   DPC {s.Dpc,4:0.0}%   ISR {s.Isr,4:0.0}%   worst core intr {s.MaxCoreInterrupt,4:0.0}%");
         Add($"  Mem {s.MemoryLoad,5:0}%   avail {s.AvailableMb,6:0} MB   commit {s.Commit,4:0}%   hard faults {s.HardFaults,5:0}/s");
@@ -182,9 +234,8 @@ internal sealed class FlyoutForm : Form
             Add($"  {d.Name,-20} dpc {d.DpcMs,6:0.00} ms  isr {d.IsrMs,6:0.00} ms  max {d.MaxMs,6:0.00} ms");
 
         Section("Capture");
-        if (s.Capture.State == "unavailable") Add("  WPR trace needs admin; snapshots only", Muted);
-        else Add($"  WPR mode {s.Capture.Mode}, {s.Capture.State}", Muted);
-        if (!string.IsNullOrEmpty(s.Capture.LastSnapshot)) Add($"  snapshot: {Path.GetFileName(s.Capture.LastSnapshot)}", Muted);
+        if (s.Capture.State == "unavailable") Add("  WPR trace         needs admin; incident timelines still saved", Muted);
+                else Add($"  WPR mode {s.Capture.Mode}, {s.Capture.State}", Muted);
         if (!string.IsNullOrEmpty(s.Capture.LastFile)) Add($"  trace: {Path.GetFileName(s.Capture.LastFile)}", Muted);
     }
 
@@ -195,7 +246,7 @@ internal sealed class FlyoutForm : Form
     private static Dictionary<string, Color> ProcessHotspots(List<FindingRow> findings)
     {
         var hotspots = new Dictionary<string, Color>(StringComparer.Ordinal);
-        foreach (FindingRow f in findings.Where(f => ProcessCategories.Contains(f.Category)))
+        foreach (FindingRow f in findings.Where(f => f.BlamesProcess))
         {
             if (f.Severity == "bad") hotspots[f.Culprit] = BadColor;
             else hotspots.TryAdd(f.Culprit, WarnColor);
