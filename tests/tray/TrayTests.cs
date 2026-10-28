@@ -277,9 +277,13 @@ internal static class TrayTests
             pin.AccessibleName == "Unpin" && flyout.Text.Contains("pinned"),
             "a pinned popup stays on top and open when focus leaves, and says it is pinned");
         SaveScreenshot(flyout, screenshots, "live-pinned.png");
+        (int pinnedInk, bool pinnedClean) = IconInk(pin);
         pin.PerformClick();
         Check(!flyout.TopMost && pin.Text == DarkUi.PinIcon && pin.AccessibleName == "Keep on top" && flyout.Text == "hotspot",
             "unpinning restores the transient popup");
+        (int outlineInk, bool outlineClean) = IconInk(pin);
+        Check(pinnedClean && outlineClean && pinnedInk > outlineInk && outlineInk > 0,
+            "the pinned icon is the whole pin, filled in solid accent, with no ClearType color fringes");
         flyout.Size = flyout.MinimumSize;
         Application.DoEvents();
         Check(capture.Parent!.ClientRectangle.Contains(capture.Bounds) &&
@@ -382,6 +386,25 @@ internal static class TrayTests
     private static IEnumerable<Control> Descendants(Control parent) =>
         parent.Controls.Cast<Control>().SelectMany(c => new[] { c }.Concat(Descendants(c)));
 
+    /// <summary>Counts an icon button's mostly-inked pixels and whether every pixel is a pure blend of background and icon color.</summary>
+    private static (int Ink, bool Clean) IconInk(Button icon)
+    {
+        using var bitmap = new Bitmap(icon.Width, icon.Height);
+        icon.DrawToBitmap(bitmap, icon.ClientRectangle);
+        Color bg = icon.BackColor, fg = icon.ForeColor;
+        int ink = 0;
+        bool clean = true;
+        for (int x = 0; x < bitmap.Width; x++)
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                Color c = bitmap.GetPixel(x, y);
+                double t = (c.R - bg.R) / (double)(fg.R - bg.R);
+                if (t > 0.5) ink++;
+                clean &= Math.Abs(c.G - (bg.G + t * (fg.G - bg.G))) <= 6 && Math.Abs(c.B - (bg.B + t * (fg.B - bg.B))) <= 6;
+            }
+        return (ink, clean);
+    }
+
     /// <summary>Checks borderless chrome, mono type, and dark backgrounds on every visible control.</summary>
     private static void CheckDarkWindow(Form form)
     {
@@ -397,7 +420,7 @@ internal static class TrayTests
         Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
             b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
             "action labels are fully visible after DPI scaling");
-        Check(Descendants(form).OfType<Button>().Where(b => b.Font.Name is not ("Segoe Fluent Icons" or "Segoe MDL2 Assets")).All(b => b.FlatAppearance.BorderSize > 0),
+        Check(Descendants(form).OfType<Button>().Where(b => !DarkUi.IsIconFont(b.Font)).All(b => b.FlatAppearance.BorderSize > 0),
             "every text action is an outlined button, distinct from underlined tabs");
         foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))
             Check(form.PointToClient(first.PointToScreen(Point.Empty)).X == form.Padding.Left,

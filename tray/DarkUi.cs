@@ -16,7 +16,8 @@ internal static class DarkUi
     public const string CloseIcon = "\uE8BB";
     public const string SearchIcon = "\uE721";
     public const string PinIcon = "\uE718";
-    public const string PinnedIcon = "\uE842";
+    /// <summary>Icon text is drawn as stacked layers: the pin's fill under its outline, so the needle stays visible.</summary>
+    public const string PinnedIcon = "\uE842\uE718";
     public static readonly Color Background = Color.FromArgb(20, 22, 25);
     public static readonly Color Surface = Color.FromArgb(29, 32, 37);
     public static readonly Color Border = Color.FromArgb(48, 53, 61);
@@ -28,9 +29,13 @@ internal static class DarkUi
     /// <summary>Creates an owned font; callers dispose it with their window or control.</summary>
     public static Font Mono(float size = BodyPt, FontStyle style = FontStyle.Regular) => new(FontName, size, style);
 
+    private const string FluentIcons = "Segoe Fluent Icons", Mdl2Icons = "Segoe MDL2 Assets";
+
     /// <summary>Uses the Windows icon font, with MDL2 compatibility on systems without Fluent Icons.</summary>
-    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons")
-        ? "Segoe Fluent Icons" : "Segoe MDL2 Assets", BodyPt);
+    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == FluentIcons) ? FluentIcons : Mdl2Icons, BodyPt);
+
+    /// <summary>Whether a font is the Windows icon font, whose text is glyph layers rather than words.</summary>
+    public static bool IsIconFont(Font font) => font.Name is FluentIcons or Mdl2Icons;
 
     /// <summary>Creates an outlined action whose box, not its inset text, sits on the content grid.</summary>
     public static Button Action(string text, Action click)
@@ -166,7 +171,21 @@ internal static class DarkUi
                 using var border = new Pen(outline, Math.Max(1, FlatAppearance.BorderSize));
                 e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
             }
-            Write(e.Graphics, Text.Replace("&", ""), Font, ClientRectangle, Enabled ? ForeColor : Muted, TextFormatFlags.HorizontalCenter);
+            Color foreground = Enabled ? ForeColor : Muted;
+            if (IsIconFont(Font)) DrawIcon(e.Graphics, foreground);
+            else Write(e.Graphics, Text.Replace("&", ""), Font, ClientRectangle, foreground, TextFormatFlags.HorizontalCenter);
+        }
+
+        /// <summary>Stacks each glyph in the same centered box with grayscale smoothing, so solid icon fills have no ClearType color fringes.</summary>
+        private void DrawIcon(Graphics g, Color color)
+        {
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var brush = new SolidBrush(color);
+            using var format = new StringFormat(StringFormat.GenericTypographic)
+            {
+                Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center
+            };
+            foreach (char glyph in Text) g.DrawString(glyph.ToString(), Font, brush, ClientRectangle, format);
         }
     }
     /// <summary>Paints consistent single-line text with explicit ellipsis, never leaking outside its bounds.</summary>
