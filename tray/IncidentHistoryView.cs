@@ -3,26 +3,15 @@ namespace Hotspot.Tray;
 /// <summary>A compact searchable incident index, not another diagnostics dashboard.</summary>
 internal sealed class IncidentHistoryView : UserControl
 {
-    private const int WsExComposited = 0x02000000;
     private readonly TextBox _search = new()
     {
-        Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
+        BorderStyle = BorderStyle.None, PlaceholderText = "Search",
         BackColor = DarkUi.Surface, ForeColor = DarkUi.Text, AccessibleName = "Search incidents"
     };
     private readonly IncidentList _list = new() { Dock = DockStyle.Fill };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private List<ServiceMessage> _incidents = [];
-
-    /// <summary>Composites the native list's erase and row paints together; ListBox's own DC class cannot use this style directly.</summary>
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            CreateParams parameters = base.CreateParams;
-            parameters.ExStyle |= WsExComposited;
-            return parameters;
-        }
-    }
+    private readonly Font _iconFont = DarkUi.IconFont();
 
     /// <summary>Embeds search, row activation, and file recovery inside the tray popup.</summary>
     public IncidentHistoryView(Action<ServiceMessage> showTimeline, Action openFolder)
@@ -32,9 +21,18 @@ internal sealed class IncidentHistoryView : UserControl
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
         Dock = DockStyle.Fill;
-        var searchPanel = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(8), BackColor = DarkUi.Surface };
+        var searchPanel = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = DarkUi.Surface, Cursor = Cursors.IBeam };
         searchPanel.Controls.Add(_search);
-        searchPanel.Controls.Add(new DarkLabel { Text = "Search", Dock = DockStyle.Left, Width = 72, ForeColor = DarkUi.Muted });
+        Rectangle IconBounds() => new(0, 0, 4 * DarkUi.Scale(DarkUi.Grid, searchPanel.DeviceDpi), searchPanel.Height);
+        // A single-line TextBox is one glyph line tall; center it so the query sits on the field's optical middle.
+        searchPanel.Layout += (_, _) =>
+        {
+            int left = IconBounds().Right;
+            _search.SetBounds(left, (searchPanel.Height - _search.Height) / 2,
+                searchPanel.Width - left - DarkUi.Scale(DarkUi.Grid, searchPanel.DeviceDpi), _search.Height);
+        };
+        searchPanel.Paint += (_, e) => DarkUi.Write(e.Graphics, DarkUi.SearchIcon, _iconFont, IconBounds(), DarkUi.Muted, TextFormatFlags.HorizontalCenter);
+        searchPanel.MouseDown += (_, _) => _search.Focus();
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&Files", openFolder));
         Controls.Add(_list);
@@ -89,4 +87,11 @@ internal sealed class IncidentHistoryView : UserControl
 
     /// <summary>Moves keyboard focus into the in-place history search.</summary>
     public void FocusSearch() => _search.Focus();
+
+    /// <summary>Releases the owned icon font.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _iconFont.Dispose();
+    }
 }

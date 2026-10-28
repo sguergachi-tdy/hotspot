@@ -134,9 +134,9 @@ internal static class TrayTests
         const int WheelDelta = 120;
         historyHost.Show();
         Application.DoEvents();
-        Check((GetWindowLong(history.Handle, ExtendedWindowStyle) & Composited) != 0 &&
+        Check((GetWindowLong(historyHost.Handle, ExtendedWindowStyle) & Composited) != 0 &&
             (GetWindowLong(list.Handle, ExtendedWindowStyle) & Composited) == 0,
-            "history composites native list painting at its compatible parent, not the ListBox's private-DC window class");
+            "the whole popup presents one composited frame; the ListBox's private-DC class never gets the style itself");
         list.TopIndex = 0;
         int selectionBeforeScroll = list.SelectedIndex;
         int repaints = 0;
@@ -150,7 +150,7 @@ internal static class TrayTests
         }
         int scrolledTop = list.TopIndex;
         Check(scrolledTop > 0 && list.SelectedIndex == selectionBeforeScroll,
-            "rapid native wheel scrolling moves history without changing the selected incident");
+            $"rapid native wheel scrolling moves history without changing the selected incident (top {scrolledTop}, height {list.Height}, items {list.Items.Count}, sel {list.SelectedIndex}/{selectionBeforeScroll})");
         for (int i = 0; i < 12; i++)
             SendMessage(list.Handle, MouseWheelMessage, (IntPtr)(WheelDelta << 16), IntPtr.Zero);
         Check(list.TopIndex < scrolledTop && list.AccessibilityObject.GetChildCount() == 50,
@@ -228,6 +228,15 @@ internal static class TrayTests
         capture.PerformClick();
         Check(captureRequests == 2 && historyTab.Checked && !liveTab.Checked,
             "the same capture action works from History without acting as navigation");
+        PropertyInfo pressed = capture.GetType().GetProperty("Pressed")!, hovered = capture.GetType().GetProperty("Hover")!;
+        Mouse(capture, "OnMouseEnter", Point.Empty);
+        Mouse(capture, "OnMouseDown", Point.Empty);
+        Check((bool)hovered.GetValue(capture)! && (bool)pressed.GetValue(capture)!, "actions show hover and pressed states in the same input message");
+        Mouse(capture, "OnMouseLeave", Point.Empty);
+        Check(!(bool)hovered.GetValue(capture)! && !(bool)pressed.GetValue(capture)!, "leaving an action clears hover and pressed immediately");
+        Mouse(liveTab, "OnMouseEnter", Point.Empty);
+        Check((bool)liveTab.GetType().GetProperty("Hover")!.GetValue(liveTab)!, "tabs show hover immediately");
+        Mouse(liveTab, "OnMouseLeave", Point.Empty);
         liveTab.PerformClick();
         Control[] leftAligned = [(DiagnosisView)Get(flyout, "_diagnosis")!, (Sparkline)Get(flyout, "_wake")!,
             (Sparkline)Get(flyout, "_resource")!, recentList, (Label)Get(flyout, "_status")!];
@@ -237,6 +246,8 @@ internal static class TrayTests
         Check(Descendants((Control)Get(flyout, "_diagnosis")!).OfType<Label>().All(l => l is DarkLabel && l.Left == 0),
             "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2, "live view has inline wake and resource sparklines");
+        Check(((Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!).Height == DarkUi.Scale(24, flyout.DeviceDpi),
+            "one-line evidence keeps the next step directly beneath it without an empty line");
         SaveScreenshot(flyout, screenshots, "live-status.png");
         flyout.Size = flyout.MinimumSize;
         Application.DoEvents();
@@ -354,6 +365,11 @@ internal static class TrayTests
         Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
             b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
             "action labels are fully visible after DPI scaling");
+        Check(Descendants(form).OfType<Button>().Where(b => b.AccessibleName != "Close").All(b => b.FlatAppearance.BorderSize > 0),
+            "every text action is an outlined button, distinct from underlined tabs");
+        foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))
+            Check(form.PointToClient(first.PointToScreen(Point.Empty)).X == form.Padding.Left,
+                $"action rows start exactly on the content edge ({first.Text} at {form.PointToClient(first.PointToScreen(Point.Empty)).X})");
     }
 
     /// <summary>Optionally captures native rendering as review artifacts, never production app data.</summary>

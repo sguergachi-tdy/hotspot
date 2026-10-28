@@ -45,8 +45,11 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
   Only opening an incident creates a report window. Click a row or use arrows and Enter;
-  Ctrl+F searches. Native history scrolling is composited to avoid background/row flicker,
-  while retaining keyboard navigation and screen-reader access. Saved history stays available offline.
+  Ctrl+F searches. Each window is composited and stays cloaked until its first complete frame,
+  so opening, closing, and scrolling never paint piecemeal; keyboard navigation and screen-reader
+  access are retained. Saved history stays available offline.
+* **Controls**: actions are outlined buttons; hover fills the surface, press darkens it, and keyboard
+  focus draws a bright outline. Page selectors underline on hover and in accent when selected.
 * **Incident report**: the diagnosis sits above aligned small multiples. Hover to inspect a second,
   click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that
   same second, immediately, with an accent crosshair and aligned values. Click a pinned

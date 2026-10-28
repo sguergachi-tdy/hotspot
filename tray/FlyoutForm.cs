@@ -30,7 +30,7 @@ internal sealed class FlyoutForm : DarkWindow
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         MinimumSize = new Size(432, 448);
-        _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke(), primary: true);
+        _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
         _capture.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _capture.Margin = Padding.Empty;

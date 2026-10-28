@@ -116,6 +116,24 @@ internal sealed class DiagnosisView : UserControl
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
+        FitEvidence();
+    }
+
+    /// <summary>Keeps the next step directly under one-line evidence; slack falls below the block, not inside it.</summary>
+    private void FitEvidence()
+    {
+        int line = DarkUi.Scale(24, DeviceDpi);
+        bool wraps = _evidence.Width > 0 && TextRenderer.MeasureText(_evidence.Text, _evidence.Font, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > _evidence.Width;
+        int height = wraps ? 2 * line : line;
+        if (_evidence.Height != height) _evidence.Height = height;
+    }
+
+    /// <summary>Rewraps evidence after docking gives it the current width.</summary>
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        FitEvidence();
     }
 
     /// <summary>Releases the owned type and tooltip resources.</summary>

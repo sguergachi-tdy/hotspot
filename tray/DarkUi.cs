@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Hotspot.Tray;
 
 /// <summary>One restrained dark palette and mono type scale for every Hotspot surface.</summary>
@@ -8,6 +10,7 @@ internal static class DarkUi
     public const float BodyPt = 10;
     public const float MetaPt = 9;
     public const string CloseIcon = "\uE8BB";
+    public const string SearchIcon = "\uE721";
     public static readonly Color Background = Color.FromArgb(20, 22, 25);
     public static readonly Color Surface = Color.FromArgb(29, 32, 37);
     public static readonly Color Border = Color.FromArgb(48, 53, 61);
@@ -23,19 +26,18 @@ internal static class DarkUi
     public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons")
         ? "Segoe Fluent Icons" : "Segoe MDL2 Assets", BodyPt);
 
-    /// <summary>Creates a quiet flat action with native focus and keyboard activation.</summary>
-    public static Button Action(string text, Action click, bool primary = false)
+    /// <summary>Creates an outlined action whose box, not its inset text, sits on the content grid.</summary>
+    public static Button Action(string text, Action click)
     {
         var button = new DarkButton
         {
             Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(0, 32),
-            FlatStyle = FlatStyle.Flat, BackColor = primary ? Border : Background, ForeColor = Text,
+            FlatStyle = FlatStyle.Flat, BackColor = Background, ForeColor = Text,
             Padding = new Padding(8, 0, 8, 0), Margin = new Padding(0, 0, 8, 0),
             UseVisualStyleBackColor = false, Cursor = Cursors.Hand
         };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Border;
-        button.FlatAppearance.MouseDownBackColor = Surface;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Border;
         button.Click += (_, _) => click();
         return button;
     }
@@ -52,14 +54,22 @@ internal static class DarkUi
         };
         tab.FlatAppearance.BorderSize = 0;
         tab.FlatAppearance.CheckedBackColor = Background;
-        tab.FlatAppearance.MouseOverBackColor = Surface;
-        tab.FlatAppearance.MouseDownBackColor = Border;
         tab.CheckedChanged += (_, _) =>
         {
             tab.ForeColor = tab.Checked ? Text : Muted;
             tab.Invalidate();
         };
         return tab;
+    }
+
+    /// <summary>Scales a logical length to a control's monitor DPI.</summary>
+    public static int Scale(int logical, int dpi) => (int)Math.Round(logical * dpi / 96.0);
+
+    /// <summary>Repaints synchronously so pointer feedback never waits for the next idle paint.</summary>
+    private static void Repaint(Control control)
+    {
+        control.Invalidate();
+        control.Update();
     }
 
     /// <summary>Rounds measured hit targets to the same DPI-scaled grid without guessing glyph widths.</summary>
@@ -69,47 +79,82 @@ internal static class DarkUi
         return new Size((measured.Width + step - 1) / step * step, Math.Max(measured.Height, 4 * step));
     }
 
-    /// <summary>Draws page selection as text and an underline, never as an action-button box.</summary>
-    private sealed class DarkTab : RadioButton
+    /// <summary>Tracks pointer state locally so every hover and press repaints in the same input message.</summary>
+    private interface IPointerState
     {
+        bool Hover { get; set; }
+        bool Pressed { get; set; }
+    }
+
+    /// <summary>Applies one shared enter, leave, press, and release state machine to custom-painted controls.</summary>
+    private static void TrackPointer<T>(T control) where T : Control, IPointerState
+    {
+        control.MouseEnter += (_, _) => { control.Hover = true; Repaint(control); };
+        control.MouseLeave += (_, _) => { control.Hover = control.Pressed = false; Repaint(control); };
+        control.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { control.Pressed = true; Repaint(control); } };
+        control.MouseUp += (_, _) => { control.Pressed = false; Repaint(control); };
+        control.EnabledChanged += (_, _) =>
+        {
+            control.Pressed = false;
+            control.Hover = control.Enabled && control.IsHandleCreated && control.ClientRectangle.Contains(control.PointToClient(Cursor.Position));
+            control.Invalidate();
+        };
+    }
+
+    /// <summary>Draws page selection as text and an underline, never as an action-button box.</summary>
+    private sealed class DarkTab : RadioButton, IPointerState
+    {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Hover { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Pressed { get; set; }
+
+        /// <summary>Starts pointer tracking for instant underline feedback.</summary>
+        public DarkTab() => TrackPointer(this);
+
         /// <summary>Uses the same measured grid as actions while retaining native radio-group behavior.</summary>
         public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
 
-        /// <summary>Aligns tab text to the page's text origin and makes selection and focus explicit.</summary>
+        /// <summary>Keeps text on the page's origin: selection is an accent rule, hover a quiet rule, focus an accent label.</summary>
         protected override void OnPaint(PaintEventArgs e)
         {
-            bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
-            e.Graphics.Clear(hover ? Surface : Background);
-            Write(e.Graphics, Text.Replace("&", ""), Font,
-                new Rectangle(0, 0, Width - Padding.Right, Height), ForeColor);
-            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, ClientRectangle, DarkUi.Text, Background);
-            if (!Checked) return;
-            int thickness = Math.Max(1, (int)Math.Round(2 * DeviceDpi / 96.0));
-            using var brush = new SolidBrush(Accent);
-            int textWidth = TextRenderer.MeasureText(Text.Replace("&", ""), Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+            e.Graphics.Clear(Background);
+            string text = Text.Replace("&", "");
+            bool focusCue = Focused && ShowFocusCues;
+            Write(e.Graphics, text, Font, new Rectangle(0, 0, Width - Padding.Right, Height),
+                focusCue ? Accent : Hover || Checked ? DarkUi.Text : Muted);
+            Color? rule = Checked ? Accent : Pressed ? Muted : Hover ? Border : null;
+            if (rule is null) return;
+            int thickness = Math.Max(1, DarkUi.Scale(2, DeviceDpi));
+            int textWidth = TextRenderer.MeasureText(e.Graphics, text, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+            using var brush = new SolidBrush(rule.Value);
             e.Graphics.FillRectangle(brush, 0, Height - thickness, Math.Min(textWidth, Width), thickness);
         }
     }
 
-    /// <summary>Keeps disabled action text readable instead of native black-on-charcoal rendering.</summary>
-    private sealed class DarkButton : Button
+    /// <summary>Paints every action state explicitly: rest, hover, pressed, keyboard focus, and disabled.</summary>
+    private sealed class DarkButton : Button, IPointerState
     {
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Hover { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Pressed { get; set; }
+
+        /// <summary>Starts pointer tracking for instant fill feedback.</summary>
+        public DarkButton() => TrackPointer(this);
+
         /// <summary>Measures real glyphs, then rounds the hit target to the monitor's spacing grid.</summary>
         public override Size GetPreferredSize(Size proposedSize) => GridSize(base.GetPreferredSize(proposedSize), DeviceDpi);
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (Enabled) { base.OnPaint(e); return; }
-            e.Graphics.Clear(BackColor);
-            if (FlatAppearance.BorderSize > 0)
+            e.Graphics.Clear(!Enabled ? BackColor : Pressed && Hover ? Border : Hover ? Surface : BackColor);
+            Color outline = !Enabled ? Muted : Focused && ShowFocusCues ? DarkUi.Text
+                : Hover && FlatAppearance.BorderColor == Border ? Muted : FlatAppearance.BorderColor;
+            if (FlatAppearance.BorderSize > 0 || Focused && ShowFocusCues)
             {
-                using var border = new Pen(Muted, FlatAppearance.BorderSize);
+                using var border = new Pen(outline, Math.Max(1, FlatAppearance.BorderSize));
                 e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
             }
-            DarkUi.Write(e.Graphics, Text.Replace("&", ""), Font, ClientRectangle, DarkUi.Muted, TextFormatFlags.HorizontalCenter);
+            Write(e.Graphics, Text.Replace("&", ""), Font, ClientRectangle, Enabled ? ForeColor : Muted, TextFormatFlags.HorizontalCenter);
         }
     }
-
     /// <summary>Paints consistent single-line text with explicit ellipsis, never leaking outside its bounds.</summary>
     public static void Write(Graphics g, string text, Font font, Rectangle bounds, Color color,
         TextFormatFlags alignment = TextFormatFlags.Left) =>
@@ -175,6 +220,8 @@ internal class DarkWindow : Form
     private const int HtBottom = 15;
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
+    private const int WsExComposited = 0x02000000;
+    private const int DwmwaCloak = 13;
     private readonly Button _close;
     private readonly Font _mono;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
@@ -200,16 +247,56 @@ internal class DarkWindow : Form
         _close = DarkUi.Action(DarkUi.CloseIcon, Close);
         _close.Font = _iconFont;
         _close.Padding = Padding.Empty;
+        _close.FlatAppearance.BorderSize = 0;
         _close.AccessibleName = "Close";
         _close.AutoSize = false;
         _close.Size = new Size(32, 32);
         _close.TabStop = true;
+        _close.TabIndex = int.MaxValue;
         Controls.Add(_close);
         // Derived windows resume only after their content exists, so DPI scaling happens once for the complete grid.
     }
 
     /// <summary>Converts logical pixels consistently for custom layout.</summary>
-    protected int Px(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+    protected int Px(int value) => DarkUi.Scale(value, DeviceDpi);
+
+    /// <summary>Presents every child window in one buffered frame, so opening, scrolling, and updates never paint piecemeal.</summary>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams parameters = base.CreateParams;
+            parameters.ExStyle |= WsExComposited;
+            return parameters;
+        }
+    }
+
+    /// <summary>Keeps the window cloaked until its first complete frame exists, so it never appears half-drawn.</summary>
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!value || Visible) { base.SetVisibleCore(value); return; }
+        if (IsHandleCreated) Cloak(true);
+        base.SetVisibleCore(true);
+        Refresh();
+        Cloak(false);
+    }
+
+    /// <summary>Cloaks a new hidden window before its first show without forcing early handle creation, which would skip DPI scaling.</summary>
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (!Visible) Cloak(true);
+    }
+
+    /// <summary>Hides or reveals the window in the compositor without changing its visible state or focus.</summary>
+    private void Cloak(bool cloaked)
+    {
+        int value = cloaked ? 1 : 0;
+        _ = DwmSetWindowAttribute(Handle, DwmwaCloak, ref value, sizeof(int));
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     /// <summary>Positions the only window-chrome control above the content.</summary>
     protected override void OnLayout(LayoutEventArgs e)
@@ -350,16 +437,20 @@ internal sealed class IncidentList : ListBox
         if (e.Index < 0 || e.Index >= Items.Count) return;
         ServiceMessage incident = (ServiceMessage)Items[e.Index];
         int y = e.Bounds.Top;
-        bool highlighted = e.Index == _hoverIndex || e.Index == SelectedIndex && Focused;
-        using (var background = new SolidBrush(highlighted ? DarkUi.Border : DarkUi.Background))
+        using (var background = new SolidBrush(DarkUi.Background))
             e.Graphics.FillRectangle(background, e.Bounds);
-        string who = IncidentPresentation.Who(incident);
-        DarkUi.Write(e.Graphics, who, Font, new Rectangle(0, y + Scale(8), Width - Scale(144), Scale(24)), DarkUi.Text);
+        bool scrollable = Items.Count > Capacity;
+        // A partly visible row would be cut through its text; the next scroll step reveals it whole.
+        if (scrollable && e.Bounds.Bottom > ClientSize.Height) return;
+        bool highlighted = e.Index == _hoverIndex || e.Index == SelectedIndex && Focused;
+        int right = Width - (scrollable ? Scale(DarkUi.Grid) : 0);
+        DarkUi.Write(e.Graphics, IncidentPresentation.Who(incident), Font,
+            new Rectangle(0, y + Scale(8), right - Scale(144), Scale(24)), highlighted ? DarkUi.Accent : DarkUi.Text);
         DarkUi.Write(e.Graphics, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(Width - Scale(128), y + Scale(8), Scale(128), Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
+            new Rectangle(right - Scale(128), y + Scale(8), Scale(128), Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
         DarkUi.Write(e.Graphics, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(0, y + Scale(32), Width, Scale(24)), DarkUi.Muted);
-        if (Items.Count > Capacity)
+            _meta, new Rectangle(0, y + Scale(32), right, Scale(24)), highlighted ? DarkUi.Text : DarkUi.Muted);
+        if (scrollable)
         {
             int height = Math.Max(Scale(16), Height * Capacity / Items.Count);
             int top = (Height - height) * TopIndex / Math.Max(1, Items.Count - Capacity);
@@ -471,5 +562,5 @@ internal sealed class IncidentList : ListBox
     /// <summary>Releases the owned metadata font after native rows are disposed.</summary>
     protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) _meta.Dispose(); }
     /// <summary>Scales custom rows to the monitor DPI.</summary>
-    private int Scale(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+    private int Scale(int value) => DarkUi.Scale(value, DeviceDpi);
 }
