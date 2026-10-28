@@ -11,6 +11,12 @@ internal sealed class FlyoutForm : Form
     private const int BaseLineGap = 2;
     private const int TopRows = 5;
     private const int RecentIncidents = 5;
+    // Fixed panel height in lines, so the flyout never resizes as content changes. Typical
+    // content fits; anything beyond is cut with a "more" line. Clamped to the screen.
+    private const int VisibleLines = 56;
+    private const int BaseMarkerDiameter = 8;
+    // Finding categories whose culprit is a process name (others name drivers or "system").
+    private static readonly HashSet<string> ProcessCategories = ["cpu", "memory", "disk"];
     private const double BytesPerMb = 1024.0 * 1024.0;
     private const double DefaultDpi = 96.0;
 
@@ -21,7 +27,7 @@ internal sealed class FlyoutForm : Form
     private static readonly Color WarnColor = Color.FromArgb(0xE3, 0xA0, 0x08);
     private static readonly Color BadColor = Color.FromArgb(0xFF, 0x5C, 0x5C);
 
-    private readonly List<(string Text, Color Color, bool Bold)> _lines = [];
+    private readonly List<(string Text, Color Color, bool Bold, Color? Marker)> _lines = [];
     private readonly Font _bold;
 
     /// <summary>Creates the hidden flyout.</summary>
@@ -68,14 +74,14 @@ internal sealed class FlyoutForm : Form
             }
         }
 
-        LayoutSize();
         Invalidate();
     }
 
-    /// <summary>Positions the flyout in the working area of the screen under <paramref name="anchor"/> and shows it.</summary>
+    /// <summary>Sizes the flyout, positions it in the working area of the screen under <paramref name="anchor"/>, and shows it.</summary>
     public void ShowNear(Point anchor)
     {
         Rectangle area = Screen.FromPoint(anchor).WorkingArea;
+        LayoutSize(area);
         int x = Math.Clamp(anchor.X - Width / 2, area.Left, area.Right - Width);
         int y = Math.Clamp(anchor.Y - Height, area.Top, area.Bottom - Height);
         Location = new Point(x, y);
@@ -105,19 +111,33 @@ internal sealed class FlyoutForm : Form
         return base.ProcessDialogKey(keyData);
     }
 
-    /// <summary>Paints the prepared lines.</summary>
+    /// <summary>Paints the lines that fit; if some don't, the last visible line says how many were cut.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         int padding = Scale(BasePadding);
         int y = padding;
-        int lineHeight = Font.Height + Scale(BaseLineGap);
+        int lineHeight = LineHeight;
+        int capacity = Math.Max(1, (ClientSize.Height - 2 * padding) / lineHeight);
+        int shown = _lines.Count <= capacity ? _lines.Count : capacity - 1;
         var bounds = new Rectangle(padding, 0, ClientSize.Width - 2 * padding, lineHeight);
         const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-        foreach (var (text, color, bold) in _lines)
+        int diameter = Scale(BaseMarkerDiameter);
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        foreach (var (text, color, bold, marker) in _lines.Take(shown))
         {
             bounds.Y = y;
+            if (marker is Color dot)
+            {
+                using var brush = new SolidBrush(dot);
+                e.Graphics.FillEllipse(brush, padding, y + (lineHeight - diameter) / 2, diameter, diameter);
+            }
             TextRenderer.DrawText(e.Graphics, text, bold ? _bold : Font, bounds, color, flags);
             y += lineHeight;
+        }
+        if (shown < _lines.Count)
+        {
+            bounds.Y = y;
+            TextRenderer.DrawText(e.Graphics, $"  ... {_lines.Count - shown} more lines", Font, bounds, Muted, flags);
         }
         using var border = new Pen(Muted);
         e.Graphics.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
@@ -149,10 +169,11 @@ internal sealed class FlyoutForm : Form
         Add(s.DiskLatencyMs < 0 ? "  Disk latency n/a (needs admin)" : $"  Disk {s.DiskLatencyMs,5:0.0} ms   queue {s.DiskQueue,4:0.0}");
         Add($"  Wake lateness: realtime {s.RtLateMs,5:0.0} ms   normal {s.NormalLateMs,5:0.0} ms");
 
-        ProcessSection("Top CPU", s.TopCpu, p => $"{p.Cpu,6:0.0}%");
-        ProcessSection("Top hard faults (paging)", s.TopHardFaults, p => $"{p.HardFaults,6:0}/s");
-        ProcessSection("Top disk/IO", s.TopIo, p => $"{p.IoBytes / BytesPerMb,6:0.0} MB/s");
-        ProcessSection("Top memory (private)", s.TopMemory, p => $"{p.PrivateBytes / BytesPerMb,7:0} MB");
+        Dictionary<string, Color> hotspots = ProcessHotspots(s.Findings);
+        ProcessSection("Top CPU", s.TopCpu, hotspots, p => $"{p.Cpu,6:0.0}%");
+        ProcessSection("Top hard faults (paging)", s.TopHardFaults, hotspots, p => $"{p.HardFaults,6:0}/s");
+        ProcessSection("Top disk/IO", s.TopIo, hotspots, p => $"{p.IoBytes / BytesPerMb,6:0.0} MB/s");
+        ProcessSection("Top memory (private)", s.TopMemory, hotspots, p => $"{p.PrivateBytes / BytesPerMb,7:0} MB");
 
         Section("Drivers (DPC/ISR)");
         if (!s.DriverTrace) Add("  per-driver attribution needs admin; see DPC/ISR % above", Muted);
@@ -167,12 +188,28 @@ internal sealed class FlyoutForm : Form
         if (!string.IsNullOrEmpty(s.Capture.LastFile)) Add($"  trace: {Path.GetFileName(s.Capture.LastFile)}", Muted);
     }
 
-    /// <summary>Adds a top-N process table, skipping empty lists.</summary>
-    private void ProcessSection(string title, List<ProcessRow> rows, Func<ProcessRow, string> metric)
+    /// <summary>
+    /// Maps each process the collector's analyzer blamed to the colour of its worst finding
+    /// (red for "bad", amber for "warn"). The analyzer stays the single source of truth for what a hotspot is.
+    /// </summary>
+    private static Dictionary<string, Color> ProcessHotspots(List<FindingRow> findings)
+    {
+        var hotspots = new Dictionary<string, Color>(StringComparer.Ordinal);
+        foreach (FindingRow f in findings.Where(f => ProcessCategories.Contains(f.Category)))
+        {
+            if (f.Severity == "bad") hotspots[f.Culprit] = BadColor;
+            else hotspots.TryAdd(f.Culprit, WarnColor);
+        }
+        return hotspots;
+    }
+
+    /// <summary>Adds a top-N process table, skipping empty lists; blamed processes get a coloured dot.</summary>
+    private void ProcessSection(string title, List<ProcessRow> rows, Dictionary<string, Color> hotspots, Func<ProcessRow, string> metric)
     {
         if (rows.Count == 0) return;
         Section(title);
-        foreach (ProcessRow p in rows.Take(TopRows)) Add($"  {p.Name,-24} {p.Pid,7}  {metric(p)}");
+        foreach (ProcessRow p in rows.Take(TopRows))
+            _lines.Add(($"  {p.Name,-24} {p.Pid,7}  {metric(p)}", TextColor, false, hotspots.GetValueOrDefault(p.Name)));
     }
 
     /// <summary>Adds a blank line and a section heading.</summary>
@@ -183,13 +220,16 @@ internal sealed class FlyoutForm : Form
     }
 
     /// <summary>Adds one line of text.</summary>
-    private void Add(string text, Color? color = null, bool bold = false) => _lines.Add((text, color ?? TextColor, bold));
+    private void Add(string text, Color? color = null, bool bold = false) => _lines.Add((text, color ?? TextColor, bold, null));
 
-    /// <summary>Sizes the form to fit the lines at the current DPI.</summary>
-    private void LayoutSize()
+    /// <summary>Height of one text line at the current DPI.</summary>
+    private int LineHeight => Font.Height + Scale(BaseLineGap);
+
+    /// <summary>Sets the fixed size at the current DPI, no taller than <paramref name="area"/>.</summary>
+    private void LayoutSize(Rectangle area)
     {
-        int lineHeight = Font.Height + Scale(BaseLineGap);
-        ClientSize = new Size(Scale(BaseWidth), 2 * Scale(BasePadding) + _lines.Count * lineHeight);
+        int height = 2 * Scale(BasePadding) + VisibleLines * LineHeight;
+        ClientSize = new Size(Scale(BaseWidth), Math.Min(height, area.Height));
     }
 
     /// <summary>Converts 96-DPI pixels to device pixels.</summary>
