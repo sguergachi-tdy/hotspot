@@ -22,7 +22,6 @@ internal sealed class TimelineForm : DarkWindow
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
-        actions.Controls.Add(DarkUi.Action("&Peaks", _chart.ShowPeaks));
         actions.Controls.Add(DarkUi.Action("&Copy report", CopyReport));
         actions.Controls.Add(DarkUi.Action("&Files", () => CapturesFolderRequested?.Invoke()));
         Controls.Add(_chart);

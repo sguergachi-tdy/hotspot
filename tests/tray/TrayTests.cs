@@ -78,8 +78,8 @@ internal static class TrayTests
         Check(chart.SelectedSample?.Time == start, "Home selects the first measured second");
         typeof(TimelineChart).GetMethod("OnKeyDown", PrivateInstance)!.Invoke(chart, [new KeyEventArgs(Keys.End)]);
         Check(chart.SelectedSample?.Time == start + 3000, "End selects the last measured second");
-        chart.ShowPeaks();
-        Check(chart.SelectedSample is null, "show peaks clears pinned selection");
+        typeof(TimelineChart).GetMethod("OnKeyDown", PrivateInstance)!.Invoke(chart, [new KeyEventArgs(Keys.Escape)]);
+        Check(chart.SelectedSample is null, "Escape clears pinned selection and restores peaks");
         Check(SignalPlot.X(start + 1500, [first, last], new Rectangle(0, 0, 100, 30)) == 50, "timeline uses elapsed time");
         Check(SignalPlot.ScaleTop([first, last], IncidentPresentation.Resource(first)) == 100, "CPU sparklines retain a stable percent scale");
         using (var gap = new Bitmap(100, 30))

@@ -56,7 +56,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
 * **Incident report**: the diagnosis sits above aligned small multiples. Hover to inspect a second,
   click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that
   same second, immediately, with an accent crosshair and aligned values. Click a pinned
-  second again to release it. **Peaks** (or Escape within the chart) restores the incident overview.
+  second again, press Escape, or (when unpinned) move off the chart to return to the incident overview.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 

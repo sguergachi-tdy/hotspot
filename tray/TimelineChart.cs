@@ -178,7 +178,7 @@ internal sealed class TimelineChart : Control
         else SelectSecond(index, true);
     }
     /// <summary>Clears pinned inspection and restores independent saved peaks.</summary>
-    public void ShowPeaks() => SelectSecond(-1, false);
+    private void ShowPeaks() => SelectSecond(-1, false);
 
     /// <summary>Publishes accessible evidence whenever pointer or keyboard selection changes.</summary>
     private void SelectSecond(int index, bool pinned)
