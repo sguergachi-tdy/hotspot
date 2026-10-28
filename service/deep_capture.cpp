@@ -49,9 +49,9 @@ DeepCapture::~DeepCapture() { stop(); }
 
 void DeepCapture::start() {
   if (thread_.joinable()) return;
-  if (GetFileAttributesW(wprPath_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+  if (!wprUsable()) {
+    std::lock_guard lock(mutex_);
     available_ = false;
-    logger::warn("deep capture unavailable: {} not found", toUtf8(wprPath_));
     return;
   }
   createDirectoryTree(captureDirectory_);
@@ -90,7 +90,7 @@ void DeepCapture::tick(int64_t nowMs, Health health, bool stall) {
 void DeepCapture::setMode(CaptureMode mode) {
   std::lock_guard lock(mutex_);
   policy_.setMode(mode);
-  available_ = GetFileAttributesW(wprPath_.c_str()) != INVALID_FILE_ATTRIBUTES;
+  available_ = thread_.joinable();
   consecutiveFailures_ = 0;
   writeSmallFile(modePath_, captureModeName(mode));
   logger::info("deep capture mode set to {}", captureModeName(mode));
@@ -187,19 +187,18 @@ bool DeepCapture::runWpr(const std::wstring& arguments, DWORD timeoutMs) {
   return exitCode == 0;
 }
 
-void DeepCapture::pruneCaptures() {
-  std::vector<std::wstring> files;
-  WIN32_FIND_DATAW data;
-  HANDLE find = FindFirstFileW((captureDirectory_ + L"\\hotspot-*.etl").c_str(), &data);
-  if (find == INVALID_HANDLE_VALUE) return;
-  do {
-    files.emplace_back(data.cFileName);
-  } while (FindNextFileW(find, &data));
-  FindClose(find);
-  std::sort(files.begin(), files.end());  // timestamped names sort chronologically
-  for (size_t i = 0; i + kMaxCaptureFiles < files.size(); ++i) {
-    DeleteFileW((captureDirectory_ + L"\\" + files[i]).c_str());
+bool DeepCapture::wprUsable() const {
+  if (GetFileAttributesW(wprPath_.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    logger::warn("deep capture unavailable: {} not found", toUtf8(wprPath_));
+    return false;
   }
+  if (!processIsElevated()) {
+    logger::info("deep capture (WPR) needs admin; only sample snapshots will be saved");
+    return false;
+  }
+  return true;
 }
+
+void DeepCapture::pruneCaptures() { pruneOldestFiles(captureDirectory_, L"hotspot-*.etl", kMaxCaptureFiles); }
 
 }  // namespace hs

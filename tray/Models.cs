@@ -36,6 +36,7 @@ internal sealed class CaptureInfo
     public string Mode { get; init; } = "";
     public string State { get; init; } = "";
     public string LastFile { get; init; } = "";
+    public string LastSnapshot { get; init; } = "";
 }
 
 /// <summary>

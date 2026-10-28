@@ -44,9 +44,8 @@ internal sealed class FlyoutForm : Form
         _lines.Clear();
         if (!connected)
         {
-            Add("Service not running", BadColor, true);
-            Add("Install: hotspotd.exe install (elevated)", Muted);
-            Add("Or run: hotspotd.exe console", Muted);
+            Add("Starting collector...", BadColor, true);
+            Add("If this persists, see %LOCALAPPDATA%\\Hotspot\\tray.log", Muted);
         }
         else if (s is null)
         {
@@ -156,14 +155,16 @@ internal sealed class FlyoutForm : Form
         ProcessSection("Top memory (private)", s.TopMemory, p => $"{p.PrivateBytes / BytesPerMb,7:0} MB");
 
         Section("Drivers (DPC/ISR)");
-        if (!s.DriverTrace) Add("  driver trace off (requires the service running as SYSTEM)", Muted);
+        if (!s.DriverTrace) Add("  per-driver attribution needs admin; see DPC/ISR % above", Muted);
         else if (s.Drivers.Count == 0) Add("  none", Muted);
         foreach (DriverRow d in s.Drivers.Take(TopRows))
             Add($"  {d.Name,-20} dpc {d.DpcMs,6:0.00} ms  isr {d.IsrMs,6:0.00} ms  max {d.MaxMs,6:0.00} ms");
 
-        Section("Deep capture");
-        Add($"  mode {s.Capture.Mode}, {s.Capture.State}", Muted);
-        if (!string.IsNullOrEmpty(s.Capture.LastFile)) Add($"  last: {s.Capture.LastFile}", Muted);
+        Section("Capture");
+        if (s.Capture.State == "unavailable") Add("  WPR trace needs admin; snapshots only", Muted);
+        else Add($"  WPR mode {s.Capture.Mode}, {s.Capture.State}", Muted);
+        if (!string.IsNullOrEmpty(s.Capture.LastSnapshot)) Add($"  snapshot: {Path.GetFileName(s.Capture.LastSnapshot)}", Muted);
+        if (!string.IsNullOrEmpty(s.Capture.LastFile)) Add($"  trace: {Path.GetFileName(s.Capture.LastFile)}", Muted);
     }
 
     /// <summary>Adds a top-N process table, skipping empty lists.</summary>

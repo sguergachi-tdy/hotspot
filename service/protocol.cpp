@@ -78,6 +78,7 @@ std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStat
       .field("mode", captureModeName(capture.mode))
       .field("state", capture.state)
       .field("lastFile", capture.lastFile)
+      .field("lastSnapshot", capture.lastSnapshot)
       .endObject();
   w.endObject();
   return w.str();

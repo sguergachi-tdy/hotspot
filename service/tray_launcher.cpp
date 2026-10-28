@@ -16,8 +16,14 @@ constexpr int kMaxBackoffShift = 7;
 constexpr DWORD kUserExitCode = 0;
 }  // namespace
 
-TrayLauncher::TrayLauncher(std::wstring trayPath) : trayPath_(std::move(trayPath)) {
+TrayLauncher::TrayLauncher(std::wstring trayPath, TrayScope scope) : trayPath_(std::move(trayPath)), scope_(scope) {
   trayImageName_ = trayPath_.substr(trayPath_.find_last_of(L'\\') + 1);
+  ProcessIdToSessionId(GetCurrentProcessId(), &ownSession_);
+}
+
+bool TrayLauncher::userClosedTray() {
+  std::lock_guard lock(mutex_);
+  return std::any_of(sessions_.begin(), sessions_.end(), [](const auto& entry) { return entry.second.userExited; });
 }
 
 void TrayLauncher::onSessionChange(DWORD eventType, DWORD sessionId) {
@@ -32,18 +38,32 @@ void TrayLauncher::onSessionChange(DWORD eventType, DWORD sessionId) {
   s.nextAttemptMs = 0;
 }
 
-bool TrayLauncher::trayRunningInSession(DWORD sessionId) const {
+std::optional<DWORD> TrayLauncher::findTrayInSession(DWORD sessionId) const {
   UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-  if (!snapshot) return true;  // cannot tell; do not risk duplicates
+  if (!snapshot) return 0;  // cannot tell; report "running" (unwatchable) rather than risk duplicates
   PROCESSENTRY32W entry{sizeof(entry)};
   for (BOOL ok = Process32FirstW(snapshot.get(), &entry); ok; ok = Process32NextW(snapshot.get(), &entry)) {
     DWORD session = 0;
     if (_wcsicmp(entry.szExeFile, trayImageName_.c_str()) == 0 &&
         ProcessIdToSessionId(entry.th32ProcessID, &session) && session == sessionId) {
-      return true;
+      return entry.th32ProcessID;
     }
   }
-  return false;
+  return std::nullopt;
+}
+
+UniqueHandle TrayLauncher::launchAsSelf() {
+  std::wstring commandLine = L"\"" + trayPath_ + L"\"";
+  STARTUPINFOW startup{sizeof(startup)};
+  PROCESS_INFORMATION info{};
+  if (!CreateProcessW(trayPath_.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
+                      &info)) {
+    logger::error("tray: launch failed (error {})", GetLastError());
+    return {};
+  }
+  CloseHandle(info.hThread);
+  logger::info("tray: launched (pid {})", info.dwProcessId);
+  return UniqueHandle(info.hProcess);
 }
 
 UniqueHandle TrayLauncher::launchInSession(DWORD sessionId) {
@@ -82,14 +102,18 @@ UniqueHandle TrayLauncher::launchInSession(DWORD sessionId) {
 void TrayLauncher::tick() {
   if (GetFileAttributesW(trayPath_.c_str()) == INVALID_FILE_ATTRIBUTES) return;
 
-  WTS_SESSION_INFOW* list = nullptr;
-  DWORD count = 0;
-  if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) return;
   std::set<DWORD> active;
-  for (DWORD i = 0; i < count; ++i) {
-    if (list[i].State == WTSActive && list[i].SessionId != 0) active.insert(list[i].SessionId);
+  if (scope_ == TrayScope::OwnSession) {
+    active.insert(ownSession_);
+  } else {
+    WTS_SESSION_INFOW* list = nullptr;
+    DWORD count = 0;
+    if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) return;
+    for (DWORD i = 0; i < count; ++i) {
+      if (list[i].State == WTSActive && list[i].SessionId != 0) active.insert(list[i].SessionId);
+    }
+    WTSFreeMemory(list);
   }
-  WTSFreeMemory(list);
 
   std::lock_guard lock(mutex_);
   std::erase_if(sessions_, [&](const auto& entry) { return !active.contains(entry.first); });
@@ -110,8 +134,13 @@ void TrayLauncher::tick() {
         logger::warn("tray: exited with 0x{:08X} in session {}; relaunching later", exitCode, sessionId);
       }
     }
-    if (s.process || s.userExited || now < s.nextAttemptMs || trayRunningInSession(sessionId)) continue;
-    s.process = launchInSession(sessionId);
+    if (s.process || s.userExited || now < s.nextAttemptMs) continue;
+    if (const std::optional<DWORD> pid = findTrayInSession(sessionId)) {
+      // Adopt it so its exit (crash or user Exit) is seen. If it cannot be opened it is simply left alone.
+      s.process.reset(*pid ? OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, *pid) : nullptr);
+      continue;
+    }
+    s.process = scope_ == TrayScope::OwnSession ? launchAsSelf() : launchInSession(sessionId);
     if (!s.process) s.nextAttemptMs = now + kMaxBackoffMs / 10;
   }
 }

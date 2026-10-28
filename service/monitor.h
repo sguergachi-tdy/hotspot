@@ -3,9 +3,11 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,9 +23,9 @@ namespace hs {
 
 class Monitor {
  public:
-  /// `launchTray` = keep the tray running in user sessions (service mode only).
-  Monitor(std::wstring dataDirectory, bool launchTray);
-  /// Blocks until `stopEvent` is signaled.
+  /// `trayScope`: keep the tray running (service: every session; user mode: own session), or nullopt for none.
+  Monitor(std::wstring dataDirectory, std::optional<TrayScope> trayScope);
+  /// Blocks until `stopEvent` is signaled, or (user mode) the user exits the tray.
   void run(HANDLE stopEvent);
   /// Forwarded SCM session notifications.
   void onSessionChange(DWORD eventType, DWORD sessionId);
@@ -33,6 +35,8 @@ class Monitor {
   void governSelf();
   void handleCommand(const std::string& command);
   void recordIncident(const Incident& incident);
+  /// Writes the last few minutes of samples to captures\hotspot-<time>.jsonl. Needs no privileges.
+  void writeSnapshot(const char* reason);
   std::vector<std::string> backlog();
 
   std::wstring dataDirectory_;
@@ -42,12 +46,20 @@ class Monitor {
   DriverLatencyTrace driverTrace_;
   DeepCapture capture_;
   EpisodeTracker episodes_;
+  std::optional<TrayScope> trayScope_;
   std::unique_ptr<TrayLauncher> trayLauncher_;
   PipeServer pipe_;
 
   std::mutex backlogMutex_;
   std::deque<std::string> recentIncidents_;
   std::string lastSampleLine_;
+
+  // Tick-thread only.
+  std::deque<std::string> recentSamples_;
+  std::string lastSnapshot_;
+  int64_t lastAutoSnapshotMs_ = 0;
+  bool stopRequested_ = false;
+  std::atomic<bool> snapshotRequested_{false};
 
   uint64_t tickCount_ = 0;
   uint64_t lastOwnCpu100ns_ = 0;

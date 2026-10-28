@@ -19,6 +19,7 @@ struct CaptureStatus {
   CaptureMode mode = CaptureMode::Adaptive;
   std::string state;  // off | idle | armed | busy | unavailable
   std::string lastFile;
+  std::string lastSnapshot;  // filled by Monitor (sample snapshots work without admin)
 };
 
 class DeepCapture {
@@ -44,6 +45,8 @@ class DeepCapture {
   void worker();
   void execute(CaptureAction action);
   bool runWpr(const std::wstring& arguments, DWORD timeoutMs);
+  /// True when wpr.exe exists and this process is elevated (WPR refuses otherwise). Logs why not.
+  bool wprUsable() const;
   void pruneCaptures();
 
   std::wstring dataDirectory_;

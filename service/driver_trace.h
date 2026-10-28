@@ -62,7 +62,8 @@ class DriverLatencyTrace {
   static void WINAPI onEvent(PEVENT_RECORD record);
   void handle(const EVENT_RECORD& record);
   void run();
-  bool startSession();
+  /// Starts the kernel session; returns the StartTrace status (ERROR_SUCCESS on success).
+  ULONG startSession();
   void stopSession();
 
   SRWLOCK lock_ = SRWLOCK_INIT;

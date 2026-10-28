@@ -21,16 +21,23 @@ internal sealed class ServiceConnection : IDisposable
     private readonly SynchronizationContext _ui;
     private readonly Action<ServiceMessage> _onMessage;
     private readonly Action<bool> _onConnectedChanged;
+    private readonly Action _whileDisconnected;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _writeGate = new();
     private StreamWriter? _writer;
 
-    /// <summary>Starts the background loop. Callbacks always run on <paramref name="ui"/>.</summary>
-    public ServiceConnection(SynchronizationContext ui, Action<ServiceMessage> onMessage, Action<bool> onConnectedChanged)
+    /// <summary>
+    /// Starts the background loop. <paramref name="onMessage"/> and <paramref name="onConnectedChanged"/>
+    /// run on <paramref name="ui"/>; <paramref name="whileDisconnected"/> runs on the background thread
+    /// after each failed attempt (used to start the collector).
+    /// </summary>
+    public ServiceConnection(SynchronizationContext ui, Action<ServiceMessage> onMessage, Action<bool> onConnectedChanged,
+        Action whileDisconnected)
     {
         _ui = ui;
         _onMessage = onMessage;
         _onConnectedChanged = onConnectedChanged;
+        _whileDisconnected = whileDisconnected;
         _ = Task.Run(RunAsync);
     }
 
@@ -94,6 +101,7 @@ internal sealed class ServiceConnection : IDisposable
 
             if (_stop.IsCancellationRequested) return;
             _ui.Post(_ => _onConnectedChanged(false), null);
+            _whileDisconnected();
             try
             {
                 await Task.Delay(backoffMs, _stop.Token).ConfigureAwait(false);

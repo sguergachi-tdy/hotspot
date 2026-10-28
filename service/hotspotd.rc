@@ -1,0 +1,2 @@
+// Embeds the app icon in hotspotd.exe (shown in Explorer, Task Manager and the Services console).
+1 ICON "..\\assets\\hotspot.ico"

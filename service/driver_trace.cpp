@@ -171,7 +171,7 @@ void DriverLatencyTrace::handle(const EVENT_RECORD& record) {
   ReleaseSRWLockExclusive(&lock_);
 }
 
-bool DriverLatencyTrace::startSession() {
+ULONG DriverLatencyTrace::startSession() {
   SessionProperties p = makeProperties();
   TRACEHANDLE session = 0;
   ULONG status = StartTraceW(&session, kSessionName, &p.props);
@@ -180,12 +180,11 @@ bool DriverLatencyTrace::startSession() {
     p = makeProperties();
     status = StartTraceW(&session, kSessionName, &p.props);
   }
-  if (status != ERROR_SUCCESS) {
+  if (status != ERROR_SUCCESS && status != ERROR_ACCESS_DENIED) {
     logger::warn("driver latency trace unavailable (StartTrace error {}); retrying in {} s", status,
                  kRetryAfterFailureMs / 1000);
-    return false;
   }
-  return true;
+  return status;
 }
 
 void DriverLatencyTrace::stopSession() {
@@ -200,7 +199,13 @@ void DriverLatencyTrace::run() {
       WaitForSingleObject(wakeEvent_.get(), static_cast<DWORD>(pausedFor));
       continue;
     }
-    if (!startSession()) {
+    const ULONG startStatus = startSession();
+    if (startStatus == ERROR_ACCESS_DENIED) {
+      // Privileges never change for a running process: retrying would only spam the log.
+      logger::info("driver latency trace needs admin (or Performance Log Users); disabled");
+      return;
+    }
+    if (startStatus != ERROR_SUCCESS) {
       WaitForSingleObject(wakeEvent_.get(), kRetryAfterFailureMs);
       continue;
     }

@@ -1,5 +1,7 @@
 // hotspotd entry point.
 //   hotspotd.exe              run under the Service Control Manager
+//   hotspotd.exe user         per-user collector, no admin needed (started by the tray;
+//                             keeps the tray alive and exits when the user exits the tray)
 //   hotspotd.exe console      run in the foreground (Ctrl+C to stop)
 //   hotspotd.exe install      install + start the service (admin)
 //   hotspotd.exe uninstall    stop + remove the service (admin)
@@ -8,6 +10,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "monitor.h"
@@ -27,6 +30,10 @@ constexpr DWORD kStopPollMs = 250;
 constexpr int kStopPollAttempts = 120;
 constexpr DWORD kDumpCount = 3;
 constexpr DWORD kMiniDump = 1;
+// One per-user collector per session (the service uses its own SCM-enforced single instance).
+constexpr wchar_t kUserInstanceMutex[] = L"Local\\HotspotCollector";
+
+enum class RunMode { Service, User, Console };
 
 SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 SERVICE_STATUS g_status{};
@@ -70,13 +77,19 @@ DWORD WINAPI serviceControl(DWORD control, DWORD eventType, LPVOID eventData, LP
   }
 }
 
-void runMonitor(bool service) {
+void runMonitor(RunMode mode) {
+  const bool service = mode == RunMode::Service;
   const std::wstring data = dataDirectory(service);
   hs::createDirectoryTree(data);
-  hs::logger::init(data, !service);
-  hs::logger::info("hotspotd starting (service={}, data={})", service, hs::toUtf8(data));
-  if (!hs::enablePrivilege(SE_DEBUG_NAME)) hs::logger::warn("SeDebugPrivilege unavailable; driver names may be unknown");
-  hs::Monitor monitor(data, service);
+  hs::logger::init(data, mode == RunMode::Console);
+  hs::logger::info("hotspotd starting (mode={}, elevated={}, data={})",
+                   service ? "service" : mode == RunMode::User ? "user" : "console", hs::processIsElevated(),
+                   hs::toUtf8(data));
+  if (!hs::enablePrivilege(SE_DEBUG_NAME)) hs::logger::info("SeDebugPrivilege unavailable; driver names may be unknown");
+  std::optional<hs::TrayScope> trayScope;
+  if (service) trayScope = hs::TrayScope::AllSessions;
+  if (mode == RunMode::User) trayScope = hs::TrayScope::OwnSession;
+  hs::Monitor monitor(data, trayScope);
   g_monitor = &monitor;
   if (service) reportStatus(SERVICE_RUNNING);
   monitor.run(g_stopEvent.get());
@@ -88,7 +101,7 @@ void WINAPI serviceMain(DWORD, LPWSTR*) {
   g_statusHandle = RegisterServiceCtrlHandlerExW(kServiceName, serviceControl, nullptr);
   if (!g_statusHandle) return;
   reportStatus(SERVICE_START_PENDING, NO_ERROR, kStopWaitHintMs);
-  runMonitor(true);
+  runMonitor(RunMode::Service);
   reportStatus(SERVICE_STOPPED);
 }
 
@@ -197,20 +210,25 @@ int wmain(int argc, wchar_t** argv) {
 
   if (command == L"install") return install();
   if (command == L"uninstall") return uninstall();
-  if (command == L"console") {
+  if (command == L"console" || command == L"user") {
+    hs::UniqueHandle instance(CreateMutexW(nullptr, FALSE, kUserInstanceMutex));
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+      fwprintf(stderr, L"hotspotd is already running in this session.\n");
+      return 0;
+    }
     SetConsoleCtrlHandler(consoleControl, TRUE);
-    runMonitor(false);
+    runMonitor(command == L"user" ? RunMode::User : RunMode::Console);
     return 0;
   }
   if (!command.empty()) {
-    fwprintf(stderr, L"usage: hotspotd [console|install|uninstall]\n");
+    fwprintf(stderr, L"usage: hotspotd [user|console|install|uninstall]\n");
     return 2;
   }
 
   wchar_t name[] = L"Hotspot";
   const SERVICE_TABLE_ENTRYW table[] = {{name, serviceMain}, {nullptr, nullptr}};
   if (!StartServiceCtrlDispatcherW(table)) {
-    fwprintf(stderr, L"Not started by the service manager. Use: hotspotd [console|install|uninstall]\n");
+    fwprintf(stderr, L"Not started by the service manager. Use: hotspotd [user|console|install|uninstall]\n");
     return 1;
   }
   return 0;

@@ -1,5 +1,6 @@
 #include "util.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <mutex>
 #include <vector>
@@ -65,6 +66,29 @@ bool runningAsLocalSystem() {
   DWORD size = 0;
   if (!GetTokenInformation(token.get(), TokenUser, buffer, sizeof(buffer), &size)) return false;
   return IsWellKnownSid(reinterpret_cast<TOKEN_USER*>(buffer)->User.Sid, WinLocalSystemSid) != FALSE;
+}
+
+bool processIsElevated() {
+  HANDLE rawToken = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &rawToken)) return false;
+  UniqueHandle token(rawToken);
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  return GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof(elevation), &size) &&
+         elevation.TokenIsElevated != 0;
+}
+
+void pruneOldestFiles(const std::wstring& directory, const wchar_t* pattern, size_t keep) {
+  std::vector<std::wstring> files;
+  WIN32_FIND_DATAW data;
+  HANDLE find = FindFirstFileW((directory + L"\\" + pattern).c_str(), &data);
+  if (find == INVALID_HANDLE_VALUE) return;
+  do {
+    files.emplace_back(data.cFileName);
+  } while (FindNextFileW(find, &data));
+  FindClose(find);
+  std::sort(files.begin(), files.end());
+  for (size_t i = 0; i + keep < files.size(); ++i) DeleteFileW((directory + L"\\" + files[i]).c_str());
 }
 
 bool enablePrivilege(const wchar_t* name) {

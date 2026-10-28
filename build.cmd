@@ -26,7 +26,8 @@ for %%f in (obj\*.obj) do if /i not "%%~nf"=="main" if /i not "%%~nf"=="tests" c
 cl %CXXFLAGS% tests\tests.cpp %OBJS% %LIBS% /Foobj\ /Fdobj\ /Febin\hotspot_tests.exe %LDFLAGS% || exit /b 1
 bin\hotspot_tests.exe || exit /b 1
 
-cl %CXXFLAGS% obj\main.obj %OBJS% %LIBS% /Fdobj\ /Febin\hotspotd.exe %LDFLAGS% || exit /b 1
+rc /nologo /fo obj\hotspotd.res service\hotspotd.rc || exit /b 1
+cl %CXXFLAGS% obj\main.obj %OBJS% obj\hotspotd.res %LIBS% /Fdobj\ /Febin\hotspotd.exe %LDFLAGS% || exit /b 1
 
 dotnet publish tray\HotspotTray.csproj -c Release -o bin --nologo -v quiet || exit /b 1
 

@@ -54,6 +54,11 @@ bool createDirectoryTree(const std::wstring& path);
 std::wstring environmentVariable(const wchar_t* name, const std::wstring& fallback);
 /// True when the current process token is LocalSystem.
 bool runningAsLocalSystem();
+/// True when the process token is elevated (admin or SYSTEM).
+bool processIsElevated();
+/// Deletes all but the `keep` newest files matching `pattern` in `directory`. Relies on names that
+/// sort chronologically (e.g. "hotspot-YYYYMMDD-HHMMSS.etl").
+void pruneOldestFiles(const std::wstring& directory, const wchar_t* pattern, size_t keep);
 /// Enables a privilege (e.g. SE_DEBUG_NAME) on the process token if it is present.
 bool enablePrivilege(const wchar_t* name);
 /// Directory containing the running executable (no trailing backslash).

@@ -14,6 +14,7 @@
     <SelfContained>false</SelfContained>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <ApplicationIcon>..\assets\hotspot.ico</ApplicationIcon>
   </PropertyGroup>
 
 </Project>

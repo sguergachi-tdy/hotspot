@@ -17,6 +17,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<string, Icon> _icons;
     private readonly FlyoutForm _flyout;
     private readonly HungWindowProbe _hungProbe = new();
+    private readonly CollectorSupervisor _collector = new();
     private readonly ServiceConnection _connection;
     private readonly HotkeyWindow _hotkey;
     private readonly LinkedList<ServiceMessage> _incidents = new();
@@ -47,6 +48,10 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Capture now (Ctrl+Alt+L)", null, (_, _) => CaptureNow());
         menu.Items.Add(deepCapture);
         menu.Items.Add("Open captures folder", null, (_, _) => OpenCapturesFolder());
+        Autostart.Initialize();
+        var startAtSignIn = new ToolStripMenuItem("Start at sign-in") { CheckOnClick = true, Checked = Autostart.Enabled };
+        startAtSignIn.Click += (_, _) => SetAutostart(startAtSignIn);
+        menu.Items.Add(startAtSignIn);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -57,7 +62,7 @@ internal sealed class TrayContext : ApplicationContext
         _hotkey = new HotkeyWindow(CaptureNow);
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        _connection = new ServiceConnection(ui, OnMessage, OnConnectedChanged);
+        _connection = new ServiceConnection(ui, OnMessage, OnConnectedChanged, _collector.EnsureRunning);
         Refresh();
     }
 
@@ -98,6 +103,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (_connected == connected) return;
         _connected = connected;
+        if (connected) _collector.OnConnected();
         if (!connected) _lastSample = null;
         else _incidents.Clear();  // the service resends its backlog on connect
         Refresh();
@@ -109,7 +115,7 @@ internal sealed class TrayContext : ApplicationContext
         string health = _connected && _lastSample is not null ? _lastSample.Health : "offline";
         _icon.Icon = _icons.GetValueOrDefault(health, _icons["offline"]);
 
-        string tip = !_connected ? "Hotspot: service not running"
+        string tip = !_connected ? "Hotspot: starting collector..."
             : _lastSample is null ? "Hotspot: waiting for data"
             : $"Hotspot: {_lastSample.Summary}";
         _icon.Text = tip.Length > MaxTooltipChars ? tip[..MaxTooltipChars] : tip;
@@ -143,16 +149,30 @@ internal sealed class TrayContext : ApplicationContext
         _flyout.ShowNear(Cursor.Position);
     }
 
-    /// <summary>Asks the service to save a deep capture of the last few minutes.</summary>
+    /// <summary>Asks the collector to save a snapshot (and a deep capture when WPR is usable).</summary>
     private void CaptureNow()
     {
         if (!_connected)
         {
-            _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Service not running; cannot capture.", ToolTipIcon.Info);
+            _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector not running; cannot capture.", ToolTipIcon.Info);
             return;
         }
         _connection.Send("capture");
-        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Capture requested.", ToolTipIcon.Info);
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Snapshot requested.", ToolTipIcon.Info);
+    }
+
+    /// <summary>Applies the "Start at sign-in" toggle; reverts the check mark if the registry write fails.</summary>
+    private void SetAutostart(ToolStripMenuItem item)
+    {
+        try
+        {
+            Autostart.Enabled = item.Checked;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            TrayLog.Write($"autostart change failed: {e.Message}");
+            item.Checked = Autostart.Enabled;
+        }
     }
 
     /// <summary>Sets the deep-capture mode on the service.</summary>
@@ -161,12 +181,12 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>Opens the folder of the last capture, else the service's or console-mode captures folder.</summary>
     private void OpenCapturesFolder()
     {
-        string? last = _lastSample?.Capture.LastFile;
+        string? last = _lastSample?.Capture.LastSnapshot is { Length: > 0 } snapshot ? snapshot : _lastSample?.Capture.LastFile;
         string[] candidates =
         [
             string.IsNullOrEmpty(last) ? "" : Path.GetDirectoryName(last) ?? "",
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Hotspot", "captures"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hotspot", "captures"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Hotspot", "captures"),
         ];
         string? folder = candidates.FirstOrDefault(c => c.Length > 0 && Directory.Exists(c));
         if (folder is null)
@@ -184,17 +204,28 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    /// <summary>Draws a filled status dot at the system small-icon size (crisp at any DPI).</summary>
+    /// <summary>
+    /// Draws the app's "heat target" (ring + core, as in assets\hotspot.ico) in a status colour at
+    /// the system small-icon size, so it is crisp at any DPI.
+    /// </summary>
     private static Icon DrawIcon(Color color)
     {
+        const float RingRadius = 0.38f;
+        const float RingWidth = 0.14f;
+        const float CoreRadius = 0.17f;
         Size size = SystemInformation.SmallIconSize;
         using var bitmap = new Bitmap(size.Width, size.Height);
         using (Graphics g = Graphics.FromImage(bitmap))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            float c = (size.Width - 1) / 2f;
+            float r = size.Width * RingRadius;
+            float core = size.Width * CoreRadius;
+            using var pen = new Pen(color, Math.Max(1.5f, size.Width * RingWidth));
             using var brush = new SolidBrush(color);
-            int inset = Math.Max(1, size.Width / 8);
-            g.FillEllipse(brush, inset, inset, size.Width - 2 * inset - 1, size.Height - 2 * inset - 1);
+            g.DrawEllipse(pen, c - r, c - r, 2 * r, 2 * r);
+            g.FillEllipse(brush, c - core, c - core, 2 * core, 2 * core);
         }
         IntPtr handle = bitmap.GetHicon();
         try
