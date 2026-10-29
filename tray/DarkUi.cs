@@ -76,6 +76,15 @@ internal static class DarkUi
     /// <summary>Scales a logical length to a control's monitor DPI.</summary>
     public static int Scale(int logical, int dpi) => (int)Math.Round(logical * dpi / 96.0);
 
+    /// <summary>One text line's box: the font's measured rendered height plus half a grid step of leading, rounded up to the DPI-scaled grid,
+    /// so no line is ever shorter than its glyphs whatever the font, fallback face, or monitor.</summary>
+    public static int LineHeight(Font font, int dpi)
+    {
+        int step = Math.Max(1, Scale(Grid, dpi));
+        int rendered = TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
+        return (rendered + Scale(Grid / 2, dpi) + step - 1) / step * step;
+    }
+
     /// <summary>Repaints synchronously so pointer feedback never waits for the next idle paint.</summary>
     private static void Repaint(Control control)
     {
@@ -233,6 +242,19 @@ internal sealed class DarkLabel : Label
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
     public DarkLabel() => DoubleBuffered = true;
 
+    /// <summary>Never shorter than its padding plus one measured line, so a constant height can't clip text in another font, fallback face, or DPI.</summary>
+    protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified) =>
+        base.SetBoundsCore(x, y, width, Math.Max(height, Padding.Vertical + DarkUi.LineHeight(Font, DeviceDpi)), specified);
+
+    /// <summary>Re-applies the measured minimum after padding, font, or DPI changes.</summary>
+    protected override void OnPaddingChanged(EventArgs e) { base.OnPaddingChanged(e); FitLine(); }
+    /// <inheritdoc cref="OnPaddingChanged"/>
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); FitLine(); }
+    /// <inheritdoc cref="OnPaddingChanged"/>
+    protected override void OnDpiChangedAfterParent(EventArgs e) { base.OnDpiChangedAfterParent(e); FitLine(); }
+    /// <summary>Routes the current bounds through the minimum; assigning an unchanged Height would skip it.</summary>
+    private void FitLine() => SetBoundsCore(Left, Top, Width, Height, BoundsSpecified.Height);
+
     /// <summary>Avoids native font-dependent side bearings; one-line labels center like every painted row, so spacing is set by boxes, not hidden slack.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -240,8 +262,9 @@ internal sealed class DarkLabel : Label
             Math.Max(0, Width - Padding.Horizontal), Math.Max(0, Height - Padding.Vertical));
         const TextFormatFlags common = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
         bool singleLine = bounds.Height < 2 * Font.Height;
+        // TextBoxControl drops a partial last line, so wrapped text ends with an ellipsis instead of cut glyphs.
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
-            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter : TextFormatFlags.WordBreak));
+            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter : TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl));
     }
 }
 
@@ -419,10 +442,10 @@ internal class DarkWindow : Form
 /// <summary>Small dark incident index: one-line identity, one-line evidence, no grid chrome or extra columns.</summary>
 internal sealed class IncidentList : ListBox
 {
-    private const int LineHeight = 24;
-    private const int RowHeight = 2 * LineHeight + DarkUi.SectionGap;
     private const int WsVScroll = 0x00200000;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private int _nameLine;
+    private int _metaLine;
     private int _hoverIndex = -1;
     private int _wheelDelta;
 
@@ -432,8 +455,8 @@ internal sealed class IncidentList : ListBox
     public int Count => Items.Count;
     /// <summary>Selected incident, preserved across live updates.</summary>
     public ServiceMessage? Selected => SelectedItem as ServiceMessage;
-    /// <summary>Height of one row's two text lines, without the gap that separates it from a following row.</summary>
-    public int RowTextHeight => Scale(2 * LineHeight);
+    /// <summary>Height of one row's two measured text lines, without the gap that separates it from a following row.</summary>
+    public int RowTextHeight => _nameLine + _metaLine;
 
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
     public IncidentList()
@@ -444,7 +467,7 @@ internal sealed class IncidentList : ListBox
         BorderStyle = BorderStyle.None;
         DrawMode = DrawMode.OwnerDrawFixed;
         IntegralHeight = false;
-        ItemHeight = Scale(RowHeight);
+        MeasureRows();
         FormattingEnabled = true;
         Format += (_, e) =>
         {
@@ -492,7 +515,7 @@ internal sealed class IncidentList : ListBox
     }
 
     /// <summary>Visible row capacity at the current DPI.</summary>
-    private int Capacity => Math.Max(1, Height / Math.Max(1, Scale(RowHeight)));
+    private int Capacity => Math.Max(1, Height / Math.Max(1, ItemHeight));
 
     /// <summary>Paints the visible rows and a narrow dark scroll-position marker into one back buffer.</summary>
     protected override void OnPaint(PaintEventArgs e)
@@ -515,18 +538,17 @@ internal sealed class IncidentList : ListBox
         e.Graphics.FillRectangle(brush, Width - Scale(2), top, Scale(1), height);
     }
 
-    /// <summary>Draws one incident's identity, time, and evidence on the row grid.</summary>
-    /// <summary>Two text lines at the top of the row; the remaining height is the gap to the next row, so a heading above sits one line away.</summary>
+    /// <summary>Draws one incident's identity, time, and evidence as two measured lines at the top of the row; the remaining height is the gap to the next row, so a heading above sits one line away.</summary>
     private void DrawRow(Graphics g, int index, int y, int right)
     {
         ServiceMessage incident = (ServiceMessage)Items[index];
         bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
         DarkUi.Write(g, IncidentPresentation.Who(incident), Font,
-            new Rectangle(0, y, right - Scale(144), Scale(LineHeight)), highlighted ? DarkUi.Accent : DarkUi.Text);
+            new Rectangle(0, y, right - Scale(144), _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
         DarkUi.Write(g, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(right - Scale(128), y, Scale(128), Scale(LineHeight)), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
+            new Rectangle(right - Scale(128), y, Scale(128), _nameLine), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
         DarkUi.Write(g, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(0, y + Scale(LineHeight), right, Scale(LineHeight)), highlighted ? DarkUi.Text : DarkUi.Muted);
+            _meta, new Rectangle(0, y + _nameLine, right, _metaLine), highlighted ? DarkUi.Text : DarkUi.Muted);
     }
 
     /// <summary>Row bounds from the fixed row height, without a native round trip per row.</summary>
@@ -639,7 +661,22 @@ internal sealed class IncidentList : ListBox
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        ItemHeight = Scale(RowHeight);
+        MeasureRows();
+    }
+
+    /// <summary>Re-measures rows when the identity font changes.</summary>
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        MeasureRows();
+    }
+
+    /// <summary>Sizes each row's two lines from their fonts' rendered heights, then adds the section gap that separates rows.</summary>
+    private void MeasureRows()
+    {
+        _nameLine = Math.Max(DarkUi.LineHeight(Font, DeviceDpi), DarkUi.LineHeight(_meta, DeviceDpi));
+        _metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
+        ItemHeight = RowTextHeight + Scale(DarkUi.SectionGap);
     }
 
     /// <summary>Releases the owned metadata font after native rows are disposed.</summary>

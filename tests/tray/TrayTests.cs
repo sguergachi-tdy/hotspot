@@ -181,6 +181,7 @@ internal static class TrayTests
         search.Clear();
         CheckDarkWindow(historyHost);
         SaveScreenshot(historyHost, screenshots, "incident-history.png");
+        CheckNoClippedText(historyHost, "History");
         search.Text = "render";
         ((RadioButton)Get(historyHost, "_liveTab")!).PerformClick();
         Check(!history.Visible && ((Panel)Get(historyHost, "_live")!).Visible, "Live returns in place to the diagnosis");
@@ -318,6 +319,59 @@ internal static class TrayTests
         Check(((DiagnosisView)Get(flyout, "_diagnosis")!).AccessibleDescription!.Contains("delayed"), "stale data cannot appear healthy");
         flyout.RecordSample(new ServiceMessage { Time = start + 120000 });
         Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 1, "long reconnect gaps drop obsolete trend context");
+        flyout.Size = new Size(DarkUi.Scale(480, flyout.DeviceDpi), flyout.Height);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var current = new ServiceMessage { Type = "sample", Time = now, Health = "bad", Cpu = 96, NormalLateMs = 160, Findings = first.Findings };
+        var quiet = new ServiceMessage { Type = "sample", Time = now, Health = "good", Cpu = 12, NormalLateMs = 2 };
+        var verbose = new ServiceMessage
+        {
+            Type = "sample", Time = now, Health = "bad", Cpu = 99, NormalLateMs = 900, Stall = true,
+            Findings = [new FindingRow { Category = "memory", Culprit = "an-extremely-long-process-name-that-cannot-fit-anywhere.exe",
+                Detail = "commit charge at 99% of limit with sustained hard faults, paging out working sets of every foreground application", Severity = "bad" }]
+        };
+        var longIncident = new ServiceMessage { Type = "incident", Start = now, End = now + 61000, Marked = true, Findings = verbose.Findings, Stall = true };
+        var hungWindow = new HungWindow("an-extremely-long-hung-application-name.exe", "Untitled", TimeSpan.FromSeconds(12));
+        (string Name, Action Apply)[] liveStates =
+        [
+            ("finding", () => flyout.UpdateContent(true, current, [incident], [])),
+            ("finding then quiet", () => flyout.UpdateContent(true, quiet, [incident], [])),
+            ("long values", () => flyout.UpdateContent(true, verbose, [longIncident], [], captureStatus: "Saved a capture with an extremely long status message to a deeply nested folder")),
+            ("long values then quiet", () => flyout.UpdateContent(true, quiet, [longIncident], [])),
+            ("hung window", () => flyout.UpdateContent(true, quiet, [incident], [hungWindow])),
+            ("disconnected", () => flyout.UpdateContent(false, null, [longIncident], [], captureStatus: "Disconnected")),
+            ("no incidents", () => flyout.UpdateContent(true, quiet, [], [])),
+            ("quiet then finding", () => flyout.UpdateContent(true, current, [incident], [])),
+            ("reopened after memory pressure", () =>
+            {
+                var memory = new ServiceMessage { Type = "sample", Time = now, Health = "bad", MemoryLoad = 91,
+                    Findings = [new FindingRow { Category = "memory", Culprit = "whisper-flow.exe", Detail = "commit charge at 91% of limit", Severity = "bad" }] };
+                Reopen(() => flyout.UpdateContent(true, memory, [incident], []), () => flyout.UpdateContent(true, quiet, [incident], []));
+            }),
+            ("reopened after disconnect", () => Reopen(() => flyout.UpdateContent(false, null, [incident], [], captureStatus: "Disconnected"),
+                () => flyout.UpdateContent(true, quiet, [incident], []))),
+            ("reopened after long values", () => Reopen(() => flyout.UpdateContent(true, verbose, [longIncident], []),
+                () => flyout.UpdateContent(true, quiet, [longIncident], []))),
+        ];
+        // Hidden updates followed by a show are where stale layout used to survive into the next frame.
+        void Reopen(Action before, Action after)
+        {
+            flyout.Hide();
+            before();
+            flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
+            Application.DoEvents();
+            flyout.Hide();
+            after();
+            flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
+        }
+        foreach ((string name, Action apply) in liveStates)
+        {
+            apply();
+            CheckNoClippedText(flyout, $"Live {name}");
+            if (name == "finding then quiet") SaveScreenshot(flyout, screenshots, "live-quiet.png");
+            if (name == "long values") SaveScreenshot(flyout, screenshots, "live-long.png");
+        }
+        flyout.Size = flyout.MinimumSize;
+        CheckNoClippedText(flyout, "Live at minimum width");
         flyout.Hide();
 
         var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
@@ -354,8 +408,10 @@ internal static class TrayTests
         Key(reportChart, Keys.Escape);
         Check(reportChart.SelectedSample is null, "Escape clears graph inspection before closing the report");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
+        CheckNoClippedText(viewer, "Report");
         viewer.Size = viewer.MinimumSize;
         Application.DoEvents();
+        CheckNoClippedText(viewer, "Report at minimum size");
         Check(reportChart.Height >= viewer.Font.Height * 8, "smallest report retains all graph rows");
         Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
@@ -368,6 +424,7 @@ internal static class TrayTests
             Findings = [new FindingRow { Category = "stall", Culprit = "unknown", Detail = "Lag measured; no measured cause." }]
         });
         unknown.Show();
+        CheckNoClippedText(unknown, "Report with unknown cause");
         SaveScreenshot(unknown, screenshots, "unknown-cause.png");
         unknown.Close();
         using var missing = new TimelineForm(new ServiceMessage { Type = "incident", Start = start, End = start });
@@ -415,6 +472,45 @@ internal static class TrayTests
                 clean &= Math.Abs(c.G - (bg.G + t * (fg.G - bg.G))) <= 6 && Math.Abs(c.B - (bg.B + t * (fg.B - bg.B))) <= 6;
             }
         return (ink, clean);
+    }
+
+    /// <summary>Fails if any visible label's text is taller than its box, or its text box is cut by an ancestor's edge or covered by a sibling.</summary>
+    private static void CheckNoClippedText(Form form, string state)
+    {
+        Application.DoEvents();
+        foreach (Label label in Descendants(form).OfType<Label>().Where(l => l.Visible && l.Text.Length > 0))
+        {
+            Rectangle inner = new(label.Padding.Left, label.Padding.Top,
+                label.Width - label.Padding.Horizontal, label.Height - label.Padding.Vertical);
+            int lineHeight = TextRenderer.MeasureText("Ag", label.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
+            Check(inner.Height >= lineHeight, $"{state}: '{label.Text}' has room for a whole line ({inner.Height} < {lineHeight} px)");
+            int textHeight = inner.Height >= 2 * lineHeight ? inner.Height : lineHeight;
+            Rectangle text = label.RectangleToScreen(new Rectangle(inner.X, inner.Y + (inner.Height - textHeight) / 2, inner.Width, textHeight));
+            for (Control child = label; child.Parent is Control parent; child = parent)
+            {
+                Check(parent.RectangleToScreen(parent.ClientRectangle).Contains(text),
+                    $"{state}: '{label.Text}' is not cut off by {parent.GetType().Name}");
+                foreach (Control sibling in parent.Controls.Cast<Control>().Where(s => s != child && s.Visible))
+                    Check(!sibling.RectangleToScreen(sibling.ClientRectangle).IntersectsWith(text),
+                        $"{state}: '{label.Text}' is not overlapped by {sibling.GetType().Name} '{sibling.Text}'");
+            }
+            Check(!InkOnEdge(label, inner), $"{state}: '{label.Text}' draws no glyph cut by its own box (wrapped lines included)");
+        }
+    }
+
+    /// <summary>Renders the label and reports text ink on the first or last pixel row of its text box, the signature of a cut-off line.</summary>
+    private static bool InkOnEdge(Label label, Rectangle inner)
+    {
+        if (inner.Width <= 0 || inner.Height <= 0) return false;
+        using var bitmap = new Bitmap(label.Width, label.Height);
+        label.DrawToBitmap(bitmap, new Rectangle(Point.Empty, label.Size));
+        foreach (int y in (int[])[inner.Top, inner.Bottom - 1])
+            for (int x = inner.Left; x < inner.Right; x++)
+            {
+                Color pixel = bitmap.GetPixel(x, y), back = label.BackColor;
+                if (Math.Abs(pixel.R - back.R) + Math.Abs(pixel.G - back.G) + Math.Abs(pixel.B - back.B) > 48) return true;
+            }
+        return false;
     }
 
     /// <summary>Checks borderless chrome, mono type, and dark backgrounds on every visible control.</summary>

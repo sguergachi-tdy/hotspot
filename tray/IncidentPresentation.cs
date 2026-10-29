@@ -76,10 +76,10 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.</summary>
 internal sealed class DiagnosisView : UserControl
 {
-    private readonly Label _what = new DarkLabel { Dock = DockStyle.Top, Height = 24 };
-    private readonly Label _who = new DarkLabel { Dock = DockStyle.Top, Height = 32, AutoEllipsis = true };
-    private readonly Label _evidence = new DarkLabel { Dock = DockStyle.Top, Height = 48, AutoEllipsis = true };
-    private readonly Label _next = new DarkLabel { Dock = DockStyle.Top, Height = 24, AutoEllipsis = true };
+    private readonly Label _what = new DarkLabel();
+    private readonly Label _who = new DarkLabel { AutoEllipsis = true };
+    private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
+    private readonly Label _next = new DarkLabel { AutoEllipsis = true };
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
@@ -116,32 +116,34 @@ internal sealed class DiagnosisView : UserControl
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
-        FitEvidence();
+        Arrange();
     }
 
-    /// <summary>Keeps the next step directly under its evidence and collapses empty lines, so the block ends where its text ends.</summary>
-    private void FitEvidence()
+    /// <summary>Stacks the non-empty lines top-down at measured line heights and ends the block where its text ends.
+    /// Placement is explicit rather than docked: toggling visibility inside a dock pass leaves stale offsets that clip the last line.</summary>
+    private void Arrange()
     {
-        int line = DarkUi.Scale(24, DeviceDpi);
-        bool wraps = _evidence.Width > 0 && TextRenderer.MeasureText(_evidence.Text, _evidence.Font, Size.Empty,
-            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > _evidence.Width;
-        int height = wraps ? 2 * line : line;
-        if (_evidence.Height != height) _evidence.Height = height;
-        int content = Padding.Vertical;
+        int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next])
         {
             bool shown = label.Text.Length > 0;
             if (label.Visible != shown) label.Visible = shown;
-            if (shown) content += label.Height;
+            if (!shown) continue;
+            bool wraps = label == _evidence && width > 0 && TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > width;
+            int height = (wraps ? 2 : 1) * DarkUi.LineHeight(label.Font, DeviceDpi);
+            label.SetBounds(0, y, width, height);
+            y += height;
         }
+        int content = y + Padding.Bottom;
         if (Height != content) Height = content;
     }
 
-    /// <summary>Rewraps evidence after docking gives it the current width.</summary>
+    /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
-        FitEvidence();
+        Arrange();
     }
 
     /// <summary>Releases the owned type and tooltip resources.</summary>
