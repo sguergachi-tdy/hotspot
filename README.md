@@ -50,7 +50,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   collapse instead of leaving gaps. Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The popup's height fits the Live content, ending one margin below
-  the last line; when a line appears or disappears it grows or shrinks away from the taskbar.
+  the last line; when a line appears or disappears it grows or shrinks away from the taskbar,
+  moving and resizing in one step so its taskbar edge never lifts and the window behind never shows through.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.

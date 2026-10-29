@@ -126,11 +126,16 @@ internal sealed class FlyoutForm : DarkWindow
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
-        int top = Top, bottom = Bottom;
+        bool taskbarAbove = _screen is not null && area.Top > _screen.Bounds.Top;
+        var target = new Rectangle(Left, taskbarAbove ? Top : Bottom - height, Width, height);
+        // Each size limit that excludes the current height resizes the window by itself, and the compositor shows every step:
+        // shrinking first lifted the bottom edge and exposed the window behind. Loosen the limits, move and resize in one step, then pin them.
+        MinimumSize = new Size(MinimumSize.Width, Math.Min(Height, height));
+        MaximumSize = new Size(area.Width, Math.Max(Height, height));
+        Bounds = target;
         MinimumSize = new Size(MinimumSize.Width, height);
         MaximumSize = new Size(area.Width, height);
-        bool taskbarAbove = _screen is not null && area.Top > _screen.Bounds.Top;
-        Bounds = new Rectangle(Left, taskbarAbove ? top : bottom - height, Width, height);
+        PaintNow();
     }
 
     /// <summary>Changes only the popup's content, preserving the same handle, position, and dimensions.</summary>

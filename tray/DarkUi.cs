@@ -354,6 +354,13 @@ internal class DarkWindow : Form
     /// <summary>Runs while shown but still cloaked, after any monitor DPI change, so final bounds never visibly jump.</summary>
     protected virtual void OnBeforeReveal() { }
 
+    /// <summary>Paints every pending region of the window and its children immediately, so a resize and its new pixels reach the compositor together
+    /// instead of each control repainting on its own later message.</summary>
+    protected void PaintNow()
+    {
+        if (IsHandleCreated && Visible) RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RdwAllChildren | RdwUpdateNow);
+    }
+
     /// <summary>Cloaks a new hidden window before its first show without forcing early handle creation, which would skip DPI scaling;
     /// DWM's show/hide animations are disabled so the window appears and disappears in one frame.</summary>
     protected override void OnHandleCreated(EventArgs e)

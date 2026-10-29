@@ -363,6 +363,17 @@ internal static class TrayTests
             after();
             flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
         }
+        // Every window state is composited, even mid-resize; if the taskbar-side edge ever moves, the window behind shows through.
+        var edges = new List<(int Top, int Bottom, int Height)>();
+        EventHandler recordEdge = (_, _) => edges.Add((flyout.Top, flyout.Bottom, flyout.Height));
+        flyout.SizeChanged += recordEdge;
+        flyout.LocationChanged += recordEdge;
+        foreach ((string _, Action apply) in liveStates.Take(6)) apply();
+        flyout.SizeChanged -= recordEdge;
+        flyout.LocationChanged -= recordEdge;
+        Check(edges.Select(e => e.Height).Distinct().Count() > 1, "content changes resize the popup");
+        Check(edges.All(e => e.Bottom == edges[0].Bottom) || edges.All(e => e.Top == edges[0].Top),
+            "the popup moves and resizes in one step, so its taskbar-side edge never lifts and exposes the window behind");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
