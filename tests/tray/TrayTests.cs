@@ -207,9 +207,9 @@ internal static class TrayTests
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var recentList = (IncidentList)Get(flyout, "_recent")!;
         Check(recentList.Height >= recentList.RowTextHeight, "compact popup shows the whole recent incident row without clipping");
-        Check(recentList.Height == recentList.RowTextHeight && ((Label)Get(flyout, "_status")!).Visible == false &&
+        Check(((Label)Get(flyout, "_status")!).Visible == false &&
             flyout.PointToClient(recentList.PointToScreen(new Point(0, recentList.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
-            "the popup fits its content: the last incident row ends one margin above the bottom edge, with no reserved space");
+            "the last incident fills down to one margin above the bottom edge, holding the status line's reserved space while it is empty");
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
         Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
             "the recent incident is labeled as history, directly above its row");
@@ -224,12 +224,14 @@ internal static class TrayTests
             "hotkey or menu invocation away from the taskbar still docks above the tray");
         int fittedHeight = flyout.Height;
         var statusLine = (Label)Get(flyout, "_status")!;
+        int recentTop = recentList.PointToScreen(Point.Empty).Y;
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
-        Check(statusLine.Visible && flyout.Height == fittedHeight + statusLine.Height && flyout.Bottom == trayArea.Bottom - trayGap,
-            "a status line grows the popup upward by exactly its own height, keeping it docked above the taskbar");
+        Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
+            recentList.PointToScreen(Point.Empty).Y == recentTop && recentList.Height >= recentList.RowTextHeight,
+            "a status line appears in its reserved space without resizing the popup or moving the last incident");
         flyout.UpdateContent(true, first, [incident], []);
         Check(!statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap,
-            "clearing the status shrinks the popup back without leaving empty space");
+            "clearing the status keeps the popup's height");
         CheckDarkWindow(flyout);
         var liveTab = (RadioButton)Get(flyout, "_liveTab")!;
         var historyTab = (RadioButton)Get(flyout, "_historyTab")!;
@@ -276,8 +278,8 @@ internal static class TrayTests
             "one-line evidence keeps the next step directly beneath it without an empty line");
         var diagnosisView = (DiagnosisView)Get(flyout, "_diagnosis")!;
         Check(diagnosisView.Controls.OfType<Label>().All(l => l.Visible == (l.Text.Length > 0)) &&
-            diagnosisView.Height == diagnosisView.Padding.Vertical + diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Sum(l => l.Height),
-            "diagnosis collapses empty lines, so the gap to the graphs is always one section gap");
+            diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Max(l => l.Bottom) <= diagnosisView.Height - diagnosisView.Padding.Bottom,
+            "diagnosis stacks its non-empty lines at the top of its reserved block, ending at least one section gap above the graphs");
         SaveScreenshot(flyout, screenshots, "live-status.png");
         var pin = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Keep on top");
         var closeAction = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Close");
@@ -363,17 +365,18 @@ internal static class TrayTests
             after();
             flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
         }
-        // Every window state is composited, even mid-resize; if the taskbar-side edge ever moves, the window behind shows through.
-        var edges = new List<(int Top, int Bottom, int Height)>();
-        EventHandler recordEdge = (_, _) => edges.Add((flyout.Top, flyout.Bottom, flyout.Height));
+        // A resize shows unpainted area for a frame, so live content changes must never resize or move the popup, nor move the graphs.
+        var edges = new List<Rectangle>();
+        EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
+        var wakeGraph = (Sparkline)Get(flyout, "_wake")!;
+        var graphTops = new HashSet<int>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
-        foreach ((string _, Action apply) in liveStates.Take(6)) apply();
+        foreach ((string _, Action apply) in liveStates.Take(6)) { apply(); graphTops.Add(flyout.PointToClient(wakeGraph.PointToScreen(Point.Empty)).Y); }
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
-        Check(edges.Select(e => e.Height).Distinct().Count() > 1, "content changes resize the popup");
-        Check(edges.All(e => e.Bottom == edges[0].Bottom) || edges.All(e => e.Top == edges[0].Top),
-            "the popup moves and resizes in one step, so its taskbar-side edge never lifts and exposes the window behind");
+        Check(edges.Count == 0 && graphTops.Count == 1,
+            "live content changes never resize or move the popup, and the graphs stay at one position");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();

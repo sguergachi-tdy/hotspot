@@ -76,6 +76,8 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.</summary>
 internal sealed class DiagnosisView : UserControl
 {
+    /// <summary>Evidence wraps to at most this many lines; longer text ends in an ellipsis.</summary>
+    private const int MaxEvidenceLines = 2;
     private readonly Label _what = new DarkLabel();
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
@@ -119,10 +121,14 @@ internal sealed class DiagnosisView : UserControl
         Arrange();
     }
 
-    /// <summary>Stacks the non-empty lines top-down at measured line heights and ends the block where its text ends.
+    /// <summary>Stacks the non-empty lines top-down at measured line heights inside a block that always reserves every line,
+    /// with evidence wrapped to two, so a changing diagnosis never resizes the block or moves anything below it.
     /// Placement is explicit rather than docked: toggling visibility inside a dock pass leaves stale offsets that clip the last line.</summary>
     private void Arrange()
     {
+        int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
+        int reserved = Padding.Vertical + 2 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) + MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi);
+        if (Height != reserved) Height = reserved;
         int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next])
         {
@@ -131,12 +137,10 @@ internal sealed class DiagnosisView : UserControl
             if (!shown) continue;
             bool wraps = label == _evidence && width > 0 && TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > width;
-            int height = (wraps ? 2 : 1) * DarkUi.LineHeight(label.Font, DeviceDpi);
+            int height = (wraps ? MaxEvidenceLines : 1) * DarkUi.LineHeight(label.Font, DeviceDpi);
             label.SetBounds(0, y, width, height);
             y += height;
         }
-        int content = y + Padding.Bottom;
-        if (Height != content) Height = content;
     }
 
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>

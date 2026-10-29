@@ -86,7 +86,7 @@ internal sealed class FlyoutForm : DarkWindow
         Deactivate += (_, _) => { if (!TopMost) Hide(); };
         ShowPage(history: false);
         ResumeLayout(performLayout: true);
-        // Evidence rewraps when the width changes, so the height follows it.
+        // The diagnosis block's reserved height changes only when DPI remeasures its lines.
         _diagnosis.SizeChanged += (_, _) => FitToContent();
     }
 
@@ -115,14 +115,12 @@ internal sealed class FlyoutForm : DarkWindow
         FitToContent();
     }
 
-    /// <summary>Sizes the popup to the Live page's shown content, so it ends one margin below its last line instead of
-    /// reserving space for lines that are not there. The taskbar-side edge stays put; History shares the height, so switching pages never resizes.</summary>
+    /// <summary>Sizes the popup once to hold the Live page's largest content: the full diagnosis block, the last incident and the status line are always reserved,
+    /// so live updates only change text and the window never resizes; resizing showed unpainted area for a frame. The taskbar-side edge stays put; History shares the height.</summary>
     private void FitToContent()
     {
-        // Text, not visibility, decides: child Visible reads false while History hides the Live page.
         int height = Padding.Vertical + _navigation.Height + _diagnosis.Height + _wake.Height + _resource.Height
-            + (_recent.Items.Count > 0 ? _recentHeading.Height + _recent.RowTextHeight : 0)
-            + (_status.Text.Length > 0 ? _status.Height : 0);
+            + _recentHeading.Height + _recent.RowTextHeight + _status.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
