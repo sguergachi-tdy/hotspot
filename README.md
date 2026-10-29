@@ -54,6 +54,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   change text. The window never resizes, which would show unpainted area for a frame, and the graphs never move.
   All text is monospaced and every live number sits in a fixed-width slot (evidence such as
   "CPU  97% total" pads its digits), so changing values never shift neighbouring words or rewrap a line.
+  When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
+  re-docks above the tray, unless you are dragging it.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.

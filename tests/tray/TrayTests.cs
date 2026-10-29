@@ -222,6 +222,18 @@ internal static class TrayTests
         flyout.ShowNear(new Point(trayArea.Left + trayArea.Width / 2, trayArea.Top));
         Check(flyout.Bottom == trayArea.Bottom - trayGap && flyout.Right == trayArea.Right - trayGap,
             "hotkey or menu invocation away from the taskbar still docks above the tray");
+        Rectangle beforeDpiChange = flyout.Bounds;
+        int originalDpi = flyout.DeviceDpi, movedDpi = originalDpi * 3 / 2;
+        ChangeDpi(flyout, movedDpi);
+        Application.DoEvents();
+        int movedGap = DarkUi.Scale(DarkUi.Grid, movedDpi);
+        Check(flyout.DeviceDpi == movedDpi && flyout.Width == Math.Min(DarkUi.Scale(480, movedDpi), trayArea.Width) &&
+            flyout.Right == trayArea.Right - movedGap && trayArea.Contains(flyout.Bounds),
+            "a DPI change from a monitor disconnect rebuilds the popup's width at the new DPI and re-docks it above the tray");
+        CheckNoClippedText(flyout, "Live after DPI change");
+        ChangeDpi(flyout, originalDpi);
+        Application.DoEvents();
+        Check(flyout.Bounds == beforeDpiChange, "returning to the original DPI restores the exact docked bounds");
         int fittedHeight = flyout.Height;
         var statusLine = (Label)Get(flyout, "_status")!;
         int recentTop = recentList.PointToScreen(Point.Empty).Y;
@@ -464,6 +476,21 @@ internal static class TrayTests
     private static void Mouse(Control control, string method, Point point) =>
         control.GetType().GetMethod(method, PrivateInstance)!.Invoke(control, [method == "OnMouseLeave"
             ? EventArgs.Empty : new MouseEventArgs(method == "OnMouseDown" ? MouseButtons.Left : MouseButtons.None, 1, point.X, point.Y, 0)]);
+
+    /// <summary>Sends the real per-monitor DPI change message, with the window's current, unscaled bounds as the suggested rectangle,
+    /// the way a monitor disconnect that moves the popup to another DPI can.</summary>
+    private static void ChangeDpi(Form form, int dpi)
+    {
+        const uint WmDpiChanged = 0x02E0;
+        int[] rect = [form.Left, form.Top, form.Right, form.Bottom];
+        IntPtr suggested = Marshal.AllocHGlobal(sizeof(int) * rect.Length);
+        try
+        {
+            Marshal.Copy(rect, 0, suggested, rect.Length);
+            SendMessage(form.Handle, WmDpiChanged, (IntPtr)(dpi << 16 | dpi), suggested);
+        }
+        finally { Marshal.FreeHGlobal(suggested); }
+    }
 
     /// <summary>Enumerates rendered children to verify the whole surface, not just its root color.</summary>
     private static IEnumerable<Control> Descendants(Control parent) =>

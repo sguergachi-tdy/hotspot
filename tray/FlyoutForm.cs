@@ -4,6 +4,10 @@ namespace Hotspot.Tray;
 internal sealed class FlyoutForm : DarkWindow
 {
     private const int MaxSamples = 60;
+    private const int LogicalWidth = 480;
+    private const int LogicalMinimumWidth = 432;
+    private const int WmEnterSizeMove = 0x0231;
+    private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
     private readonly Sparkline _wake = new() { Dock = DockStyle.Top };
@@ -29,6 +33,7 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly RadioButton _historyTab;
     private readonly RadioButton _liveTab;
     private Screen? _screen;
+    private bool _userMoving;
 
     /// <summary>Raised when a recent incident is activated.</summary>
     public event Action<ServiceMessage>? IncidentClicked;
@@ -38,11 +43,11 @@ internal sealed class FlyoutForm : DarkWindow
     public event Action? CapturesFolderRequested;
 
     /// <summary>Starts at a typical Live height; <see cref="FitToContent"/> then sizes it to what is actually shown.</summary>
-    public FlyoutForm() : base("hotspot", new Size(480, 496))
+    public FlyoutForm() : base("hotspot", new Size(LogicalWidth, 496))
     {
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        MinimumSize = new Size(432, 256);
+        MinimumSize = new Size(LogicalMinimumWidth, 256);
         _pin = AddTitleAction(DarkUi.PinIcon, "Keep on top", TogglePin);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
@@ -88,6 +93,46 @@ internal sealed class FlyoutForm : DarkWindow
         ResumeLayout(performLayout: true);
         // The diagnosis block's reserved height changes only when DPI remeasures its lines.
         _diagnosis.SizeChanged += (_, _) => FitToContent();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    /// <summary>WinForms rescales fonts on a DPI change but sizes the window from a suggested rectangle clamped by the old size limits,
+    /// which left a narrow window clipping every line; rebuild the size from logical units at the new DPI.</summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        RestoreLayout();
+    }
+
+    /// <summary>A monitor was added, removed, or rearranged; the event arrives on a system thread, so restore on the UI thread.</summary>
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (IsHandleCreated && !IsDisposed) BeginInvoke(RestoreLayout);
+    }
+
+    /// <summary>Sizes the popup from its logical width at the current DPI and, unless the user is dragging it, re-docks it above the tray,
+    /// since its previous monitor or work area may no longer exist.</summary>
+    private void RestoreLayout()
+    {
+        _screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == _screen?.DeviceName) ?? Screen.PrimaryScreen;
+        Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
+        int width = Math.Min(Px(LogicalWidth), area.Width);
+        MinimumSize = new Size(Math.Min(Px(LogicalMinimumWidth), width), MinimumSize.Height);
+        MaximumSize = new Size(area.Width, MaximumSize.Height);
+        if (Width != width) Width = width;
+        FitToContent();
+        if (!Visible || _userMoving || _screen is null) return;
+        Rectangle docked = DockedBounds(_screen);
+        if (Bounds != docked) Bounds = docked;
+        PaintNow();
+    }
+
+    /// <summary>Tracks the user's drag, so a DPI change while crossing monitors resizes the popup without snapping it back to the tray.</summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmEnterSizeMove) _userMoving = true;
+        else if (m.Msg == WmExitSizeMove) _userMoving = false;
+        base.WndProc(ref m);
     }
 
     /// <summary>Preserves sample history and focus while making stale, disconnected, and pending states explicit.</summary>
@@ -229,9 +274,10 @@ internal sealed class FlyoutForm : DarkWindow
         base.OnFormClosing(e);
     }
 
-    /// <summary>Releases the heading font owned by this popup.</summary>
+    /// <summary>Releases the heading font and the static display-change subscription, which would otherwise keep this popup alive.</summary>
     protected override void Dispose(bool disposing)
     {
+        if (disposing) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.Dispose(disposing);
         if (disposing) _meta.Dispose();
     }
