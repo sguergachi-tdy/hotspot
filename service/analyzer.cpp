@@ -22,6 +22,20 @@ constexpr double kMaxMagnitude = 99;
 constexpr double kUnexplainedStallMagnitude = 1;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
 
+// Fixed slot widths for numbers inside evidence text. The UI font is monospaced, so a space is one digit wide:
+// padded numbers act as tabular figures and a sentence keeps its length and wrapping as values change.
+constexpr int kPercentWidth = 3;   // 100
+constexpr int kMsWidth = 4;        // 9999 ms
+constexpr int kTenthMsWidth = 5;   // 999.9 ms
+constexpr int kHundredthMsWidth = 6;  // 999.99 ms
+constexpr int kCountWidth = 5;     // 99999 calls or faults/s
+constexpr int kMbWidth = 6;        // 999999 MB
+constexpr int kMbpsWidth = 6;      // 9999.9 MB/s
+constexpr int kQueueWidth = 3;     // 999 requests
+
+/// Right-aligns `value` in a slot of `width` characters with `decimals` places; wider values grow the slot rather than truncate.
+std::string fixed(double value, int width, int decimals = 0) { return std::format("{:>{}.{}f}", value, width, decimals); }
+
 /// Returns Bad/Warn/Good by comparing `value` with two ascending thresholds.
 Health grade(double value, double warn, double bad) {
   if (value >= bad) return Health::Bad;
@@ -46,32 +60,34 @@ void checkDrivers(const Sample& s, std::vector<Finding>& out) {
     const Health h = std::max(grade(d.maxMs, limits::kDriverWarnMs, limits::kDriverBadMs),
                               grade(total, limits::kDriverTotalWarnMs, limits::kDriverTotalBadMs));
     add(out, h, "driver", d.name,
-        std::format("longest DPC/ISR {:.2f} ms, {:.0f} ms/s total ({} calls)", d.maxMs, total, d.count), d.maxMs * 10);
+        std::format("longest DPC/ISR {} ms, {} ms/s total ({} calls)", fixed(d.maxMs, kHundredthMsWidth, 2), fixed(total, kMsWidth),
+                    fixed(d.count, kCountWidth)), d.maxMs * 10);
   }
   const Health core = grade(s.maxCoreInterruptPercent, limits::kCoreInterruptWarnPercent, limits::kCoreInterruptBadPercent);
   add(out, core, "interrupts", s.topDrivers.empty() ? "kernel drivers" : s.topDrivers.front().name,
-      std::format("one CPU core spends {:.0f}% in DPC/ISR", s.maxCoreInterruptPercent), s.maxCoreInterruptPercent);
+      std::format("one CPU core spends {}% in DPC/ISR", fixed(s.maxCoreInterruptPercent, kPercentWidth)), s.maxCoreInterruptPercent);
 }
 
 void checkCpu(const Sample& s, std::vector<Finding>& out) {
   const Health h = grade(s.cpuPercent, limits::kCpuWarnPercent, limits::kCpuBadPercent);
   const double top = s.topCpu.empty() ? 0 : s.topCpu.front().cpuPercent;
-  add(out, h, "cpu", topName(s.topCpu, "system"), std::format("CPU {:.0f}% total, top process {:.0f}%", s.cpuPercent, top),
-      top);
+  add(out, h, "cpu", topName(s.topCpu, "system"),
+      std::format("CPU {}% total, top process {}%", fixed(s.cpuPercent, kPercentWidth), fixed(top, kPercentWidth)), top);
 }
 
 void checkMemory(const Sample& s, std::vector<Finding>& out) {
   const std::string hog = topName(s.topMemory, "system");
   const double hogMb = s.topMemory.empty() ? 0 : s.topMemory.front().privateBytes / kBytesPerMb;
   add(out, grade(s.memoryLoadPercent, limits::kMemoryWarnPercent, limits::kMemoryBadPercent), "memory", hog,
-      std::format("RAM {}% used ({} MB free); largest user {:.0f} MB", s.memoryLoadPercent, s.availableMb, hogMb),
+      std::format("RAM {}% used ({} MB free); largest user {} MB", fixed(s.memoryLoadPercent, kPercentWidth),
+                  fixed(static_cast<double>(s.availableMb), kMbWidth), fixed(hogMb, kMbWidth)),
       s.memoryLoadPercent);
   add(out, grade(s.commitPercent, limits::kCommitWarnPercent, limits::kCommitBadPercent), "memory", hog,
-      std::format("commit charge at {:.0f}% of limit", s.commitPercent), s.commitPercent);
+      std::format("commit charge at {}% of limit", fixed(s.commitPercent, kPercentWidth)), s.commitPercent);
   const double topFaults = s.topHardFaults.empty() ? 0 : s.topHardFaults.front().hardFaultsPerSec;
   add(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory",
       topName(s.topHardFaults, "system"),
-      std::format("{:.0f} hard page faults/s (top process {:.0f}/s)", s.hardFaultsPerSec, topFaults),
+      std::format("hard page faults {}/s (top process {}/s)", fixed(s.hardFaultsPerSec, kCountWidth), fixed(topFaults, kCountWidth)),
       s.hardFaultsPerSec / 100);
 }
 
@@ -80,16 +96,17 @@ void checkDisk(const Sample& s, std::vector<Finding>& out) {
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
   const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
   add(out, h, "disk", topName(s.topIo, "system"),
-      std::format("disk latency {:.0f} ms, queue {:.0f}; top I/O {:.1f} MB/s", s.diskLatencyMs, s.diskQueueDepth, topMbps),
+      std::format("disk latency {} ms, queue {}; top I/O {} MB/s", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
+                  fixed(topMbps, kMbpsWidth, 1)),
       s.diskLatencyMs / 2);
 }
 
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
   // Zero magnitude so measured causes of equal severity rank above the symptom.
   add(out, grade(s.rtLatenessMs, limits::kRtLateWarnMs, limits::kRtLateStallMs), "latency", "system",
-      std::format("high-priority thread woke {:.1f} ms late (drivers / power state)", s.rtLatenessMs), 0);
+      std::format("high-priority thread woke {} ms late (drivers / power state)", fixed(s.rtLatenessMs, kTenthMsWidth, 1)), 0);
   add(out, grade(s.normalLatenessMs, limits::kNormalLateWarnMs, limits::kNormalLateStallMs), "latency", "system",
-      std::format("normal thread woke {:.0f} ms late (CPU contention)", s.normalLatenessMs), 0);
+      std::format("normal thread woke {} ms late (CPU contention)", fixed(s.normalLatenessMs, kMsWidth)), 0);
 }
 
 }  // namespace

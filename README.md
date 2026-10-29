@@ -52,6 +52,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The popup's height is fixed:
   it reserves the full diagnosis (two evidence lines), the last incident and a status line, so live updates only
   change text. The window never resizes, which would show unpainted area for a frame, and the graphs never move.
+  All text is monospaced and every live number sits in a fixed-width slot (evidence such as
+  "CPU  97% total" pads its digits), so changing values never shift neighbouring words or rewrap a line.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts.
   **Live** switches back without moving or resizing the popup; search and selection are preserved.

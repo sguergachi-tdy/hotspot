@@ -117,6 +117,23 @@ void testAnalyzer() {
 
   Sample unknownDisk;  // -1 = not measured: must not raise a disk finding
   CHECK(assess(unknownDisk).health == Health::Good);
+
+  // Evidence keeps its length as digit counts change, so the monospaced UI never shifts or rewraps it.
+  const auto detail = [](const Sample& s, const std::string& category) {
+    for (const Finding& f : assess(s).findings)
+      if (f.category == category) return f.detail;
+    return std::string();
+  };
+  Sample fewDigits = busy, moreDigits = busy;
+  fewDigits.cpuPercent = 97;
+  fewDigits.topCpu[0].cpuPercent = 8;
+  fewDigits.rtLatenessMs = 7.8;
+  moreDigits.cpuPercent = 100;
+  moreDigits.topCpu[0].cpuPercent = 80;
+  moreDigits.rtLatenessMs = 123.4;
+  CHECK(!detail(fewDigits, "cpu").empty() && detail(fewDigits, "cpu").size() == detail(moreDigits, "cpu").size());
+  CHECK(!detail(fewDigits, "latency").empty() && detail(fewDigits, "latency").size() == detail(moreDigits, "latency").size());
+  CHECK(detail(fewDigits, "cpu") == "CPU  97% total, top process   8%");
 }
 
 void testEpisodes() {
