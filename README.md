@@ -78,6 +78,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   click to pin it, or focus the chart and use Left/Right, Home, and End. The diagnosis follows that
   same second, immediately, with an accent crosshair and aligned values. Click a pinned
   second again, press Escape, or (when unpinned) move off the chart to return to the incident overview.
+  Under the inspected time (or "Saved peaks") the report shows how long ago it was, kept current while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 

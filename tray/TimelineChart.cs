@@ -11,6 +11,10 @@ internal sealed class TimelineChart : Control
     private readonly SignalMetric[] _metrics;
     private readonly int _worst;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    /// <summary>Ages change at most once a minute; checking four times a minute keeps them within a quarter minute of true.</summary>
+    private const int AgeRefreshMs = 15_000;
+    private readonly System.Windows.Forms.Timer _ageTimer = new() { Interval = AgeRefreshMs };
+    private string _paintedAge = "";
     private int _hover = -1;
     private bool _pinned;
 
@@ -48,6 +52,8 @@ internal sealed class TimelineChart : Control
         AccessibleRole = AccessibleRole.Chart;
         AccessibleDescription = "Saved peaks. Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks.";
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        _ageTimer.Tick += (_, _) => RefreshAge();
+        _ageTimer.Start();
     }
 
     /// <summary>Reads saved samples, retaining gaps and missing values instead of filling them with healthy data.</summary>
@@ -83,7 +89,10 @@ internal sealed class TimelineChart : Control
         Rectangle plot = PlotBounds();
         if (plot.Width <= 0 || plot.Height <= 0) return;
         string focus = _hover >= 0 ? $"{IncidentPresentation.When(_seconds[_hover].Time)}{(_pinned ? " / pinned (click to release)" : "")}" : "Saved peaks";
-        DarkUi.Write(g, focus, Font, new Rectangle(0, 0, Width, Scale(24)), _hover >= 0 ? DarkUi.Accent : DarkUi.Muted);
+        int line = DarkUi.LineHeight(Font, DeviceDpi);
+        DarkUi.Write(g, focus, Font, new Rectangle(0, 0, Width, line), _hover >= 0 ? DarkUi.Accent : DarkUi.Muted);
+        _paintedAge = FocusAge();
+        DarkUi.Write(g, _paintedAge, Font, new Rectangle(0, line, Width, line), DarkUi.Muted);
         int left = SignalPlot.X(_incident.Start, _seconds, plot);
         int right = SignalPlot.X(_incident.End, _seconds, plot);
         if (_incident.End >= _seconds[0].Time && _incident.Start <= _seconds[^1].Time)
@@ -121,12 +130,25 @@ internal sealed class TimelineChart : Control
         DarkUi.Write(g, last, Font, new Rectangle(plot.Left + plot.Width / 2, plot.Bottom + Scale(8), plot.Width / 2, Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
     }
 
-    /// <summary>Leaves enough space for the label, value, and explicit range without any native scroll chrome.</summary>
+    /// <summary>How long ago the inspected second happened, or the incident started while showing peaks.</summary>
+    private string FocusAge() =>
+        IncidentPresentation.Age(_hover >= 0 ? _seconds[_hover].Time : _incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    /// <summary>Repaints only the age line, and only when its text has changed, so an open report never shows a stale age.</summary>
+    private void RefreshAge()
+    {
+        if (_error is not null || _seconds.Count == 0 || FocusAge() == _paintedAge) return;
+        int line = DarkUi.LineHeight(Font, DeviceDpi);
+        Invalidate(new Rectangle(0, line, Width, line));
+    }
+
+    /// <summary>Leaves the two measured header lines (time, then age), the time axis, and the label, value, and explicit range without any native scroll chrome.</summary>
     private Rectangle PlotBounds()
     {
         int step = Math.Max(1, Scale(DarkUi.Grid));
-        int row = Math.Max(Scale(24), (Height - Scale(56)) / _metrics.Length / step * step);
-        return new Rectangle(Scale(144), Scale(24), Width - Scale(328), row * _metrics.Length);
+        int header = 2 * DarkUi.LineHeight(Font, DeviceDpi);
+        int row = Math.Max(Scale(24), (Height - header - Scale(32)) / _metrics.Length / step * step);
+        return new Rectangle(Scale(144), header, Width - Scale(328), row * _metrics.Length);
     }
 
     /// <summary>Finds the nearest real sample, but never invents a second inside a recording gap.</summary>
@@ -197,7 +219,7 @@ internal sealed class TimelineChart : Control
     }
 
     /// <summary>Releases the chart's metadata typeface.</summary>
-    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) _meta.Dispose(); }
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) { _ageTimer.Dispose(); _meta.Dispose(); } }
 
     /// <summary>Resizes all aligned rows together.</summary>
     protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }

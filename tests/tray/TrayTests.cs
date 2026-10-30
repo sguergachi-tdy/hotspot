@@ -472,7 +472,7 @@ internal static class TrayTests
         Check(reportChart.Height >= viewer.Font.Height * 8, "eight aligned report graphs fit without a scrollbar");
         Rectangle plot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
         int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
-        Check(plot.Left == 18 * grid && plot.Top == 3 * grid && plot.Height / 8 % grid == 0,
+        Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / 8 % grid == 0,
             "graph labels, plot origin, and every row share the eight-point spacing grid");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
         Mouse(reportChart, "OnMouseMove", hover);
@@ -485,8 +485,15 @@ internal static class TrayTests
         Check(!(bool)Get(reportChart, "_pinned")!, "clicking the same pinned second immediately releases it");
         Key(reportChart, Keys.Home);
         Check(((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains("No bottleneck"), "graph selection updates the diagnosis to the same second");
+        reportChart.Refresh();
+        int headerLine = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
+        Check((string)Get(reportChart, "_paintedAge")! == IncidentPresentation.Age(reportChart.SelectedSample!.Time, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) &&
+            ((Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!).Top == 2 * headerLine,
+            "the inspected second's age is drawn on its own measured line under its time, above the graphs");
         Key(reportChart, Keys.Escape);
-        Check(reportChart.SelectedSample is null, "Escape clears graph inspection before closing the report");
+        reportChart.Refresh();
+        Check(reportChart.SelectedSample is null && (string)Get(reportChart, "_paintedAge")! == IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+            "Escape clears graph inspection, and peaks mode shows how long ago the incident started");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
         CheckNoClippedText(viewer, "Report");
         viewer.Size = viewer.MinimumSize;
