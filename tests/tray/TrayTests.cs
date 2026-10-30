@@ -254,6 +254,16 @@ internal static class TrayTests
             flyout.PointToClient(recentList.PointToScreen(new Point(0, recentList.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
             "the last incident fills down to one margin above the bottom edge, holding the status line's reserved space while it is empty");
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
+        using (var frame = new Bitmap(flyout.Width, flyout.Height))
+        {
+            flyout.DrawToBitmap(frame, new Rectangle(Point.Empty, flyout.Size));
+            Label LabelOf(string name) => (Label)Get(Get(flyout, "_diagnosis")!, name)!;
+            int eyebrowGap = InkSpan(frame, flyout, LabelOf("_who")).Top - InkSpan(frame, flyout, LabelOf("_what")).Bottom;
+            Rectangle rowName = recentList.RectangleToScreen(new Rectangle(0, 0, recentList.Width / 2, (int)Get(recentList, "_nameLine")!));
+            int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
+            Check(Math.Abs(eyebrowGap - headingGap) <= DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi),
+                $"Last incident sits as close to its row as the diagnosis eyebrow to its title (ink gaps {headingGap} and {eyebrowGap} px)");
+        }
         Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
             "the recent incident is labeled as history, directly above its row");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
@@ -629,6 +639,25 @@ internal static class TrayTests
             }
             Check(!InkOnEdge(label, inner), $"{state}: '{label.Text}' draws no glyph cut by its own box (wrapped lines included)");
         }
+    }
+
+    /// <summary>The first and last pixel rows with text ink inside a control's box (or a screen rectangle), in form-frame coordinates.</summary>
+    private static (int Top, int Bottom) InkSpan(Bitmap frame, Form form, object area)
+    {
+        Rectangle box = form.RectangleToClient(area is Control c ? c.RectangleToScreen(c.ClientRectangle) : (Rectangle)area);
+        box.Offset(form.PointToScreen(Point.Empty).X - form.Left, form.PointToScreen(Point.Empty).Y - form.Top);
+        box.Intersect(new Rectangle(Point.Empty, frame.Size));
+        int top = -1, bottom = -1;
+        for (int y = box.Top; y < box.Bottom; y++)
+            for (int x = box.Left; x < box.Right; x++)
+            {
+                Color pixel = frame.GetPixel(x, y);
+                if (Math.Abs(pixel.R - DarkUi.Background.R) + Math.Abs(pixel.G - DarkUi.Background.G) + Math.Abs(pixel.B - DarkUi.Background.B) <= 60) continue;
+                if (top < 0) top = y;
+                bottom = y;
+                break;
+            }
+        return (top, bottom);
     }
 
     /// <summary>Renders the label and reports text ink on the first or last pixel row of its text box, the signature of a cut-off line.</summary>

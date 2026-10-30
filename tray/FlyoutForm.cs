@@ -18,7 +18,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int RecentGap = 2 * DarkUi.SectionGap;
     private readonly Label _recentHeading = new DarkLabel
     {
-        Dock = DockStyle.Top, Height = 24 + RecentGap, Padding = new Padding(0, RecentGap, 0, 0),
+        Dock = DockStyle.Top, Padding = new Padding(0, RecentGap, 0, 0),
         Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
     };
     private readonly Label _status = new DarkLabel
@@ -174,6 +174,9 @@ internal sealed class FlyoutForm : DarkWindow
     /// so live updates only change text and the window never resizes; resizing showed unpainted area for a frame. The taskbar-side edge stays put; History shares the height.</summary>
     private void FitToContent()
     {
+        // The heading's text box is one measured meta line, like the diagnosis eyebrow above its title, so both headings sit equally close to their content.
+        int headingHeight = _recentHeading.Padding.Top + DarkUi.LineHeight(_meta, DeviceDpi);
+        if (_recentHeading.Height != headingHeight) _recentHeading.Height = headingHeight;
         int height = Padding.Vertical + _navigation.Height + _diagnosis.Height + _wake.Height + _resource.Height
             + _recentHeading.Height + _recent.RowTextHeight + _status.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
