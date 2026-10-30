@@ -67,6 +67,17 @@ internal static class IncidentPresentation
             : $"{(int)age.TotalDays} {((int)age.TotalDays == 1 ? "day" : "days")} ago";
     }
 
+    /// <summary>How long ago <paramref name="unixMs"/> was, to the second: "42s ago", "5m 07s ago", "3h 04m 12s ago", "2d 03h 04m 12s ago". Lower units are zero-padded so the text keeps its width as it ticks.</summary>
+    public static string ExactAge(long unixMs, long nowUnixMs)
+    {
+        TimeSpan age = TimeSpan.FromMilliseconds(Math.Max(0, nowUnixMs - unixMs));
+        string text = age.TotalMinutes < 1 ? $"{age.Seconds}s"
+            : age.TotalHours < 1 ? $"{age.Minutes}m {age.Seconds:00}s"
+            : age.TotalDays < 1 ? $"{age.Hours}h {age.Minutes:00}m {age.Seconds:00}s"
+            : $"{(int)age.TotalDays}d {age.Hours:00}h {age.Minutes:00}m {age.Seconds:00}s";
+        return $"{text} ago";
+    }
+
     /// <summary>Uses the highest-priority finding to choose the one relevant resource graph.</summary>
     public static SignalMetric Resource(ServiceMessage message) => Cause(message)?.Category switch
     {

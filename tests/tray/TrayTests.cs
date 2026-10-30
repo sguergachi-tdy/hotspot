@@ -77,6 +77,10 @@ internal static class TrayTests
             IncidentPresentation.Age(start, start + Day) == "1 day ago" && IncidentPresentation.Age(start, start + 2 * Day) == "2 days ago" &&
             IncidentPresentation.Age(start + Minute, start) == "just now",
             "relative ages use the largest whole unit, singular where it is one, and never go negative under clock skew");
+        Check(IncidentPresentation.ExactAge(start, start + 42_000) == "42s ago" && IncidentPresentation.ExactAge(start, start + 5 * Minute + 7_000) == "5m 07s ago" &&
+            IncidentPresentation.ExactAge(start, start + 3 * Hour + 4 * Minute + 12_000) == "3h 04m 12s ago" &&
+            IncidentPresentation.ExactAge(start, start + 2 * Day + 3 * Hour) == "2d 03h 00m 00s ago" && IncidentPresentation.ExactAge(start + Minute, start) == "0s ago",
+            "exact ages count seconds, zero-pad lower units so the width holds while ticking, and never go negative");
         Check(IncidentPresentation.Span(Hour + 2 * Minute + 5_000) == "1:02:05" && IncidentPresentation.Span(59 * Minute) == "59:00",
             "long totals gain an hours field instead of overflowing minutes");
         Check(IncidentHistoryView.Matches(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }, "unknown cause"),
@@ -487,12 +491,12 @@ internal static class TrayTests
         Check(((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains("No bottleneck"), "graph selection updates the diagnosis to the same second");
         reportChart.Refresh();
         int headerLine = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
-        Check((string)Get(reportChart, "_paintedAge")! == IncidentPresentation.Age(reportChart.SelectedSample!.Time, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) &&
+        Check(AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, reportChart.SelectedSample!.Time) &&
             ((Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!).Top == 2 * headerLine,
             "the inspected second's age is drawn on its own measured line under its time, above the graphs");
         Key(reportChart, Keys.Escape);
         reportChart.Refresh();
-        Check(reportChart.SelectedSample is null && (string)Get(reportChart, "_paintedAge")! == IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+        Check(reportChart.SelectedSample is null && AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, incident.Start),
             "Escape clears graph inspection, and peaks mode shows how long ago the incident started");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
         CheckNoClippedText(viewer, "Report");
@@ -646,6 +650,13 @@ internal static class TrayTests
             }
             Check(!InkOnEdge(label, inner), $"{state}: '{label.Text}' draws no glyph cut by its own box (wrapped lines included)");
         }
+    }
+
+    /// <summary>Whether a painted exact age matches <paramref name="unixMs"/> now, allowing for a second boundary passing since it was painted.</summary>
+    private static bool AgeIsCurrent(string painted, long unixMs)
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return painted == IncidentPresentation.ExactAge(unixMs, now) || painted == IncidentPresentation.ExactAge(unixMs, now - 1_000);
     }
 
     /// <summary>The first and last pixel rows with text ink inside a control's box (or a screen rectangle), in form-frame coordinates.</summary>

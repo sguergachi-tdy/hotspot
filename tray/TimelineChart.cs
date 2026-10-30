@@ -11,8 +11,8 @@ internal sealed class TimelineChart : Control
     private readonly SignalMetric[] _metrics;
     private readonly int _worst;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
-    /// <summary>Ages change at most once a minute; checking four times a minute keeps them within a quarter minute of true.</summary>
-    private const int AgeRefreshMs = 15_000;
+    /// <summary>The age counts whole seconds, so it is rechecked once a second.</summary>
+    private const int AgeRefreshMs = 1_000;
     private readonly System.Windows.Forms.Timer _ageTimer = new() { Interval = AgeRefreshMs };
     private string _paintedAge = "";
     private int _hover = -1;
@@ -132,7 +132,7 @@ internal sealed class TimelineChart : Control
 
     /// <summary>How long ago the inspected second happened, or the incident started while showing peaks.</summary>
     private string FocusAge() =>
-        IncidentPresentation.Age(_hover >= 0 ? _seconds[_hover].Time : _incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        IncidentPresentation.ExactAge(_hover >= 0 ? _seconds[_hover].Time : _incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
     /// <summary>Repaints only the age line, and only when its text has changed, so an open report never shows a stale age.</summary>
     private void RefreshAge()
