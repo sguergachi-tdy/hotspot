@@ -45,7 +45,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   including while an incident report is open; the pin fills in accent and the title reads "pinned on top". Click it again to unpin.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
-  apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
+  apart, items add 8 px, sections add 16 px, the Last incident group adds 32 px so it doesn't read as part of the live graphs,
+  and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
   collapse upward rather than leaving gaps between lines. Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its

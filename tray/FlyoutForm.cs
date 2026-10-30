@@ -14,9 +14,11 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly Sparkline _resource = new() { Dock = DockStyle.Top, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
     private readonly IncidentList _recent = new() { Dock = DockStyle.Fill };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    /// <summary>Space above Last incident: twice a section gap, so the past incident reads as its own group rather than a caption of the live graphs above it.</summary>
+    private const int RecentGap = 2 * DarkUi.SectionGap;
     private readonly Label _recentHeading = new DarkLabel
     {
-        Dock = DockStyle.Top, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
+        Dock = DockStyle.Top, Height = 24 + RecentGap, Padding = new Padding(0, RecentGap, 0, 0),
         Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
     };
     private readonly Label _status = new DarkLabel
