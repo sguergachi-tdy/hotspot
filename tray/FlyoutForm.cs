@@ -30,7 +30,9 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly List<ServiceMessage> _samples = [];
     private readonly Panel _live = new() { Dock = DockStyle.Fill };
     private readonly IncidentHistoryView _history;
+    private readonly TopCausesView _causes = new() { Visible = false };
     private readonly RadioButton _historyTab;
+    private readonly RadioButton _causesTab;
     private readonly RadioButton _liveTab;
     private Screen? _screen;
     private bool _userMoving;
@@ -63,10 +65,14 @@ internal sealed class FlyoutForm : DarkWindow
         };
         _liveTab = DarkUi.Tab("&Live");
         _historyTab = DarkUi.Tab("&History");
+        _causesTab = DarkUi.Tab("&Top causes");
         _liveTab.Checked = true;
-        _historyTab.CheckedChanged += (_, _) => ShowPage(_historyTab.Checked);
+        _liveTab.CheckedChanged += (_, _) => { if (_liveTab.Checked) ShowPage(_live); };
+        _historyTab.CheckedChanged += (_, _) => { if (_historyTab.Checked) ShowPage(_history); };
+        _causesTab.CheckedChanged += (_, _) => { if (_causesTab.Checked) ShowPage(_causes); };
+        _causes.CauseChosen += ShowCause;
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
-        tabs.Controls.AddRange([_liveTab, _historyTab]);
+        tabs.Controls.AddRange([_liveTab, _historyTab, _causesTab]);
         _navigation = new TableLayoutPanel
         {
             Dock = DockStyle.Top, Height = 32 + DarkUi.SectionGap + DarkUi.Grid, ColumnCount = 2, RowCount = 1,
@@ -84,12 +90,13 @@ internal sealed class FlyoutForm : DarkWindow
         _live.Controls.Add(_wake);
         _live.Controls.Add(_diagnosis);
         _live.Controls.Add(_status);
+        Controls.Add(_causes);
         Controls.Add(_history);
         Controls.Add(_live);
         Controls.Add(_navigation);
         _recent.OpenIncident += OpenIncident;
         Deactivate += (_, _) => { if (!TopMost) Hide(); };
-        ShowPage(history: false);
+        ShowPage(_live);
         ResumeLayout(performLayout: true);
         // The diagnosis block's reserved height changes only when DPI remeasures its lines.
         _diagnosis.SizeChanged += (_, _) => FitToContent();
@@ -157,6 +164,7 @@ internal sealed class FlyoutForm : DarkWindow
         if (_recentHeading.Visible != hasRecent) _recentHeading.Visible = hasRecent;
         _history.UpdateIncidents(incidents);
         _history.UpdateCaptureState(connected && sample is not null, captureStatus);
+        _causes.UpdateIncidents(incidents);
         FitToContent();
     }
 
@@ -188,14 +196,23 @@ internal sealed class FlyoutForm : DarkWindow
         _history.FocusSearch();
     }
 
-    /// <summary>Keeps navigation local instead of creating another top-level history window.</summary>
-    private void ShowPage(bool history)
+    /// <summary>Keeps navigation local instead of creating another top-level window; Top causes re-reads the saved log each time it opens.</summary>
+    private void ShowPage(Control page)
     {
         SuspendLayout();
-        _live.Visible = !history;
-        _history.Visible = history;
+        _live.Visible = page == _live;
+        _history.Visible = page == _history;
+        _causes.Visible = page == _causes;
         ResumeLayout(performLayout: true);
-        if (history) _history.FocusSearch();
+        if (page == _history) _history.FocusSearch();
+        if (page == _causes) { _causes.Reload(); _causes.FocusList(); }
+    }
+
+    /// <summary>Shows a chosen cause's incidents in History, in place.</summary>
+    private void ShowCause(string name)
+    {
+        _history.Search(name);
+        _historyTab.Checked = true;
     }
 
     /// <summary>Only choosing an actual incident opens its report; switching to history never opens a form. A pinned popup stays open beside it.</summary>

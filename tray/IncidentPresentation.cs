@@ -3,6 +3,7 @@ namespace Hotspot.Tray;
 /// <summary>Short answers grounded in collector findings, never inferred from top usage alone.</summary>
 internal static class IncidentPresentation
 {
+    private const long MsPerSecond = 1000;
     /// <summary>Preserves the analyzer's ranked cause, preferring a resource finding over a symptom.</summary>
     public static FindingRow? Cause(ServiceMessage message) =>
         message.Findings.FirstOrDefault(f => f.Category is not ("latency" or "stall")) ?? message.Findings.FirstOrDefault();
@@ -44,8 +45,27 @@ internal static class IncidentPresentation
     }
 
     /// <summary>Formats the inclusive one-second incident window.</summary>
-    public static string Duration(ServiceMessage incident) =>
-        TimeSpan.FromMilliseconds(Math.Max(0, incident.End - incident.Start) + 1000).ToString(@"m\:ss");
+    public static string Duration(ServiceMessage incident) => Span(DurationMs(incident));
+
+    /// <summary>The incident's inclusive length in milliseconds; a one-sample incident lasted one second.</summary>
+    public static long DurationMs(ServiceMessage incident) => Math.Max(0, incident.End - incident.Start) + MsPerSecond;
+
+    /// <summary>Formats a length as m:ss, adding hours only when needed, so totals beyond an hour stay correct.</summary>
+    public static string Span(long ms)
+    {
+        TimeSpan span = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return span.TotalHours >= 1 ? $"{(int)span.TotalHours}:{span:mm\\:ss}" : span.ToString(@"m\:ss");
+    }
+
+    /// <summary>How long ago <paramref name="unixMs"/> was, in the largest whole unit: "just now", "5 min ago", "3 hrs ago", "2 days ago".</summary>
+    public static string Age(long unixMs, long nowUnixMs)
+    {
+        TimeSpan age = TimeSpan.FromMilliseconds(Math.Max(0, nowUnixMs - unixMs));
+        return age.TotalMinutes < 1 ? "just now"
+            : age.TotalHours < 1 ? $"{(int)age.TotalMinutes} min ago"
+            : age.TotalDays < 1 ? $"{(int)age.TotalHours} {((int)age.TotalHours == 1 ? "hr" : "hrs")} ago"
+            : $"{(int)age.TotalDays} {((int)age.TotalDays == 1 ? "day" : "days")} ago";
+    }
 
     /// <summary>Uses the highest-priority finding to choose the one relevant resource graph.</summary>
     public static SignalMetric Resource(ServiceMessage message) => Cause(message)?.Category switch

@@ -446,27 +446,40 @@ internal class DarkWindow : Form
     }
 }
 
-/// <summary>Small dark incident index: one-line identity, one-line evidence, no grid chrome or extra columns.</summary>
-internal sealed class IncidentList : ListBox
+/// <summary>One painted row's four slots: identity and time on the first line, detail and age beneath, so times and ages share one right edge.</summary>
+internal readonly record struct RowText(string Name, string Time, string Detail, string Age);
+
+/// <summary>Small dark two-line index with no grid chrome or extra columns, shared by incidents and their ranked causes.</summary>
+internal abstract class RowList<T> : ListBox where T : class
 {
     private const int WsVScroll = 0x00200000;
+    private const int RightSlot = 128;
+    private const int RightSlotGap = 16;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly Dictionary<int, string> _paintedAges = [];
     private int _nameLine;
     private int _metaLine;
     private int _hoverIndex = -1;
     private int _wheelDelta;
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
-    public event Action<ServiceMessage>? OpenIncident;
-    /// <summary>Number of incidents currently visible to search.</summary>
+    public event Action<T>? Activated;
+    /// <summary>Number of rows currently visible to search.</summary>
     public int Count => Items.Count;
-    /// <summary>Selected incident, preserved across live updates.</summary>
-    public ServiceMessage? Selected => SelectedItem as ServiceMessage;
+    /// <summary>Selected row, preserved across live updates.</summary>
+    public T? Selected => SelectedItem as T;
     /// <summary>Height of one row's two measured text lines, without the gap that separates it from a following row.</summary>
     public int RowTextHeight => _nameLine + _metaLine;
 
+    /// <summary>The four text slots painted for <paramref name="item"/>.</summary>
+    protected abstract RowText Describe(T item);
+    /// <summary>Whether two refreshed items denote the same row, so selection follows identity rather than position.</summary>
+    protected abstract bool SameItem(T a, T b);
+    /// <summary>The selected row read to assistive technology.</summary>
+    protected abstract string Narrate(T item);
+
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
-    public IncidentList()
+    protected RowList(string accessibleName)
     {
         TabStop = true;
         BackColor = DarkUi.Background;
@@ -478,11 +491,10 @@ internal sealed class IncidentList : ListBox
         FormattingEnabled = true;
         Format += (_, e) =>
         {
-            if (e.ListItem is ServiceMessage incident)
-                e.Value = $"{IncidentPresentation.When(incident.Start)}. {IncidentPresentation.Who(incident)}. {IncidentPresentation.What(incident)}";
+            if (e.ListItem is T item && Describe(item) is var row) e.Value = $"{row.Time}. {row.Name}. {row.Detail}";
         };
         Cursor = Cursors.Hand;
-        AccessibleName = "Incidents";
+        AccessibleName = accessibleName;
         AccessibleRole = AccessibleRole.List;
         // Every visible row is composed off-screen and presented in one blit; the native control keeps items, scrolling, and accessibility.
         SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
@@ -499,21 +511,21 @@ internal sealed class IncidentList : ListBox
         }
     }
 
-    /// <summary>Updates rows without losing the selected incident's identity.</summary>
-    public void SetItems(IEnumerable<ServiceMessage> incidents)
+    /// <summary>Updates rows without losing the selected row's identity; unchanged rows only repaint ages that have ticked over.</summary>
+    public void SetItems(IEnumerable<T> items)
     {
-        ServiceMessage[] next = incidents.ToArray();
-        if (Items.Cast<ServiceMessage>().SequenceEqual(next)) return;
-        ServiceMessage? previous = Selected;
+        T[] next = items.ToArray();
+        if (Items.Cast<T>().SequenceEqual(next)) { RefreshAges(); return; }
+        T? previous = Selected;
         _hoverIndex = -1;
+        _paintedAges.Clear();
         int top = TopIndex;
         BeginUpdate();
         try
         {
             Items.Clear();
             Items.AddRange(next);
-            SelectedIndex = next.Length == 0 ? -1 : previous is null ? 0 : Array.FindIndex(next, i =>
-                i.Start == previous.Start && i.End == previous.End && i.Marked == previous.Marked);
+            SelectedIndex = next.Length == 0 ? -1 : previous is null ? 0 : Array.FindIndex(next, i => SameItem(i, previous));
             if (SelectedIndex < 0 && next.Length > 0) SelectedIndex = 0;
             if (Items.Count > 0) TopIndex = Math.Clamp(top, 0, Math.Max(0, Items.Count - Capacity));
         }
@@ -523,6 +535,14 @@ internal sealed class IncidentList : ListBox
 
     /// <summary>Visible row capacity at the current DPI.</summary>
     private int Capacity => Math.Max(1, Height / Math.Max(1, ItemHeight));
+
+    /// <summary>Repaints only the visible rows whose relative age text changed since they were painted, so ages stay current without redrawing every refresh.</summary>
+    public void RefreshAges()
+    {
+        for (int index = TopIndex; index < Math.Min(Items.Count, TopIndex + Capacity + 1); index++)
+            if (_paintedAges.TryGetValue(index, out string? painted) && painted != Describe((T)Items[index]).Age)
+                Invalidate(RowBounds(index));
+    }
 
     /// <summary>Paints the visible rows and a narrow dark scroll-position marker into one back buffer.</summary>
     protected override void OnPaint(PaintEventArgs e)
@@ -545,17 +565,21 @@ internal sealed class IncidentList : ListBox
         e.Graphics.FillRectangle(brush, Width - Scale(2), top, Scale(1), height);
     }
 
-    /// <summary>Draws one incident's identity, time, and evidence as two measured lines at the top of the row; the remaining height is the gap to the next row, so a heading above sits one line away.</summary>
+    /// <summary>Draws one row as two measured lines at the top of the row: name and time, then detail and age right-aligned under the time,
+    /// so a changing age grows leftward and never moves its unit. The remaining height is the gap to the next row.</summary>
     private void DrawRow(Graphics g, int index, int y, int right)
     {
-        ServiceMessage incident = (ServiceMessage)Items[index];
+        RowText row = Describe((T)Items[index]);
+        _paintedAges[index] = row.Age;
         bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
-        DarkUi.Write(g, IncidentPresentation.Who(incident), Font,
-            new Rectangle(0, y, right - Scale(144), _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
-        DarkUi.Write(g, IncidentPresentation.When(incident.Start), _meta,
-            new Rectangle(right - Scale(128), y, Scale(128), _nameLine), highlighted ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
-        DarkUi.Write(g, $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-            _meta, new Rectangle(0, y + _nameLine, right, _metaLine), highlighted ? DarkUi.Text : DarkUi.Muted);
+        Color meta = highlighted ? DarkUi.Text : DarkUi.Muted;
+        int textRight = right - Scale(RightSlot + RightSlotGap);
+        var slot = new Rectangle(right - Scale(RightSlot), y, Scale(RightSlot), _nameLine);
+        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
+        DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
+        DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta);
+        if (row.Age.Length > 0)
+            DarkUi.Write(g, row.Age, _meta, slot with { Y = y + _nameLine, Height = _metaLine }, DarkUi.Muted, TextFormatFlags.Right);
     }
 
     /// <summary>Row bounds from the fixed row height, without a native round trip per row.</summary>
@@ -600,7 +624,7 @@ internal sealed class IncidentList : ListBox
         Focus();
         SelectedIndex = index;
         Invalidate();
-        OpenIncident?.Invoke((ServiceMessage)Items[index]);
+        Activated?.Invoke((T)Items[index]);
     }
 
     /// <summary>Scrolls without the hidden native scrollbar, honoring system line counts and partial wheel deltas.</summary>
@@ -630,7 +654,7 @@ internal sealed class IncidentList : ListBox
     {
         base.OnKeyDown(e);
         if (Items.Count == 0) return;
-        if (e.KeyCode == Keys.Enter) { if (Selected is { } incident) OpenIncident?.Invoke(incident); e.SuppressKeyPress = true; return; }
+        if (e.KeyCode == Keys.Enter) { if (Selected is { } item) Activated?.Invoke(item); e.SuppressKeyPress = true; return; }
         if (e.KeyCode is not (Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)) return;
         int next = e.KeyCode switch
         {
@@ -642,14 +666,12 @@ internal sealed class IncidentList : ListBox
         Invalidate();
     }
 
-    /// <summary>Exposes the selected diagnosis to assistive technology without visual helper paragraphs.</summary>
+    /// <summary>Exposes the selected row to assistive technology without visual helper paragraphs.</summary>
     protected override void OnSelectedIndexChanged(EventArgs e)
     {
         base.OnSelectedIndexChanged(e);
         Invalidate();
-        AccessibleDescription = Selected is { } incident
-            ? $"{IncidentPresentation.When(incident.Start)}. {IncidentPresentation.Who(incident)}. {IncidentPresentation.Evidence(incident)}. Enter to open."
-            : "No incidents";
+        AccessibleDescription = Selected is { } item ? $"{Narrate(item)}. Enter to open." : $"No {AccessibleName?.ToLowerInvariant()}";
     }
 
     /// <summary>Refreshes the selected-row cue when keyboard focus changes.</summary>
@@ -690,4 +712,27 @@ internal sealed class IncidentList : ListBox
     protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) _meta.Dispose(); }
     /// <summary>Scales custom rows to the monitor DPI.</summary>
     private int Scale(int value) => DarkUi.Scale(value, DeviceDpi);
+}
+
+/// <summary>Incident rows: culprit and start time, then mechanism, duration and how long ago it started.</summary>
+internal sealed class IncidentList : RowList<ServiceMessage>
+{
+    /// <summary>Names the list for assistive technology.</summary>
+    public IncidentList() : base("Incidents") { }
+
+    /// <summary>Raised by clicking a row or pressing Enter.</summary>
+    public event Action<ServiceMessage>? OpenIncident { add => Activated += value; remove => Activated -= value; }
+
+    /// <inheritdoc/>
+    protected override RowText Describe(ServiceMessage incident) => new(
+        IncidentPresentation.Who(incident), IncidentPresentation.When(incident.Start),
+        $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
+        IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+
+    /// <inheritdoc/>
+    protected override bool SameItem(ServiceMessage a, ServiceMessage b) => a.Start == b.Start && a.End == b.End && a.Marked == b.Marked;
+
+    /// <inheritdoc/>
+    protected override string Narrate(ServiceMessage incident) =>
+        $"{IncidentPresentation.When(incident.Start)}. {IncidentPresentation.Who(incident)}. {IncidentPresentation.Evidence(incident)}";
 }

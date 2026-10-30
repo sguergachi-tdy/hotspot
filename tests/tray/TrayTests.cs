@@ -71,6 +71,49 @@ internal static class TrayTests
         Check(ServiceConnection.Parse("{\"type\":\"incident\",\"start\":2,\"end\":1}") is null, "reversed incident windows are rejected");
         Check(ServiceConnection.Parse("{\"type\":\"sample\",\"findings\":null}") is null, "null finding arrays are rejected");
         Check(ServiceConnection.Parse("{\"type\":\"incident\",\"findings\":[null]}") is null, "null findings are rejected");
+        const long Minute = 60_000, Hour = 60 * Minute, Day = 24 * Hour;
+        Check(IncidentPresentation.Age(start, start + 59_000) == "just now" && IncidentPresentation.Age(start, start + 5 * Minute) == "5 min ago" &&
+            IncidentPresentation.Age(start, start + Hour) == "1 hr ago" && IncidentPresentation.Age(start, start + 3 * Hour + 59 * Minute) == "3 hrs ago" &&
+            IncidentPresentation.Age(start, start + Day) == "1 day ago" && IncidentPresentation.Age(start, start + 2 * Day) == "2 days ago" &&
+            IncidentPresentation.Age(start + Minute, start) == "just now",
+            "relative ages use the largest whole unit, singular where it is one, and never go negative under clock skew");
+        Check(IncidentPresentation.Span(Hour + 2 * Minute + 5_000) == "1:02:05" && IncidentPresentation.Span(59 * Minute) == "59:00",
+            "long totals gain an hours field instead of overflowing minutes");
+        Check(IncidentHistoryView.Matches(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }, "unknown cause"),
+            "History search finds a cause by the same name Top causes shows");
+        var ranked = CauseRanking.Rank(
+        [
+            new("often.exe", "CPU pressure", start, 1_000), new("often.exe", "CPU pressure", start + 1, 1_000),
+            new("often.exe", "Memory pressure", start + 2, 1_000), new("rare.exe", "Disk latency", start - Hour, 9_000),
+            new("tie.exe", "CPU pressure", start, 3_000),
+        ]);
+        Check(ranked.Select(c => c.Name).SequenceEqual(["rare.exe", "often.exe", "tie.exe"]) &&
+            ranked[1] is { Count: 3, TotalMs: 3_000, Mechanism: "CPU pressure", LastStart: var last1 } && last1 == start + 2,
+            "causes rank by total disrupted time, then count, with the most frequent mechanism and the latest occurrence");
+        Check(CauseRanking.Sample(new ServiceMessage { Type = "incident", Marked = true, TopCpu = first.TopCpu }) is null &&
+            CauseRanking.Sample(incident) is { Name: "render-worker.exe" },
+            "a capture with nothing measured implicates no cause");
+        string logDirectory = Directory.CreateTempSubdirectory("hotspot-log").FullName;
+        try
+        {
+            string Line(long at, string culprit) => System.Text.Json.JsonSerializer.Serialize(new ServiceMessage
+            {
+                Type = "incident", Start = at, End = at + 1000, Findings = [new FindingRow { Category = "cpu", Culprit = culprit }]
+            }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl.1"), [Line(start - 2 * Day, "old.exe")]);
+            File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl"), [Line(start - Day, "new.exe"), "{not json", "", Line(start, "new.exe")]);
+            Directory.CreateDirectory(Path.Combine(logDirectory, "captures"));
+            var (saved, complete) = IncidentLog.Load(logDirectory);
+            Check(complete && saved.Select(i => IncidentPresentation.Who(i)).SequenceEqual(["old.exe", "new.exe", "new.exe"]),
+                "the saved log reads the rotated file first and skips malformed lines");
+            Check(IncidentLog.FindDirectory([new ServiceMessage { Timeline = Path.Combine(logDirectory, "captures", "t.jsonl") }]) == logDirectory,
+                "the log is found beside a known timeline's captures folder");
+            RunTopCausesChecks(logDirectory, incident, start, screenshots);
+        }
+        finally
+        {
+            Directory.Delete(logDirectory, recursive: true);
+        }
 
         using var chart = new TimelineChart(incident) { Width = 900 };
         Check(chart.SelectedSample is null && chart.TabStop, "chart starts in peaks mode and supports keyboard focus");
@@ -247,15 +290,16 @@ internal static class TrayTests
         CheckDarkWindow(flyout);
         var liveTab = (RadioButton)Get(flyout, "_liveTab")!;
         var historyTab = (RadioButton)Get(flyout, "_historyTab")!;
+        var causesTab = (RadioButton)Get(flyout, "_causesTab")!;
         var capture = (Button)Get(flyout, "_capture")!;
         int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
-        Check(new Control[] { liveTab, historyTab, capture }.All(c => c.Width % navigationGrid == 0) &&
+        Check(new Control[] { liveTab, historyTab, causesTab, capture }.All(c => c.Width % navigationGrid == 0) &&
             liveTab.PointToScreen(Point.Empty).Y == capture.PointToScreen(Point.Empty).Y,
             "navigation and capture use measured grid widths and exactly the same top anchor");
-        Check(liveTab.Checked && !historyTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
-            "Live and History expose mutually exclusive navigation with an accessible selected state");
+        Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
+            "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
-            capture.PointToScreen(Point.Empty).X - historyTab.PointToScreen(new Point(historyTab.Width, 0)).X >= 2 * DarkUi.Grid * flyout.DeviceDpi / 96 &&
+            capture.PointToScreen(Point.Empty).X - causesTab.PointToScreen(new Point(causesTab.Width, 0)).X >= 2 * DarkUi.Grid * flyout.DeviceDpi / 96 &&
             capture.Right == capture.Parent!.ClientSize.Width && capture.FlatAppearance.BorderSize > 0 &&
             liveTab.FlatAppearance.BorderSize == 0 && liveTab.FlatAppearance.CheckedBackColor == DarkUi.Background,
             "Capture now is a separately grouped right-aligned outlined action, not a third tab");
@@ -458,6 +502,54 @@ internal static class TrayTests
         Check(((TimelineChart)Get(missing, "_chart")!).Error == "No timeline saved.", "missing timeline has explicit in-report recovery");
         SaveScreenshot(missing, screenshots, "unavailable-timeline.png");
         missing.Close();
+    }
+
+    /// <summary>Verifies Top causes ranks the saved log merged with replayed incidents, in place, and hands a chosen cause to History.</summary>
+    private static void RunTopCausesChecks(string logDirectory, ServiceMessage incident, long start, string? screenshots)
+    {
+        const int LoadTimeoutMs = 5000;
+        string timeline = Path.Combine(logDirectory, "captures", "t.jsonl");
+        ServiceMessage Live(long at, long end, string culprit) => new()
+        {
+            Type = "incident", Start = at, End = end, Timeline = timeline, Findings = [new FindingRow { Category = "cpu", Culprit = culprit }]
+        };
+        ServiceMessage[] live =
+        [
+            Live(start, start + 1000, "new.exe"), Live(start + 10_000, start + 15_000, "live.exe"),
+            new() { Type = "incident", Start = incident.Start, End = incident.End, Marked = true, Timeline = timeline, Findings = incident.Findings },
+        ];
+        using var host = new FlyoutForm();
+        host.UpdateContent(true, null, live, []);
+        host.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+        IntPtr handle = host.Handle;
+        Rectangle bounds = host.Bounds;
+        int forms = Application.OpenForms.Count;
+        var view = (TopCausesView)Get(host, "_causes")!;
+        ((RadioButton)Get(host, "_causesTab")!).PerformClick();
+        Check(view.Visible && !((IncidentHistoryView)Get(host, "_history")!).Visible && host.Handle == handle && host.Bounds == bounds &&
+            Application.OpenForms.Count == forms, "Top causes changes the same popup content without creating, resizing, or moving a window");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while ((bool)Get(view, "_loading")! && timer.ElapsedMilliseconds < LoadTimeoutMs) Application.DoEvents();
+        var causes = (CauseList)Get(view, "_list")!;
+        var status = (Label)Get(view, "_status")!;
+        string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
+        Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
+            $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
+        int repaints = 0;
+        causes.Invalidated += (_, _) => repaints++;
+        host.UpdateContent(true, null, live, []);
+        Check(repaints == 0, "an unchanged live refresh never repaints the ranking");
+        CheckDarkWindow(host);
+        SaveScreenshot(host, screenshots, "top-causes.png");
+        CheckNoClippedText(host, "Top causes");
+        causes.SelectedIndex = names.ToList().IndexOf("new.exe");
+        Key(causes, Keys.Enter);
+        var history = (IncidentHistoryView)Get(host, "_history")!;
+        var historyList = (IncidentList)Get(history, "_list")!;
+        Check(history.Visible && ((RadioButton)Get(host, "_historyTab")!).Checked && ((TextBox)Get(history, "_search")!).Text == "new.exe" &&
+            historyList.Count == 1 && host.Handle == handle && host.Bounds == bounds,
+            "choosing a cause shows its retained incidents in History, in place");
+        host.Hide();
     }
 
     /// <summary>Exercises the real key handler without adding test-only production entry points.</summary>
@@ -699,12 +791,18 @@ internal static class TrayTests
     private static Form? Viewer(TrayContext tray) => (Form?)Get(tray, "_timeline");
 
     /// <summary>Reads a private instance field.</summary>
-    private static object? Get(object target, string name) =>
-        target.GetType().GetField(name, PrivateInstance)!.GetValue(target);
+    private static object? Get(object target, string name) => Field(target, name).GetValue(target);
 
     /// <summary>Initializes a private field in a fixture that skips external side effects.</summary>
-    private static void Set(object target, string name, object? value) =>
-        target.GetType().GetField(name, PrivateInstance)!.SetValue(target, value);
+    private static void Set(object target, string name, object? value) => Field(target, name).SetValue(target, value);
+
+    /// <summary>Finds a private field on the target's type or the base type that declares it, such as the shared row list.</summary>
+    private static FieldInfo Field(object target, string name)
+    {
+        for (Type? type = target.GetType(); type is not null; type = type.BaseType)
+            if (type.GetField(name, PrivateInstance) is { } field) return field;
+        throw new MissingFieldException(target.GetType().Name, name);
+    }
 
     /// <summary>Invokes a real tray event handler.</summary>
     private static void Invoke(TrayContext tray, string name, params object[] arguments) =>

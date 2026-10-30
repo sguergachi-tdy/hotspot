@@ -40,7 +40,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
 * **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
   next step, last-minute sparklines, and the **Last incident** (click it to open its report). The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
-  it is an action, not a page. **Live / History** are underlined page selectors.
+  it is an action, not a page. **Live / History / Top causes** are underlined page selectors.
   The pin beside Close keeps the popup on top of other windows and open when you click elsewhere,
   including while an incident report is open; the pin fills in accent and the title reads "pinned on top". Click it again to unpin.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
@@ -57,7 +57,13 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.
   **History** switches
-  the same tray popup in place to search the newest 50 incidents, retained across restarts.
+  the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
+  how long ago it happened ("5 min ago", "3 hrs ago") under its time.
+  **Top causes** ranks every culprit across the whole saved incident log (`incidents.jsonl` and its rotated
+  `.1` file in the collector's data folder, re-read in the background each time the tab opens), by total
+  disrupted time, then incident count, then recency. Each row shows the total time, the culprit's most frequent
+  mechanism, its incident count and when it was last seen; captures with nothing measured are not counted.
+  Choosing a cause shows its incidents in History (which holds only the newest 50, so older ones are counted but not listed).
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
   Only opening an incident creates a report window. Click a row or use arrows and Enter;
   Ctrl+F searches. Each window stays cloaked until every control has painted its first frame,

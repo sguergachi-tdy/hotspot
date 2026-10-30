@@ -68,8 +68,9 @@ internal sealed class IncidentHistoryView : UserControl
             : ready ? "" : "Offline / saved incidents available";
     }
 
-    /// <summary>Searches finding names and categories in addition to the stored summary.</summary>
+    /// <summary>Searches the displayed culprit, finding names and categories in addition to the stored summary.</summary>
     internal static bool Matches(ServiceMessage incident, string search) =>
+        IncidentPresentation.Who(incident).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) ||
         incident.Summary.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase) ||
         incident.Findings.Any(f => $"{f.Category} {f.Culprit} {f.Detail}".Contains(search.Trim(), StringComparison.OrdinalIgnoreCase));
 
@@ -90,6 +91,9 @@ internal sealed class IncidentHistoryView : UserControl
 
     /// <summary>Moves keyboard focus into the in-place history search.</summary>
     public void FocusSearch() => _search.Focus();
+
+    /// <summary>Filters history to <paramref name="query"/>, such as a cause chosen in Top causes.</summary>
+    public void Search(string query) => _search.Text = query;
 
     /// <summary>Releases the owned icon font.</summary>
     protected override void Dispose(bool disposing)
