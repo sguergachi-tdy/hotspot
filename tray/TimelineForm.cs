@@ -25,6 +25,21 @@ internal sealed class TimelineForm : DarkWindow
     private readonly ScanIndicator _progress = new() { Dock = DockStyle.Top };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private CancellationTokenSource? _running;
+    private const int TypeFrameMs = 16;
+    /// <summary>Slowest typing, in characters per frame: about 120 per second, readable as typing rather than a paste.</summary>
+    private const int MinCharsPerFrame = 2;
+    /// <summary>Frames in which any backlog is typed out, so a large streamed chunk speeds the typing up instead of falling behind.</summary>
+    private const int CatchUpFrames = 20;
+    private const int CursorBlinkMs = 530;
+    /// <summary>The terminal block cursor at the end of the typed answer.</summary>
+    private const string BlockCursor = "\u2588";
+    private readonly System.Windows.Forms.Timer _typing = new() { Interval = TypeFrameMs };
+    /// <summary>All answer text received so far, with Windows line breaks.</summary>
+    private string _received = "";
+    /// <summary>How much of <see cref="_received"/> has been typed out.</summary>
+    private int _typed;
+    /// <summary>Whether the answer area is open; it opens with the first text and then stays for later investigations.</summary>
+    private bool _expanded;
 
     /// <summary>Raised by the report's history action.</summary>
     public event Action? HistoryRequested;
@@ -55,6 +70,7 @@ internal sealed class TimelineForm : DarkWindow
             SendMessage(_answer.Handle, SetMarginsMessage, LeftAndRightMargins, IntPtr.Zero);
         };
         _progress.Font = _meta;
+        _typing.Tick += (_, _) => TypeFrame();
         _answerPanel.Controls.Add(_answer);
         _answerPanel.Controls.Add(_progress);
         _answerPanel.Controls.Add(_answerHeading);
@@ -84,6 +100,8 @@ internal sealed class TimelineForm : DarkWindow
         _investigateButton.MinimumSize = _investigateButton.Size;
         _investigateButton.Text = StopText;
         if (!_answerPanel.Visible) ShowAnswerPanel();
+        _received = "";
+        _typed = 0;
         _answer.Text = "";
         _answer.ForeColor = DarkUi.Text;
         _progress.Start();
@@ -116,29 +134,83 @@ internal sealed class TimelineForm : DarkWindow
         }
     }
 
-    /// <summary>Grows the window by the answer panel, within the screen, so the graphs keep their height.</summary>
+    /// <summary>Opens the panel with only its heading and progress line; the answer area waits for the first text.</summary>
     private void ShowAnswerPanel()
     {
-        Rectangle area = Screen.FromControl(this).WorkingArea;
         _progress.Padding = new Padding(0, 0, 0, DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
         _progress.Height = DarkUi.LineHeight(_meta, DeviceDpi) + _progress.Padding.Bottom;
-        _answerPanel.Height = _answerPanel.Padding.Vertical + _answerHeading.Height + _progress.Height + AnswerLines * DarkUi.LineHeight(_answer.Font, DeviceDpi);
-        int height = Math.Min(Height + _answerPanel.Height, area.Height);
+        _answer.Visible = false;
+        _answerPanel.Height = _answerPanel.Padding.Vertical + _answerHeading.Height + _progress.Height;
         _answerPanel.Visible = true;
-        SetBounds(Left, Math.Clamp(Top, area.Top, area.Bottom - height), Width, height);
+        Grow(_answerPanel.Height);
     }
 
-    /// <summary>Replaces the answer text with Windows line breaks, keeping the reader's scroll position at the end while it streams.</summary>
+    /// <summary>Grows the window by the answer area, so the graphs keep their height.</summary>
+    private void ExpandAnswer()
+    {
+        _expanded = true;
+        int lines = AnswerLines * DarkUi.LineHeight(_answer.Font, DeviceDpi);
+        _answerPanel.Height += lines;
+        _answer.Visible = true;
+        Grow(lines);
+    }
+
+    /// <summary>Makes the window <paramref name="extra"/> taller, within the screen, in one step.</summary>
+    private void Grow(int extra)
+    {
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        int height = Math.Min(Height + extra, area.Height);
+        SetBounds(Left, Math.Clamp(Top, area.Top, area.Bottom - height), Width, height);
+        PaintNow();
+    }
+
+    /// <summary>Takes the answer so far; text that no longer continues what was typed is retyped from where they differ.</summary>
     private void ShowAnswer(string text)
     {
-        _answer.Text = text.ReplaceLineEndings("\r\n");
-        _progress.SetChars(text.Length);
+        string next = text.ReplaceLineEndings("\r\n");
+        int same = 0;
+        while (same < _typed && same < next.Length && next[same] == _received[same]) same++;
+        _typed = same;
+        _received = next;
+        _progress.SetChars(next.Length);
+        if (next.Length > 0 && !_expanded) ExpandAnswer();
+        // Without animation effects the answer appears as it arrives.
+        if (!SystemInformation.UIEffectsEnabled) _typed = next.Length;
+        _typing.Start();
+        TypeFrame();
+    }
+
+    /// <summary>Types the next characters behind a block cursor, which blinks while Copilot is still working and goes away when done.</summary>
+    private void TypeFrame()
+    {
+        int backlog = _received.Length - _typed;
+        if (backlog > 0)
+        {
+            _typed = Math.Min(_received.Length, _typed + Math.Max(MinCharsPerFrame, backlog / CatchUpFrames));
+            // Never stop between the two characters of a line break.
+            if (_typed < _received.Length && _received[_typed - 1] == '\r') _typed++;
+        }
+        bool typing = _typed < _received.Length;
+        bool blinkOn = !SystemInformation.UIEffectsEnabled || Environment.TickCount64 / CursorBlinkMs % 2 == 0;
+        bool cursor = _expanded && (typing || _running is not null && blinkOn);
+        string view = _received[.._typed] + (cursor ? BlockCursor : "");
+        if (!typing && _running is null) _typing.Stop();
+        string current = _answer.Text;
+        if (current == view) return;
+        int keep = current.EndsWith(BlockCursor, StringComparison.Ordinal) ? current.Length - BlockCursor.Length : current.Length;
+        // Appending only the new characters keeps the box from repainting and rescrolling the whole answer every frame.
+        if (view.StartsWith(current[..keep], StringComparison.Ordinal))
+        {
+            _answer.Select(keep, current.Length - keep);
+            _answer.SelectedText = view[keep..];
+        }
+        else _answer.Text = view;
         int lines = _answer.GetLineFromCharIndex(_answer.TextLength) + 1;
-        _answer.ScrollBars = lines * DarkUi.LineHeight(_answer.Font, DeviceDpi) > _answer.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
+        ScrollBars bars = lines * DarkUi.LineHeight(_answer.Font, DeviceDpi) > _answer.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
+        if (_answer.ScrollBars != bars) _answer.ScrollBars = bars;
         _answer.SelectionStart = _answer.TextLength;
         _answer.ScrollToCaret();
     }
-
     /// <summary>Shows one status line in the given color.</summary>
     private void SetStatus(string text, Color color)
     {
@@ -168,7 +240,7 @@ internal sealed class TimelineForm : DarkWindow
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) _meta.Dispose();
+        if (disposing) { _meta.Dispose(); _typing.Dispose(); }
     }
 
     /// <summary>EM_SETMARGINS with EC_LEFTMARGIN | EC_RIGHTMARGIN: zero inner margins put the answer on the heading's text column.</summary>

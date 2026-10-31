@@ -314,6 +314,8 @@ internal class DarkWindow : Form
         MinimumSize = new Size(384, 256);
         Padding = new Padding(24, 48, 24, 16);
         DoubleBuffered = true;
+        // The perimeter is drawn at the edges, so any resize must repaint it; otherwise growing leaves the old bottom edge as a stray line.
+        ResizeRedraw = true;
         AddTitleAction(DarkUi.CloseIcon, "Close", Close);
         // Derived windows resume only after their content exists, so DPI scaling happens once for the complete grid.
     }

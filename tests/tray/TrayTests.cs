@@ -592,8 +592,14 @@ internal static class TrayTests
         Check(button.Text == "&Stop" && button.Width == width && panel.Visible && viewer.Height > height &&
             Screen.FromControl(viewer).WorkingArea.Contains(viewer.Bounds), "a running investigation offers Stop in place and grows the report within the screen");
         var heading = (Label)Get(viewer, "_answerHeading")!;
-        Check(progress.Phase == ScanPhase.Analyzing && progress.Top == heading.Bottom && answer.Top == progress.Bottom && progress.Height > progress.Padding.Bottom,
-            "the progress line sits between the answer heading and the answer, analyzing until text arrives");
+        Check(progress.Phase == ScanPhase.Analyzing && progress.Top == heading.Bottom && progress.Height > progress.Padding.Bottom && !answer.Visible &&
+            panel.Height == panel.Padding.Vertical + heading.Height + progress.Height,
+            "while analyzing, the panel is only its heading and progress line; the answer area waits for text");
+        (int inkLeft, int inkRight) = InkSpan(progress);
+        int cell = TextRenderer.MeasureText("0", progress.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        Check(inkLeft > cell * 4 && Math.Abs(inkLeft - (progress.Width - 1 - inkRight)) <= cell,
+            $"the compact progress group is centered on its line, not stretched across it ({inkLeft}..{inkRight} of {progress.Width})");
+        int compact = viewer.Height;
         Until(() => MeterGlow(progress) > 0);
         Check(!SystemInformation.UIEffectsEnabled || MeterGlow(progress) > 0, "the scanner head sweeps the meter in the accent color while waiting");
         string readout = (string)progress.GetType().GetMethod("Readout", PrivateInstance)!.Invoke(progress, null)!;
@@ -601,7 +607,11 @@ internal static class TrayTests
         SaveScreenshot(viewer, screenshots, "investigate-analyzing.png");
         Task.Run(() => stream!("Likely cause: CPU")).Wait();
         Until(() => answer.Text.Length > 0);
-        Check(answer.Text == "Likely cause: CPU" && status.Text.StartsWith("Investigating") && answer.ScrollBars == ScrollBars.None, "partial answer text streams into the report without an idle scrollbar");
+        Check(answer.Visible && answer.Top == progress.Bottom && viewer.Height > compact, "the answer area opens only when the first text arrives");
+        Check(!SystemInformation.UIEffectsEnabled || Typed(answer).Length < "Likely cause: CPU".Length && answer.Text.EndsWith('\u2588'),
+            $"the answer types in behind a block cursor instead of appearing at once ({answer.Text})");
+        Until(() => Typed(answer) == "Likely cause: CPU");
+        Check(Typed(answer) == "Likely cause: CPU" && status.Text.StartsWith("Investigating") && answer.ScrollBars == ScrollBars.None, "partial answer text streams into the report without an idle scrollbar");
         Check(progress.Phase == ScanPhase.Writing, "the first streamed text moves the progress line to writing");
         CheckNoClippedText(viewer, "Investigating");
         SaveScreenshot(viewer, screenshots, "investigate-running.png");
@@ -611,8 +621,9 @@ internal static class TrayTests
         const string Final = "Likely cause: CPU pressure.\nEvidence: cpu 95% at t+5.\nNext steps: close the busy app.";
         gate.SetResult(Final);
         Until(() => status.Text.StartsWith("Suggested"));
+        Until(() => answer.Text == Final.ReplaceLineEndings("\r\n"));
         Check(answer.Text == Final.ReplaceLineEndings("\r\n") && status.ForeColor == DarkUi.Muted && button.Text == "&Investigate" && answer.ScrollBars == ScrollBars.None,
-            "the final answer replaces the stream and is labelled as a suggestion to verify");
+            "the final answer replaces the stream, finishes typing without a cursor, and is labelled as a suggestion to verify");
         Check(progress.Phase == ScanPhase.Done && !progress.Running && progress.Visible, "a finished investigation keeps its progress line, marked done");
         CheckNoClippedText(viewer, "Investigated");
         SaveScreenshot(viewer, screenshots, "investigate-answer.png");
@@ -633,6 +644,22 @@ internal static class TrayTests
         viewer.Close();
         Check(token.IsCancellationRequested, "closing the report cancels its investigation");
     }
+    /// <summary>Answer text typed so far, without the block cursor.</summary>
+    private static string Typed(TextBox answer) => answer.Text.TrimEnd('\u2588');
+
+    /// <summary>Leftmost and rightmost columns of a control that differ from its background.</summary>
+    private static (int Left, int Right) InkSpan(Control control)
+    {
+        using var bitmap = new Bitmap(control.Width, control.Height);
+        control.DrawToBitmap(bitmap, control.ClientRectangle);
+        int left = int.MaxValue, right = -1;
+        Color back = bitmap.GetPixel(0, 0);
+        for (int x = 0; x < bitmap.Width; x++)
+            for (int y = 0; y < bitmap.Height; y++)
+                if (bitmap.GetPixel(x, y).ToArgb() != back.ToArgb()) { left = Math.Min(left, x); right = Math.Max(right, x); }
+        return (left, right);
+    }
+
     /// <summary>Counts meter pixels lit toward the accent color: amber, clearly brighter in red than blue.</summary>
     private static int MeterGlow(Control control)
     {

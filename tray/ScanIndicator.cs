@@ -7,8 +7,8 @@ namespace Hotspot.Tray;
 internal enum ScanPhase { Analyzing, Writing, Done, Stopped, Fault }
 
 /// <summary>
-/// One line of investigation progress in the style of an instrument panel: a fixed stage label, a row of meter cells
-/// swept by an amber scanner head with a fading trail, and a fixed-width elapsed time and character count.
+/// One line of investigation progress in the style of an instrument panel: a fixed stage label, a short fixed row of meter cells
+/// swept by an amber scanner head with a fading trail, and a fixed-width elapsed time and character count, centered as one group.
 /// Every slot is reserved at its widest, so nothing on the line moves while it runs; it animates only while running.
 /// </summary>
 internal sealed class ScanIndicator : Control
@@ -18,6 +18,8 @@ internal sealed class ScanIndicator : Control
     private const int SweepMs = 1600;
     /// <summary>Logical size of one meter cell and the gap between cells.</summary>
     private const int CellWidth = 4, CellHeight = 10, CellGap = 2;
+    /// <summary>Meter length; a compact gauge reads as an instrument, a full-width bar as a page loader.</summary>
+    private const int MeterCells = 24;
     /// <summary>Cells behind the head that are still warm.</summary>
     private const float TrailCells = 5;
     /// <summary>How much a finished meter keeps of the head color: lit enough to read as complete, dim enough not to compete with the answer.</summary>
@@ -99,22 +101,27 @@ internal sealed class ScanIndicator : Control
     {
         Graphics g = e.Graphics;
         g.Clear(BackColor);
-        int cell = Measure(g, "0");
-        int labelWidth = Measure(g, Label(ScanPhase.Analyzing)) + SlotGapChars * cell;
+        int gap = SlotGapChars * Measure(g, "0");
+        int labelWidth = Measure(g, Label(ScanPhase.Analyzing));
         int readoutWidth = Measure(g, WidestReadout);
+        int meterWidth = MeterCells * (Px(CellWidth) + Px(CellGap)) - Px(CellGap);
+        int left = Math.Max(0, (Width - (labelWidth + meterWidth + readoutWidth + 2 * gap)) / 2);
         // Bottom padding is space below the line, not part of it.
         var line = new Rectangle(0, 0, Width, Height - Padding.Bottom);
-        DarkUi.Write(g, Label(Phase), Font, line with { Width = labelWidth }, Phase == ScanPhase.Fault ? DarkUi.Danger : DarkUi.Text);
-        DarkUi.Write(g, Readout(), Font, line with { X = Width - readoutWidth, Width = readoutWidth }, DarkUi.Muted, TextFormatFlags.Right);
-        DrawMeter(g, Rectangle.FromLTRB(labelWidth, 0, Width - readoutWidth - SlotGapChars * cell, line.Bottom));
+        DarkUi.Write(g, Label(Phase), Font, line with { X = left, Width = labelWidth }, Phase == ScanPhase.Fault ? DarkUi.Danger : DarkUi.Text);
+        int meterLeft = left + labelWidth + gap;
+        DrawMeter(g, new Rectangle(meterLeft, 0, meterWidth, line.Height));
+        DarkUi.Write(g, Readout(), Font, line with { X = meterLeft + meterWidth + gap, Width = readoutWidth }, DarkUi.Muted, TextFormatFlags.Right);
     }
+
+    /// <summary>Converts logical pixels at this control's DPI.</summary>
+    private int Px(int logical) => DarkUi.Scale(logical, DeviceDpi);
 
     /// <summary>Fills <paramref name="area"/> with meter cells: a scanner head and trail while running, an even glow when done.</summary>
     private void DrawMeter(Graphics g, Rectangle area)
     {
-        int width = DarkUi.Scale(CellWidth, DeviceDpi), height = DarkUi.Scale(CellHeight, DeviceDpi), gap = DarkUi.Scale(CellGap, DeviceDpi);
-        int count = (area.Width + gap) / (width + gap);
-        if (count <= 0) return;
+        int width = Px(CellWidth), height = Px(CellHeight), gap = Px(CellGap);
+        const int count = MeterCells;
         int top = area.Top + (area.Height - height) / 2;
         // Cosine-eased ping-pong: the head lingers at each end like a mechanical carriage reversing.
         double turn = 2 * Math.PI * (_clock.ElapsedMilliseconds % SweepMs) / SweepMs;
