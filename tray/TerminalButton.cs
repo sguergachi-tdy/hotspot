@@ -5,7 +5,7 @@ namespace Hotspot.Tray;
 
 /// <summary>
 /// A shell-style command, drawn as <c>[ word ]</c> with no box: muted at rest and red only on hover, keyboard focus, or while armed.
-/// Hover eases in over a few frames: the brackets open by one character from a right-anchored <c>]</c>, the word warms to red, and registration marks draw in at the corners.
+/// Hover eases in over a few frames: the brackets open outward by one character around the centered word, the word warms to red, and registration marks draw in at the corners.
 /// The control's width is reserved for its widest word and fully open brackets, so nothing beside it ever moves.
 /// </summary>
 internal sealed class TerminalButton : Button, DarkUi.IPointerState
@@ -107,18 +107,17 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
         Graphics g = e.Graphics;
         g.Clear(Pressed && Hover ? DarkUi.Surface : BackColor);
         float p = _progress;
-        Color color = Lerp(ForeColor, DarkUi.Danger, p);
+        Color color = DarkUi.Lerp(ForeColor, DarkUi.Danger, p);
         int cell = CharWidth();
         string word = Text.Replace("&", "");
         int wordWidth = TextRenderer.MeasureText(g, word, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
         int open = (int)MathF.Round(cell * (1 + p));
-        // The closing bracket is anchored to the right edge so the command lines up with the text column beside it.
-        int close = Width - cell;
-        int left = close - open - wordWidth;
+        // The word stays centered in the reserved box; both brackets open outward by the same amount, so the frame stays symmetric.
+        int left = (Width - wordWidth) / 2;
         var line = new Rectangle(0, 0, Width, Height);
         DrawAt(g, word, left, line, color);
         DrawAt(g, "[", left - open - cell, line, color);
-        DrawAt(g, "]", close, line, color);
+        DrawAt(g, "]", left + wordWidth + open, line, color);
         int mark = (int)MathF.Round(DarkUi.Scale(MarkLength, DeviceDpi) * p);
         if (mark <= 0) return;
         using var pen = new Pen(Color.FromArgb((int)(255 * p), DarkUi.Danger));
@@ -135,10 +134,6 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
 
     /// <summary>One monospaced character cell, the unit the brackets open by.</summary>
     private int CharWidth() => TextRenderer.MeasureText("0", Font, Size.Empty, TextFormatFlags.NoPadding).Width;
-
-    /// <summary>Linear blend from <paramref name="a"/> to <paramref name="b"/>.</summary>
-    private static Color Lerp(Color a, Color b, float t) => Color.FromArgb(
-        (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
 
     /// <summary>Stops the frame timer with the control.</summary>
     protected override void Dispose(bool disposing)

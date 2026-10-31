@@ -60,13 +60,15 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   **`[ kill ]`** sits at the right of the suspect's name when the live diagnosis blames one specific user
   process (never "system", "Process not identified", a driver, the Windows System process, or Hotspot itself).
   It is muted at rest; on hover or keyboard focus it eases in over 140 ms (brackets open, text turns red,
-  corner marks draw in), or jumps straight there when Windows animations are off. The first click arms it:
+  corner marks draw in) around the centered word, or jumps straight there when Windows animations are off. The first click arms it:
   the button reads `[ confirm ]` and the next-step line becomes the prompt `$ kill -9 PID name`, with the
   evidence in its tooltip and accessible description. A second click within five seconds ends that process;
   Esc, the timeout, hiding the popup or a changed suspect disarm it. The kill targets the PID and checks its
   creation time and image name first, so a reused PID is refused, and critical, protected, elevated or other
   users' processes are refused (the tray runs without admin). The result prints in place — `killed PID name`,
-  or `kill: reason` in red — and every attempt is logged to `tray.log`. Incident reports never offer kill.
+  or `kill: reason` in red — and every attempt is logged to `tray.log`. **Last incident** offers the same
+  `[ kill ]` on its heading line while that incident's suspect (same PID, creation time and image) is still
+  running; its prompt and result replace the heading. Incident reports never offer kill.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
   how long ago it happened ("5 min ago", "3 hrs ago") under its time.
@@ -98,7 +100,10 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
   ranked findings, peaks, and one line per saved second (system signals plus the top processes and
   drivers). The session has no tools, so the model cannot read files, run commands, or change the
-  machine. The answer streams into a panel under the graphs as "Likely cause / Evidence / Next steps";
+  machine. A progress line under the answer heading shows the stage (ANALYZING until text arrives, then
+  WRITING, and finally DONE, STOPPED or FAULT), an amber scanner sweeping a row of meter cells, and a
+  fixed-width elapsed time and character count; with Windows animations off only the clock moves.
+  The answer streams into a panel under the graphs as "Likely cause / Evidence / Next steps";
   it is a suggestion to verify, not a diagnosis. Max reasoning can take a few minutes; the button
   becomes **Stop** while it runs, and closing the report cancels it. Errors (for example, not signed in
   to Copilot) show in red on the status line and in `tray.log`. You must be signed in to GitHub Copilot.

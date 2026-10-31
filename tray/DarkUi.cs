@@ -199,6 +199,10 @@ internal static class DarkUi
             foreach (char glyph in Text) g.DrawString(glyph.ToString(), Font, brush, ClientRectangle, format);
         }
     }
+    /// <summary>Linear blend from <paramref name="a"/> to <paramref name="b"/>.</summary>
+    public static Color Lerp(Color a, Color b, float t) => Color.FromArgb(
+        (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
     /// <summary>Paints consistent single-line text with explicit ellipsis, never leaking outside its bounds.</summary>
     public static void Write(Graphics g, string text, Font font, Rectangle bounds, Color color,
         TextFormatFlags alignment = TextFormatFlags.Left) =>

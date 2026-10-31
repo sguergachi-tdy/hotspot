@@ -581,6 +581,7 @@ internal static class TrayTests
         var panel = (Panel)Get(viewer, "_answerPanel")!;
         var answer = (TextBox)Get(viewer, "_answer")!;
         var status = (Label)Get(viewer, "_status")!;
+        var progress = (ScanIndicator)Get(viewer, "_progress")!;
         int height = viewer.Height, width = button.Width;
         Check(!panel.Visible && button.AccessibleDescription!.Contains(CopilotInvestigator.DisplayName), "Investigate names its model and keeps the report unchanged until used");
 
@@ -590,9 +591,18 @@ internal static class TrayTests
             "the prompt carries the ranked findings and one digest line per saved second");
         Check(button.Text == "&Stop" && button.Width == width && panel.Visible && viewer.Height > height &&
             Screen.FromControl(viewer).WorkingArea.Contains(viewer.Bounds), "a running investigation offers Stop in place and grows the report within the screen");
+        var heading = (Label)Get(viewer, "_answerHeading")!;
+        Check(progress.Phase == ScanPhase.Analyzing && progress.Top == heading.Bottom && answer.Top == progress.Bottom && progress.Height > progress.Padding.Bottom,
+            "the progress line sits between the answer heading and the answer, analyzing until text arrives");
+        Until(() => MeterGlow(progress) > 0);
+        Check(!SystemInformation.UIEffectsEnabled || MeterGlow(progress) > 0, "the scanner head sweeps the meter in the accent color while waiting");
+        string readout = (string)progress.GetType().GetMethod("Readout", PrivateInstance)!.Invoke(progress, null)!;
+        Check(readout.Length == "00:00 000.0k".Length && readout.StartsWith("00:0"), $"the readout is fixed-width, so the line never shifts ({readout})");
+        SaveScreenshot(viewer, screenshots, "investigate-analyzing.png");
         Task.Run(() => stream!("Likely cause: CPU")).Wait();
         Until(() => answer.Text.Length > 0);
         Check(answer.Text == "Likely cause: CPU" && status.Text.StartsWith("Investigating") && answer.ScrollBars == ScrollBars.None, "partial answer text streams into the report without an idle scrollbar");
+        Check(progress.Phase == ScanPhase.Writing, "the first streamed text moves the progress line to writing");
         CheckNoClippedText(viewer, "Investigating");
         SaveScreenshot(viewer, screenshots, "investigate-running.png");
         Task.Run(() => stream!(string.Join("\n", Enumerable.Repeat("Evidence: line", 20)))).Wait();
@@ -603,6 +613,7 @@ internal static class TrayTests
         Until(() => status.Text.StartsWith("Suggested"));
         Check(answer.Text == Final.ReplaceLineEndings("\r\n") && status.ForeColor == DarkUi.Muted && button.Text == "&Investigate" && answer.ScrollBars == ScrollBars.None,
             "the final answer replaces the stream and is labelled as a suggestion to verify");
+        Check(progress.Phase == ScanPhase.Done && !progress.Running && progress.Visible, "a finished investigation keeps its progress line, marked done");
         CheckNoClippedText(viewer, "Investigated");
         SaveScreenshot(viewer, screenshots, "investigate-answer.png");
 
@@ -611,15 +622,29 @@ internal static class TrayTests
         Check(viewer.Height == grown && answer.Text.Length == 0, "a second investigation reuses the open answer panel");
         Click(button);
         Until(() => status.Text == "Investigation stopped");
-        Check(token.IsCancellationRequested && button.Text == "&Investigate", "Stop cancels the running investigation");
+        Check(token.IsCancellationRequested && button.Text == "&Investigate" && progress.Phase == ScanPhase.Stopped, "Stop cancels the running investigation");
         Click(button);
         gate.SetException(new InvalidOperationException("Not signed in to Copilot\nrun copilot login"));
         Until(() => status.Text.StartsWith("investigate:"));
-        Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger, "a failure shows its first line in the status color for errors");
+        Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
+            "a failure shows its first line in the status color for errors");
+        SaveScreenshot(viewer, screenshots, "investigate-fault.png");
         Click(button);
         viewer.Close();
         Check(token.IsCancellationRequested, "closing the report cancels its investigation");
     }
+    /// <summary>Counts meter pixels lit toward the accent color: amber, clearly brighter in red than blue.</summary>
+    private static int MeterGlow(Control control)
+    {
+        using var bitmap = new Bitmap(control.Width, control.Height);
+        control.DrawToBitmap(bitmap, control.ClientRectangle);
+        int lit = 0;
+        for (int x = 0; x < bitmap.Width; x++)
+            for (int y = 0; y < bitmap.Height; y++)
+                if (bitmap.GetPixel(x, y) is { R: > 120 } c && c.R - c.B > 60 && c.G > 90) lit++;
+        return lit;
+    }
+
     /// <summary>Verifies Top causes ranks the saved log merged with replayed incidents, in place, and hands a chosen cause to History.</summary>
     private static void RunTopCausesChecks(string logDirectory, ServiceMessage incident, long start, string? screenshots)
     {
@@ -720,7 +745,8 @@ internal static class TrayTests
             flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             Application.DoEvents();
             var view = (DiagnosisView)Get(flyout, "_diagnosis")!;
-            var kill = (TerminalButton)Get(view, "_kill")!;
+            var command = (KillCommand)Get(view, "_kill")!;
+            TerminalButton kill = command.Button;
             var who = (Label)Get(view, "_who")!;
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
@@ -730,10 +756,12 @@ internal static class TrayTests
                 who.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
                 "kill sits on the suspect's line, flush with the right content edge, one item gap after the name");
             Check(!HasDanger(kill), "at rest the kill command shows no red");
+            Check(InkCentered(kill), "at rest the word and brackets are centered in the command's box");
             SaveScreenshot(flyout, screenshots, "kill-rest.png");
             Mouse(kill, "OnMouseEnter", Point.Empty);
             Pump(SettleMs);
             Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill), "hover eases the command fully into its red, open-bracket state");
+            Check(InkCentered(kill), "hover opens both brackets evenly, keeping the word centered");
             SaveScreenshot(flyout, screenshots, "kill-hover.png");
             Mouse(kill, "OnMouseLeave", Point.Empty);
             Pump(SettleMs);
@@ -748,7 +776,7 @@ internal static class TrayTests
             Key(kill, Keys.Escape);
             Check(!kill.Armed && kill.Text == "kill" && next.Text == rest && !victim.HasExited, "Esc cancels an armed kill");
             kill.PerformClick();
-            Get(view, "_confirmTimer")!.GetType().GetMethod("OnTick", PrivateInstance)!.Invoke(Get(view, "_confirmTimer"), [EventArgs.Empty]);
+            Get(command, "_confirmTimer")!.GetType().GetMethod("OnTick", PrivateInstance)!.Invoke(Get(command, "_confirmTimer"), [EventArgs.Empty]);
             Check(!kill.Armed && next.Text == rest && !victim.HasExited, "an unconfirmed kill disarms when its window times out");
             kill.PerformClick();
             flyout.UpdateContent(true, Live(Suspect(victim.Id + 4, created)), [], []);
@@ -758,21 +786,21 @@ internal static class TrayTests
             using (var report = new DiagnosisView())
             {
                 report.ShowDiagnosis(Live(Suspect(victim.Id, created)));
-                Check(!((Control)Get(report, "_kill")!).Visible, "a historical diagnosis never offers to kill");
+                Check(!((KillCommand)Get(report, "_kill")!).Button.Visible, "a historical diagnosis never offers to kill");
             }
 
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
             kill.PerformClick();
             ConfirmKill(kill);
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            while (Get(view, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
             Check(victim.WaitForExit(KillTimeoutMs) && next.Text == $"killed {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text,
                 "confirming ends exactly that process and prints the result");
             SaveScreenshot(flyout, screenshots, "kill-done.png");
             kill.PerformClick();
             ConfirmKill(kill);
             timer.Restart();
-            while (Get(view, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
             Check(next.Text == "kill: no such process (already exited)" && next.ForeColor == DarkUi.Danger, "a failed kill prints its reason in red, never silently");
             SaveScreenshot(flyout, screenshots, "kill-failed.png");
             CheckNoClippedText(flyout, "kill failed");
@@ -782,11 +810,25 @@ internal static class TrayTests
         {
             if (!victim.HasExited) victim.Kill();
         }
+        RunRecentKillChecks(screenshots);
 
         static void Pump(int ms)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(5); }
+        }
+
+        // Ink in the middle band, clear of the corner marks, must leave equal margins on both sides.
+        static bool InkCentered(Control control)
+        {
+            using var bitmap = new Bitmap(control.Width, control.Height);
+            control.DrawToBitmap(bitmap, control.ClientRectangle);
+            Color rest = bitmap.GetPixel(control.Width / 2, 0);
+            int left = int.MaxValue, right = -1;
+            for (int x = 0; x < bitmap.Width; x++)
+                for (int y = bitmap.Height / 4; y < bitmap.Height * 3 / 4; y++)
+                    if (bitmap.GetPixel(x, y) != rest) { left = Math.Min(left, x); right = Math.Max(right, x); }
+            return right >= 0 && Math.Abs(left - (bitmap.Width - 1 - right)) <= 1;
         }
 
         static bool HasDanger(Control control)
@@ -797,6 +839,62 @@ internal static class TrayTests
                 for (int y = 0; y < bitmap.Height; y++)
                     if (bitmap.GetPixel(x, y) is { R: > 180, G: < 130, B: < 130 }) return true;
             return false;
+        }
+    }
+
+    /// <summary>Verifies Last incident offers to kill its suspect only while that exact instance runs, from the heading line, and really ends it.</summary>
+    private static void RunRecentKillChecks(string? screenshots)
+    {
+        const int KillTimeoutMs = 5000;
+        using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
+        {
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        try
+        {
+            long created = victim.StartTime.ToFileTimeUtc();
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            ServiceMessage Incident(long instance) => new()
+            {
+                Type = "incident", Start = now - 8000, End = now - 3000, Summary = "cpu",
+                Findings = [new FindingRow { Category = "cpu", Culprit = "ping.exe", Severity = "bad", Pid = victim.Id, Created = instance, Detail = "CPU  88%" }]
+            };
+            var sample = new ServiceMessage { Type = "sample", Time = now, Health = "good" };
+            using var flyout = new FlyoutForm { TopMost = true };
+            flyout.UpdateContent(true, sample, [Incident(created + 1)], []);
+            flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            Application.DoEvents();
+            var command = (KillCommand)Get(flyout, "_recentKill")!;
+            TerminalButton kill = command.Button;
+            var heading = (Label)Get(flyout, "_recentHeading")!;
+            Check(!kill.Visible && heading.Text == "Last incident", "a last incident whose PID now belongs to another instance offers no kill");
+            flyout.UpdateContent(true, sample, [Incident(created)], []);
+            Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
+            Check(kill.Right == heading.ClientSize.Width && kill.Top == heading.Padding.Top && kill.Height == heading.Height - heading.Padding.Vertical,
+                "the kill sits on the heading's text line, flush with the right content edge");
+            SaveScreenshot(flyout, screenshots, "recent-kill.png");
+            CheckNoClippedText(flyout, "recent kill");
+            kill.PerformClick();
+            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
+                "the first activation prints the exact command in place of the heading");
+            SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
+            flyout.Hide();
+            Check(!kill.Armed && heading.Text == "Last incident", "hiding the popup cancels an armed kill");
+            flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            kill.PerformClick();
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            kill.PerformClick();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            Check(victim.WaitForExit(KillTimeoutMs) && heading.Text == $"killed {victim.Id} ping.exe", "confirming ends the last incident's suspect and prints the result");
+            flyout.UpdateContent(true, sample, [Incident(created)], []);
+            Check(!kill.Visible && heading.Text == $"killed {victim.Id} ping.exe", "an exited suspect is no longer offered while its result stays readable");
+            SaveScreenshot(flyout, screenshots, "recent-kill-done.png");
+            flyout.Hide();
+        }
+        finally
+        {
+            if (!victim.HasExited) victim.Kill();
         }
     }
 

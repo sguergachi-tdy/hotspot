@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.Globalization;
+
+namespace Hotspot.Tray;
+
+/// <summary>The stages of an investigation, as the progress line names them.</summary>
+internal enum ScanPhase { Analyzing, Writing, Done, Stopped, Fault }
+
+/// <summary>
+/// One line of investigation progress in the style of an instrument panel: a fixed stage label, a row of meter cells
+/// swept by an amber scanner head with a fading trail, and a fixed-width elapsed time and character count.
+/// Every slot is reserved at its widest, so nothing on the line moves while it runs; it animates only while running.
+/// </summary>
+internal sealed class ScanIndicator : Control
+{
+    private const int FrameMs = 33;
+    /// <summary>One full sweep there and back; slow enough to read as working, not alarm.</summary>
+    private const int SweepMs = 1600;
+    /// <summary>Logical size of one meter cell and the gap between cells.</summary>
+    private const int CellWidth = 4, CellHeight = 10, CellGap = 2;
+    /// <summary>Cells behind the head that are still warm.</summary>
+    private const float TrailCells = 5;
+    /// <summary>How much a finished meter keeps of the head color: lit enough to read as complete, dim enough not to compete with the answer.</summary>
+    private const float SettledGlow = 0.4f;
+    private const int SecondsPerMinute = 60;
+    private const double CharsPerK = 1000;
+    /// <summary>Character cells between the label, the meter and the readout.</summary>
+    private const int SlotGapChars = 2;
+    /// <summary>The widest readout the slot reserves; elapsed and characters are padded to it.</summary>
+    private const string WidestReadout = "00:00 000.0k";
+    private readonly System.Windows.Forms.Timer _frames = new() { Interval = FrameMs };
+    private readonly Stopwatch _clock = new();
+    private int _chars;
+
+    /// <summary>The current stage.</summary>
+    public ScanPhase Phase { get; private set; } = ScanPhase.Done;
+
+    /// <summary>Whether the investigation is still running.</summary>
+    public bool Running => Phase is ScanPhase.Analyzing or ScanPhase.Writing;
+
+    /// <summary>Paints off-screen and exposes itself as a progress bar.</summary>
+    public ScanIndicator()
+    {
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = DarkUi.Background;
+        AccessibleRole = AccessibleRole.ProgressBar;
+        AccessibleName = "Copilot progress";
+        _frames.Tick += (_, _) => DarkUi.Repaint(this);
+    }
+
+    /// <summary>Starts a new run from zero.</summary>
+    public void Start()
+    {
+        _chars = 0;
+        _clock.Restart();
+        SetPhase(ScanPhase.Analyzing);
+        // Without animation effects the meter rests and only the clock ticks.
+        _frames.Interval = SystemInformation.UIEffectsEnabled ? FrameMs : (int)TimeSpan.FromSeconds(1).TotalMilliseconds;
+        _frames.Start();
+    }
+
+    /// <summary>Records how much of the answer has arrived; the first text moves the stage to writing.</summary>
+    public void SetChars(int chars)
+    {
+        if (!Running) return;
+        _chars = chars;
+        if (chars > 0 && Phase == ScanPhase.Analyzing) SetPhase(ScanPhase.Writing);
+    }
+
+    /// <summary>Stops the clock and the sweep and shows how the run ended.</summary>
+    public void Finish(ScanPhase phase)
+    {
+        _clock.Stop();
+        _frames.Stop();
+        SetPhase(phase);
+    }
+
+    /// <summary>Changes the stage and its accessible description.</summary>
+    private void SetPhase(ScanPhase phase)
+    {
+        Phase = phase;
+        AccessibleDescription = Label(phase);
+        Invalidate();
+    }
+
+    /// <summary>The stage as the instrument label prints it.</summary>
+    private static string Label(ScanPhase phase) => phase.ToString().ToUpperInvariant();
+
+    /// <summary>The elapsed time and received characters, always <see cref="WidestReadout"/> wide.</summary>
+    private string Readout()
+    {
+        int seconds = (int)_clock.Elapsed.TotalSeconds;
+        string chars = (_chars / CharsPerK).ToString("0.0", CultureInfo.InvariantCulture) + "k";
+        return string.Create(CultureInfo.InvariantCulture, $"{seconds / SecondsPerMinute:00}:{seconds % SecondsPerMinute:00} {chars,6}");
+    }
+
+    /// <summary>Draws the label slot, the meter cells, and the readout slot on one line.</summary>
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(BackColor);
+        int cell = Measure(g, "0");
+        int labelWidth = Measure(g, Label(ScanPhase.Analyzing)) + SlotGapChars * cell;
+        int readoutWidth = Measure(g, WidestReadout);
+        // Bottom padding is space below the line, not part of it.
+        var line = new Rectangle(0, 0, Width, Height - Padding.Bottom);
+        DarkUi.Write(g, Label(Phase), Font, line with { Width = labelWidth }, Phase == ScanPhase.Fault ? DarkUi.Danger : DarkUi.Text);
+        DarkUi.Write(g, Readout(), Font, line with { X = Width - readoutWidth, Width = readoutWidth }, DarkUi.Muted, TextFormatFlags.Right);
+        DrawMeter(g, Rectangle.FromLTRB(labelWidth, 0, Width - readoutWidth - SlotGapChars * cell, line.Bottom));
+    }
+
+    /// <summary>Fills <paramref name="area"/> with meter cells: a scanner head and trail while running, an even glow when done.</summary>
+    private void DrawMeter(Graphics g, Rectangle area)
+    {
+        int width = DarkUi.Scale(CellWidth, DeviceDpi), height = DarkUi.Scale(CellHeight, DeviceDpi), gap = DarkUi.Scale(CellGap, DeviceDpi);
+        int count = (area.Width + gap) / (width + gap);
+        if (count <= 0) return;
+        int top = area.Top + (area.Height - height) / 2;
+        // Cosine-eased ping-pong: the head lingers at each end like a mechanical carriage reversing.
+        double turn = 2 * Math.PI * (_clock.ElapsedMilliseconds % SweepMs) / SweepMs;
+        float head = (float)((1 - Math.Cos(turn)) / 2 * (count - 1));
+        int direction = Math.Sin(turn) >= 0 ? 1 : -1;
+        bool sweeping = Running && SystemInformation.UIEffectsEnabled;
+        using var brush = new SolidBrush(DarkUi.Border);
+        for (int i = 0; i < count; i++)
+        {
+            brush.Color = Phase switch
+            {
+                ScanPhase.Done => DarkUi.Lerp(DarkUi.Border, DarkUi.Accent, SettledGlow),
+                ScanPhase.Fault => DarkUi.Lerp(DarkUi.Border, DarkUi.Danger, SettledGlow),
+                _ when sweeping => DarkUi.Lerp(DarkUi.Border, DarkUi.Accent, Glow((head - i) * direction)),
+                _ => DarkUi.Border
+            };
+            g.FillRectangle(brush, area.Left + i * (width + gap), top, width, height);
+        }
+    }
+
+    /// <summary>How lit a cell is at <paramref name="behind"/> cells behind the head: full at the head, fading over the trail, dark ahead of it.</summary>
+    private static float Glow(float behind)
+    {
+        if (behind < -0.5f) return 0;
+        float t = Math.Clamp(1 - Math.Max(0, behind) / TrailCells, 0, 1);
+        return t * t;
+    }
+
+    /// <summary>The width of <paramref name="text"/> in this font, without padding.</summary>
+    private int Measure(Graphics g, string text) => TextRenderer.MeasureText(g, text, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+
+    /// <summary>Stops the frame timer with the control.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _frames.Dispose();
+        base.Dispose(disposing);
+    }
+}

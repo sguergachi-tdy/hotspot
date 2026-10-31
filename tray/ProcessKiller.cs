@@ -36,6 +36,15 @@ internal static class ProcessKiller
         && finding.Pid != Environment.ProcessId
         && !IsHotspot(finding.Culprit);
 
+    /// <summary>Whether the finding's exact process instance (PID, creation time and image) is still running; never throws.</summary>
+    public static bool IsRunning(FindingRow finding)
+    {
+        using SafeProcessHandle handle = Native.OpenProcess(ProcessQueryLimitedInformation, false, (uint)finding.Pid);
+        return !handle.IsInvalid
+            && Native.GetProcessTimes(handle, out long created, out _, out _, out _) && created == finding.Created
+            && Native.GetExitCodeProcess(handle, out uint code) && code == StillActive
+            && string.Equals(ImageName(handle), finding.Culprit, StringComparison.OrdinalIgnoreCase);
+    }
     /// <summary>Ends the finding's exact process instance and waits briefly for it to exit; never throws.</summary>
     public static KillResult Kill(FindingRow finding)
     {

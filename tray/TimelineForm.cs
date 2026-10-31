@@ -21,6 +21,9 @@ internal sealed class TimelineForm : DarkWindow
         Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
         BackColor = DarkUi.Background, ForeColor = DarkUi.Text, AccessibleName = "Copilot answer"
     };
+    /// <summary>Stage, sweep and elapsed time of the investigation, on its own line under the answer heading.</summary>
+    private readonly ScanIndicator _progress = new() { Dock = DockStyle.Top };
+    private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private CancellationTokenSource? _running;
 
     /// <summary>Raised by the report's history action.</summary>
@@ -51,7 +54,9 @@ internal sealed class TimelineForm : DarkWindow
             SetWindowTheme(_answer.Handle, "DarkMode_Explorer", null);
             SendMessage(_answer.Handle, SetMarginsMessage, LeftAndRightMargins, IntPtr.Zero);
         };
+        _progress.Font = _meta;
         _answerPanel.Controls.Add(_answer);
+        _answerPanel.Controls.Add(_progress);
         _answerPanel.Controls.Add(_answerHeading);
         Controls.Add(_chart);
         Controls.Add(_answerPanel);
@@ -81,23 +86,27 @@ internal sealed class TimelineForm : DarkWindow
         if (!_answerPanel.Visible) ShowAnswerPanel();
         _answer.Text = "";
         _answer.ForeColor = DarkUi.Text;
+        _progress.Start();
         SetStatus($"Investigating with {CopilotInvestigator.DisplayName}: this can take a few minutes", DarkUi.Muted);
         try
         {
             string answer = await _investigate(prompt, text => BeginInvokeIfOpen(() => { if (_running == running) ShowAnswer(text); }), running.Token);
             if (IsDisposed) return;
             ShowAnswer(answer);
+            _progress.Finish(ScanPhase.Done);
             SetStatus("Suggested by Copilot from the saved measurements; verify before acting", DarkUi.Muted);
         }
         catch (OperationCanceledException) when (running.IsCancellationRequested)
         {
             if (IsDisposed) return;
+            _progress.Finish(ScanPhase.Stopped);
             SetStatus("Investigation stopped", DarkUi.Muted);
         }
         catch (Exception e)
         {
             TrayLog.Write($"investigate failed: {e.GetType().Name}: {e.Message}");
             if (IsDisposed) return;
+            _progress.Finish(ScanPhase.Fault);
             SetStatus($"investigate: {FirstLine(e.Message)}", DarkUi.Danger);
         }
         finally
@@ -111,7 +120,9 @@ internal sealed class TimelineForm : DarkWindow
     private void ShowAnswerPanel()
     {
         Rectangle area = Screen.FromControl(this).WorkingArea;
-        _answerPanel.Height = _answerPanel.Padding.Vertical + _answerHeading.Height + AnswerLines * DarkUi.LineHeight(_answer.Font, DeviceDpi);
+        _progress.Padding = new Padding(0, 0, 0, DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
+        _progress.Height = DarkUi.LineHeight(_meta, DeviceDpi) + _progress.Padding.Bottom;
+        _answerPanel.Height = _answerPanel.Padding.Vertical + _answerHeading.Height + _progress.Height + AnswerLines * DarkUi.LineHeight(_answer.Font, DeviceDpi);
         int height = Math.Min(Height + _answerPanel.Height, area.Height);
         _answerPanel.Visible = true;
         SetBounds(Left, Math.Clamp(Top, area.Top, area.Bottom - height), Width, height);
@@ -121,6 +132,7 @@ internal sealed class TimelineForm : DarkWindow
     private void ShowAnswer(string text)
     {
         _answer.Text = text.ReplaceLineEndings("\r\n");
+        _progress.SetChars(text.Length);
         int lines = _answer.GetLineFromCharIndex(_answer.TextLength) + 1;
         _answer.ScrollBars = lines * DarkUi.LineHeight(_answer.Font, DeviceDpi) > _answer.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
         _answer.SelectionStart = _answer.TextLength;
@@ -150,6 +162,13 @@ internal sealed class TimelineForm : DarkWindow
     {
         _running?.Cancel();
         base.OnFormClosed(e);
+    }
+
+    /// <summary>Releases the progress line's font.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _meta.Dispose();
     }
 
     /// <summary>EM_SETMARGINS with EC_LEFTMARGIN | EC_RIGHTMARGIN: zero inner margins put the answer on the heading's text column.</summary>

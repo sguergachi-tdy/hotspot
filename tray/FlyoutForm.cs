@@ -19,8 +19,11 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly Label _recentHeading = new DarkLabel
     {
         Dock = DockStyle.Top, Padding = new Padding(0, RecentGap, 0, 0),
-        Text = "Last incident", ForeColor = DarkUi.Muted, Visible = false
+        Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
+    private const string RecentText = "Last incident";
+    /// <summary>Kills the last incident's suspect from its heading line while that exact instance is still running.</summary>
+    private readonly KillCommand _recentKill = new();
     private readonly Label _status = new DarkLabel
     {
         Dock = DockStyle.Bottom, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
@@ -88,6 +91,11 @@ internal sealed class FlyoutForm : DarkWindow
         _navigation.Controls.Add(tabs, 0, 0);
         _navigation.Controls.Add(_capture, 1, 0);
         _recentHeading.Font = _meta;
+        _recentKill.Button.Font = _meta;
+        _recentKill.Changed += RenderRecentHeading;
+        _recentHeading.Controls.Add(_recentKill.Button);
+        _recentHeading.SizeChanged += (_, _) => RenderRecentHeading();
+        VisibleChanged += (_, _) => { if (!Visible) _recentKill.Disarm(); };
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
         _live.Controls.Add(_resource);
@@ -166,6 +174,9 @@ internal sealed class FlyoutForm : DarkWindow
         _recent.SetItems(incidents.Take(1));
         bool hasRecent = _recent.Items.Count > 0;
         if (_recentHeading.Visible != hasRecent) _recentHeading.Visible = hasRecent;
+        FindingRow? recentCause = hasRecent ? IncidentPresentation.Cause((ServiceMessage)_recent.Items[0]) : null;
+        // A past incident's suspect may have exited or its PID been reused, so only a still-running exact instance is offered.
+        _recentKill.SetTarget(recentCause is not null && ProcessKiller.CanTarget(recentCause) && ProcessKiller.IsRunning(recentCause) ? recentCause : null);
         _history.UpdateIncidents(incidents);
         _history.UpdateCaptureState(connected && sample is not null, captureStatus);
         _causes.UpdateIncidents(incidents);
@@ -194,6 +205,23 @@ internal sealed class FlyoutForm : DarkWindow
         MinimumSize = new Size(MinimumSize.Width, height);
         MaximumSize = new Size(area.Width, height);
         PaintNow();
+    }
+
+    /// <summary>Puts the kill control at the right of the heading's text line and prints its prompt or result in place of the heading.</summary>
+    private void RenderRecentHeading()
+    {
+        TerminalButton button = _recentKill.Button;
+        int line = DarkUi.LineHeight(_meta, DeviceDpi);
+        int reserve = 0;
+        if (button.Visible)
+        {
+            button.FitTo(line);
+            button.Location = new Point(_recentHeading.Width - button.Width, _recentHeading.Padding.Top);
+            reserve = button.Width + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        }
+        if (_recentHeading.Padding.Right != reserve) _recentHeading.Padding = _recentHeading.Padding with { Right = reserve };
+        _recentHeading.Text = _recentKill.Line ?? RecentText;
+        _recentHeading.ForeColor = _recentKill.Line is not null ? _recentKill.LineColor : DarkUi.Muted;
     }
 
     /// <summary>Changes only the popup's content, preserving the same handle, position, and dimensions.</summary>
@@ -303,6 +331,6 @@ internal sealed class FlyoutForm : DarkWindow
     {
         if (disposing) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.Dispose(disposing);
-        if (disposing) _meta.Dispose();
+        if (disposing) { _meta.Dispose(); _recentKill.Dispose(); }
     }
 }
