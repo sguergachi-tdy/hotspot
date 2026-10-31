@@ -54,6 +54,16 @@ std::string topName(const std::vector<ProcessStat>& list, const char* fallback) 
   return list.empty() ? fallback : list.front().name;
 }
 
+/// Adds a finding that blames the top process of list by name and by instance (PID plus creation time), or "system" when none was ranked.
+void addProcess(std::vector<Finding>& out, Health severity, std::string category, const std::vector<ProcessStat>& list,
+                std::string detail, double magnitude) {
+  const size_t before = out.size();
+  add(out, severity, std::move(category), topName(list, "system"), std::move(detail), magnitude);
+  if (out.size() == before || list.empty()) return;
+  out.back().pid = list.front().pid;
+  out.back().createTime = list.front().createTime;
+}
+
 void checkDrivers(const Sample& s, std::vector<Finding>& out) {
   for (const DriverStat& d : s.topDrivers) {
     const double total = d.dpcMs + d.isrMs;
@@ -71,22 +81,20 @@ void checkDrivers(const Sample& s, std::vector<Finding>& out) {
 void checkCpu(const Sample& s, std::vector<Finding>& out) {
   const Health h = grade(s.cpuPercent, limits::kCpuWarnPercent, limits::kCpuBadPercent);
   const double top = s.topCpu.empty() ? 0 : s.topCpu.front().cpuPercent;
-  add(out, h, "cpu", topName(s.topCpu, "system"),
+  addProcess(out, h, "cpu", s.topCpu,
       std::format("CPU {}% total, top process {}%", fixed(s.cpuPercent, kPercentWidth), fixed(top, kPercentWidth)), top);
 }
 
 void checkMemory(const Sample& s, std::vector<Finding>& out) {
-  const std::string hog = topName(s.topMemory, "system");
   const double hogMb = s.topMemory.empty() ? 0 : s.topMemory.front().privateBytes / kBytesPerMb;
-  add(out, grade(s.memoryLoadPercent, limits::kMemoryWarnPercent, limits::kMemoryBadPercent), "memory", hog,
+  addProcess(out, grade(s.memoryLoadPercent, limits::kMemoryWarnPercent, limits::kMemoryBadPercent), "memory", s.topMemory,
       std::format("RAM {}% used ({} MB free); largest user {} MB", fixed(s.memoryLoadPercent, kPercentWidth),
                   fixed(static_cast<double>(s.availableMb), kMbWidth), fixed(hogMb, kMbWidth)),
       s.memoryLoadPercent);
-  add(out, grade(s.commitPercent, limits::kCommitWarnPercent, limits::kCommitBadPercent), "memory", hog,
+  addProcess(out, grade(s.commitPercent, limits::kCommitWarnPercent, limits::kCommitBadPercent), "memory", s.topMemory,
       std::format("commit charge at {}% of limit", fixed(s.commitPercent, kPercentWidth)), s.commitPercent);
   const double topFaults = s.topHardFaults.empty() ? 0 : s.topHardFaults.front().hardFaultsPerSec;
-  add(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory",
-      topName(s.topHardFaults, "system"),
+  addProcess(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory", s.topHardFaults,
       std::format("hard page faults {}/s (top process {}/s)", fixed(s.hardFaultsPerSec, kCountWidth), fixed(topFaults, kCountWidth)),
       s.hardFaultsPerSec / 100);
 }
@@ -95,7 +103,7 @@ void checkDisk(const Sample& s, std::vector<Finding>& out) {
   const Health h = std::max(grade(s.diskLatencyMs, limits::kDiskLatencyWarnMs, limits::kDiskLatencyBadMs),
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
   const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
-  add(out, h, "disk", topName(s.topIo, "system"),
+  addProcess(out, h, "disk", s.topIo,
       std::format("disk latency {} ms, queue {}; top I/O {} MB/s", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
                   fixed(topMbps, kMbpsWidth, 1)),
       s.diskLatencyMs / 2);

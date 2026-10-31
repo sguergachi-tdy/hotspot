@@ -22,6 +22,7 @@ internal static class TrayTests
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
             RunPresentationChecks(timeline, args.FirstOrDefault());
+            RunKillChecks(args.FirstOrDefault());
             Console.WriteLine($"{_checks} tray checks passed");
         }
         finally
@@ -592,6 +593,138 @@ internal static class TrayTests
         host.Hide();
     }
 
+    /// <summary>Verifies the live kill command refuses every non-target, then ends exactly the confirmed instance of a disposable process.</summary>
+    private static void RunKillChecks(string? screenshots)
+    {
+        const int SettleMs = 400, KillTimeoutMs = 5000;
+        Check(!ProcessKiller.CanTarget(new FindingRow { Category = "memory", Culprit = "system" }), "an unattributed finding offers no kill");
+        Check(!ProcessKiller.CanTarget(new FindingRow { Category = "driver", Culprit = "ndis.sys", Pid = 1234, Created = 1 }), "a driver finding offers no kill");
+        Check(!ProcessKiller.CanTarget(new FindingRow { Category = "cpu", Culprit = "System", Pid = 4, Created = 1 }), "the Windows System process offers no kill");
+        Check(!ProcessKiller.CanTarget(new FindingRow { Category = "cpu", Culprit = "hotspotd.exe", Pid = 1234, Created = 1 }), "the collector is never a target");
+        using (var self = System.Diagnostics.Process.GetCurrentProcess())
+            Check(!ProcessKiller.CanTarget(new FindingRow { Category = "cpu", Culprit = self.ProcessName + ".exe", Pid = self.Id, Created = self.StartTime.ToFileTimeUtc() }),
+                "the tray's own process is never a target");
+        Check(!ProcessKiller.CanTarget(new FindingRow { Category = "cpu", Culprit = "app.exe", Pid = 1234 }), "a finding without the instance's creation time offers no kill");
+        if (System.Diagnostics.Process.GetProcessesByName("lsass").FirstOrDefault() is { } lsass)
+            using (lsass)
+            {
+                KillResult denied = ProcessKiller.Kill(new FindingRow { Category = "memory", Culprit = "lsass.exe", Pid = lsass.Id, Created = 1 });
+                Check(!denied.Killed && denied.Message.StartsWith("kill: "), $"a protected system process is refused with a reason ({denied.Message})");
+            }
+
+        using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
+        {
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        try
+        {
+            long created = victim.StartTime.ToFileTimeUtc();
+            FindingRow Suspect(int pid, long instance, string name = "ping.exe") => new()
+            {
+                Category = "memory", Culprit = name, Severity = "bad", Pid = pid, Created = instance,
+                Detail = "RAM  92% used (  1203 MB free); largest user   2741 MB"
+            };
+            KillResult reused = ProcessKiller.Kill(Suspect(victim.Id, created + 1));
+            Check(!reused.Killed && !victim.HasExited && reused.Message == "kill: PID reused by another process", "a reused PID with another creation time is refused");
+            KillResult renamed = ProcessKiller.Kill(Suspect(victim.Id, created, "other.exe"));
+            Check(!renamed.Killed && !victim.HasExited && renamed.Message.StartsWith("kill: image changed"), "a PID now running another image is refused");
+
+            // The app's message loop supplies the WinForms context the kill's await resumes on; a test's DoEvents
+            // loop restores an older one on exit, so install it right before the confirming click captures it.
+            void ConfirmKill(Button kill)
+            {
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                kill.PerformClick();
+            }
+            ServiceMessage Live(FindingRow finding) => new()
+            {
+                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "bad", MemoryLoad = 92, Findings = [finding]
+            };
+            using var flyout = new FlyoutForm { TopMost = true };
+            flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
+            flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            Application.DoEvents();
+            var view = (DiagnosisView)Get(flyout, "_diagnosis")!;
+            var kill = (TerminalButton)Get(view, "_kill")!;
+            var who = (Label)Get(view, "_who")!;
+            var next = (Label)Get(view, "_next")!;
+            string rest = next.Text;
+            Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
+                "a live suspect attributed to one process offers a named, accessible kill command");
+            Check(kill.Right == view.ClientSize.Width && kill.Top == who.Top && kill.Height == who.Height &&
+                who.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
+                "kill sits on the suspect's line, flush with the right content edge, one item gap after the name");
+            Check(!HasDanger(kill), "at rest the kill command shows no red");
+            SaveScreenshot(flyout, screenshots, "kill-rest.png");
+            Mouse(kill, "OnMouseEnter", Point.Empty);
+            Pump(SettleMs);
+            Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill), "hover eases the command fully into its red, open-bracket state");
+            SaveScreenshot(flyout, screenshots, "kill-hover.png");
+            Mouse(kill, "OnMouseLeave", Point.Empty);
+            Pump(SettleMs);
+            Check((float)Get(kill, "_progress")! == 0 && !HasDanger(kill), "leaving eases the command back to rest");
+
+            kill.PerformClick();
+            Check(kill.Armed && kill.Text == "confirm" && next.Text == $"$ kill -9 {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text && !victim.HasExited,
+                "the first activation only prints the exact command under the evidence and waits for confirmation");
+            Check(HasDanger(kill) && kill.AccessibleName == $"Confirm kill ping.exe PID {victim.Id}", "an armed kill stays red and says what confirming does");
+            SaveScreenshot(flyout, screenshots, "kill-confirm.png");
+            CheckNoClippedText(flyout, "kill armed");
+            Key(kill, Keys.Escape);
+            Check(!kill.Armed && kill.Text == "kill" && next.Text == rest && !victim.HasExited, "Esc cancels an armed kill");
+            kill.PerformClick();
+            Get(view, "_confirmTimer")!.GetType().GetMethod("OnTick", PrivateInstance)!.Invoke(Get(view, "_confirmTimer"), [EventArgs.Empty]);
+            Check(!kill.Armed && next.Text == rest && !victim.HasExited, "an unconfirmed kill disarms when its window times out");
+            kill.PerformClick();
+            flyout.UpdateContent(true, Live(Suspect(victim.Id + 4, created)), [], []);
+            Check(!kill.Armed && !victim.HasExited, "a changed suspect disarms the pending kill");
+            flyout.UpdateContent(false, null, [], []);
+            Check(!kill.Visible, "a disconnected popup offers no kill");
+            using (var report = new DiagnosisView())
+            {
+                report.ShowDiagnosis(Live(Suspect(victim.Id, created)));
+                Check(!((Control)Get(report, "_kill")!).Visible, "a historical diagnosis never offers to kill");
+            }
+
+            flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
+            kill.PerformClick();
+            ConfirmKill(kill);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (Get(view, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            Check(victim.WaitForExit(KillTimeoutMs) && next.Text == $"killed {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text,
+                "confirming ends exactly that process and prints the result");
+            SaveScreenshot(flyout, screenshots, "kill-done.png");
+            kill.PerformClick();
+            ConfirmKill(kill);
+            timer.Restart();
+            while (Get(view, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            Check(next.Text == "kill: no such process (already exited)" && next.ForeColor == DarkUi.Danger, "a failed kill prints its reason in red, never silently");
+            SaveScreenshot(flyout, screenshots, "kill-failed.png");
+            CheckNoClippedText(flyout, "kill failed");
+            flyout.Hide();
+        }
+        finally
+        {
+            if (!victim.HasExited) victim.Kill();
+        }
+
+        static void Pump(int ms)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(5); }
+        }
+
+        static bool HasDanger(Control control)
+        {
+            using var bitmap = new Bitmap(control.Width, control.Height);
+            control.DrawToBitmap(bitmap, control.ClientRectangle);
+            for (int x = 0; x < bitmap.Width; x++)
+                for (int y = 0; y < bitmap.Height; y++)
+                    if (bitmap.GetPixel(x, y) is { R: > 180, G: < 130, B: < 130 }) return true;
+            return false;
+        }
+    }
+
     /// <summary>Exercises the real key handler without adding test-only production entry points.</summary>
     private static void Key(Control control, Keys key) =>
         control.GetType().GetMethod("OnKeyDown", PrivateInstance)!.Invoke(control, [new KeyEventArgs(key)]);
@@ -727,8 +860,8 @@ internal static class TrayTests
         Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
             b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
             "action labels are fully visible after DPI scaling");
-        Check(Descendants(form).OfType<Button>().Where(b => !DarkUi.IsIconFont(b.Font)).All(b => b.FlatAppearance.BorderSize > 0),
-            "every text action is an outlined button, distinct from underlined tabs");
+        Check(Descendants(form).OfType<Button>().Where(b => !DarkUi.IsIconFont(b.Font) && b is not TerminalButton).All(b => b.FlatAppearance.BorderSize > 0),
+            "every text action except the bracketed terminal command is an outlined button, distinct from underlined tabs");
         foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))
             Check(form.PointToClient(first.PointToScreen(Point.Empty)).X == form.Padding.Left,
                 $"action rows start exactly on the content edge ({first.Text} at {form.PointToClient(first.PointToScreen(Point.Empty)).X})");

@@ -24,6 +24,8 @@ internal static class DarkUi
     public static readonly Color Text = Color.FromArgb(230, 233, 239);
     public static readonly Color Muted = Color.FromArgb(163, 172, 185);
     public static readonly Color Accent = Color.FromArgb(230, 181, 108);
+    /// <summary>Destructive intent only: shown while a kill is hovered, focused, armed, or has failed, never at rest.</summary>
+    public static readonly Color Danger = Color.FromArgb(240, 98, 88);
     private static readonly string FontName = FontFamily.Families.Any(f => f.Name == "Cascadia Mono") ? "Cascadia Mono" : "Consolas";
 
     /// <summary>Creates an owned font; callers dispose it with their window or control.</summary>
@@ -86,7 +88,7 @@ internal static class DarkUi
     }
 
     /// <summary>Repaints synchronously so pointer feedback never waits for the next idle paint.</summary>
-    private static void Repaint(Control control)
+    internal static void Repaint(Control control)
     {
         control.Invalidate();
         control.Update();
@@ -100,14 +102,14 @@ internal static class DarkUi
     }
 
     /// <summary>Tracks pointer state locally so every hover and press repaints in the same input message.</summary>
-    private interface IPointerState
+    internal interface IPointerState
     {
         bool Hover { get; set; }
         bool Pressed { get; set; }
     }
 
     /// <summary>Applies one shared enter, leave, press, and release state machine to custom-painted controls.</summary>
-    private static void TrackPointer<T>(T control) where T : Control, IPointerState
+    internal static void TrackPointer<T>(T control) where T : Control, IPointerState
     {
         control.MouseEnter += (_, _) => { control.Hover = true; Repaint(control); };
         control.MouseLeave += (_, _) => { control.Hover = control.Pressed = false; Repaint(control); };

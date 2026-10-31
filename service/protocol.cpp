@@ -29,6 +29,8 @@ void writeFindings(JsonWriter& w, const std::vector<Finding>& findings) {
         .field("culprit", f.culprit)
         .field("detail", f.detail)
         .field("severity", healthName(f.severity))
+        .field("pid", f.pid)
+        .field("created", f.createTime)
         .endObject();
   }
   w.endArray();

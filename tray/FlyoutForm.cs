@@ -154,7 +154,7 @@ internal sealed class FlyoutForm : DarkWindow
         bool ready = connected && sample is not null && !stale;
         _capture.Enabled = connected && sample is not null && !capturePending;
         _capture.Text = capturePending ? "Saving..." : "&Capture now";
-        _diagnosis.ShowDiagnosis(ready ? sample : null, !connected ? "Disconnected / reconnecting" : stale ? "Measurements delayed" : sample is null ? "Loading..." : null);
+        _diagnosis.ShowDiagnosis(ready ? sample : null, !connected ? "Disconnected / reconnecting" : stale ? "Measurements delayed" : sample is null ? "Loading..." : null, live: ready);
         if (ready && hung.Count > 0)
             _status.Text = $"Not responding: {hung[0].Process} / {hung[0].Duration.TotalSeconds:0}s";
         else _status.Text = captureStatus;

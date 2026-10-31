@@ -15,6 +15,7 @@ struct ProcessStat {
   double hardFaultsPerSec = 0;  // page faults that had to read from disk
   double ioBytesPerSec = 0;     // read + write + other transfer bytes
   uint64_t privateBytes = 0;    // commit charge
+  int64_t createTime = 0;       // FILETIME; with pid, identifies this process instance
 };
 
 /// Kernel DPC/ISR time attributed to one driver over the last interval.
@@ -63,6 +64,8 @@ struct Finding {
   std::string detail;    // human-readable evidence
   Health severity = Health::Warn;
   double score = 0;
+  uint32_t pid = 0;         // the blamed process instance, or 0 when the culprit is not one specific process
+  int64_t createTime = 0;   // FILETIME of that instance, so a reused PID is never mistaken for it
 };
 
 struct Assessment {

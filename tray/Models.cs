@@ -28,6 +28,10 @@ internal sealed class FindingRow
     public string Culprit { get; init; } = "";
     public string Detail { get; init; } = "";
     public string Severity { get; init; } = "";
+    /// <summary>The blamed process instance's ID, or 0 when the culprit is not one specific process.</summary>
+    public int Pid { get; init; }
+    /// <summary>The blamed instance's creation time as a FILETIME; with <see cref="Pid"/> it rules out a reused PID.</summary>
+    public long Created { get; init; }
 
     /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
     public bool BlamesProcess => Category is "cpu" or "memory" or "disk";

@@ -99,7 +99,7 @@ void selectTop(std::vector<Candidate>& candidates, Metric metric, std::vector<Pr
   for (size_t i = 0; i < n && metric(candidates[i]) > 0; ++i) {
     const Candidate& c = candidates[i];
     const auto pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(c.process->UniqueProcessId));
-    out.push_back({pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes});
+    out.push_back({pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes, c.process->CreateTime.QuadPart});
   }
 }
 

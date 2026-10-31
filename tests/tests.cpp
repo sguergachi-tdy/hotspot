@@ -97,10 +97,16 @@ void testAnalyzer() {
 
   Sample busy = calm;
   busy.cpuPercent = 97;
-  busy.topCpu.push_back({42, "hog.exe", 80, 0, 0, 0});
+  busy.topCpu.push_back({42, "hog.exe", 80, 0, 0, 0, 133000000000000000});
   Assessment cpu = assess(busy);
   CHECK(cpu.health == Health::Bad);
   CHECK(!cpu.findings.empty() && cpu.findings[0].culprit == "hog.exe");
+  // The blamed instance travels with the finding, so the tray can act on exactly that process and never on a reused PID.
+  CHECK(cpu.findings[0].pid == 42 && cpu.findings[0].createTime == 133000000000000000);
+  Sample unranked = calm;
+  unranked.cpuPercent = 97;
+  Assessment anonymous = assess(unranked);
+  CHECK(!anonymous.findings.empty() && anonymous.findings[0].culprit == "system" && anonymous.findings[0].pid == 0);
 
   Sample driver = calm;
   driver.topDrivers.push_back({"ndis.sys", 20, 0, 5, 100});
@@ -108,6 +114,7 @@ void testAnalyzer() {
   Assessment drv = assess(driver);
   CHECK(drv.stall);
   CHECK(drv.findings[0].category == "driver" && drv.findings[0].culprit == "ndis.sys");
+  CHECK(drv.findings[0].pid == 0);
 
   Sample mystery = calm;
   mystery.normalLatenessMs = 150;

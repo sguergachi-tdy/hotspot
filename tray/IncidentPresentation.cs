@@ -104,18 +104,36 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms");
 }
 
-/// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.</summary>
+/// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.
+/// Live, a suspect attributed to one specific process also gets a terminal-style kill command that must be confirmed.</summary>
 internal sealed class DiagnosisView : UserControl
 {
     /// <summary>Evidence wraps to at most this many lines; longer text ends in an ellipsis.</summary>
     private const int MaxEvidenceLines = 2;
+    /// <summary>How long an armed kill waits for its confirming activation.</summary>
+    private const int ConfirmMs = 5000;
+    /// <summary>How long a kill's result stays on the next-step line.</summary>
+    private const int OutputMs = 6000;
+    private const string KillText = "kill", ConfirmText = "confirm";
     private readonly Label _what = new DarkLabel();
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
     private readonly Label _next = new DarkLabel { AutoEllipsis = true };
+    private readonly TerminalButton _kill = new() { Text = KillText, WidestText = ConfirmText, Visible = false };
+    private readonly System.Windows.Forms.Timer _confirmTimer = new() { Interval = ConfirmMs };
+    private readonly System.Windows.Forms.Timer _outputTimer = new() { Interval = OutputMs };
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
+    private ServiceMessage? _message;
+    private string? _state;
+    /// <summary>The live suspect that may be killed, or null when there is none or this view shows history.</summary>
+    private FindingRow? _target;
+    /// <summary>The suspect a first activation armed; only this exact instance can be killed by the confirming one.</summary>
+    private FindingRow? _armed;
+    /// <summary>The suspect being killed right now, while the attempt runs off the UI thread.</summary>
+    private FindingRow? _killing;
+    private KillResult? _output;
 
     /// <summary>Builds a compact, accessible text hierarchy without paragraphs or raw telemetry tables.</summary>
     public DiagnosisView()
@@ -127,25 +145,102 @@ internal sealed class DiagnosisView : UserControl
         _who.Font = _nameFont;
         _what.Font = _meta;
         _next.Font = _meta;
+        _kill.Font = _meta;
         _what.ForeColor = DarkUi.Accent;
         _evidence.ForeColor = DarkUi.Text;
         _next.ForeColor = DarkUi.Muted;
+        // Killing cannot be undone, so the first activation only arms it and prints the exact command; a second one within the window runs it.
+        _kill.Click += (_, _) => { if (_armed is null) Arm(); else Confirm(); };
+        _kill.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && _armed is not null) { Disarm(); e.Handled = true; } };
+        _confirmTimer.Tick += (_, _) => Disarm();
+        _outputTimer.Tick += (_, _) => { _outputTimer.Stop(); _output = null; Render(); };
+        VisibleChanged += (_, _) => { if (!Visible) Disarm(); };
+        Controls.Add(_kill);
         Controls.Add(_next);
         Controls.Add(_evidence);
         Controls.Add(_who);
         Controls.Add(_what);
     }
 
-    /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.</summary>
-    public void ShowDiagnosis(ServiceMessage? message, string? state = null)
+    /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.
+    /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
+    public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false)
     {
+        _message = message;
+        _state = state;
+        FindingRow? cause = live && message is not null ? IncidentPresentation.Cause(message) : null;
+        _target = ProcessKiller.CanTarget(cause) ? cause : null;
+        if (_armed is not null && !SameInstance(_armed, _target)) Disarm();
+        else Render();
+    }
+
+    /// <summary>Whether two findings blame the same process instance.</summary>
+    private static bool SameInstance(FindingRow a, FindingRow? b) => b is not null && a.Pid == b.Pid && a.Created == b.Created;
+
+    /// <summary>The shell command a confirmed kill runs, printed as the prompt.</summary>
+    private static string Command(FindingRow target) => $"$ kill -9 {target.Pid} {target.Culprit}";
+
+    /// <summary>Arms the kill and prints its exact command where the next step was, directly under the suspect's evidence.</summary>
+    private void Arm()
+    {
+        if (_target is null) return;
+        _armed = _target;
+        _output = null;
+        _outputTimer.Stop();
+        _confirmTimer.Start();
+        Render();
+    }
+
+    /// <summary>Returns the command to rest without acting.</summary>
+    private void Disarm()
+    {
+        _confirmTimer.Stop();
+        _armed = null;
+        Render();
+    }
+
+    /// <summary>Kills the armed instance off the UI thread, then prints the result like a shell would.</summary>
+    private async void Confirm()
+    {
+        FindingRow? target = _armed;
+        _confirmTimer.Stop();
+        _armed = null;
+        if (target is null) return;
+        _killing = target;
+        Render();
+        KillResult result = await Task.Run(() => ProcessKiller.Kill(target));
+        if (IsDisposed) return;
+        _killing = null;
+        _output = result;
+        _outputTimer.Stop();
+        _outputTimer.Start();
+        Render();
+    }
+
+    /// <summary>Fills the lines from the current diagnosis and kill state.</summary>
+    private void Render()
+    {
+        ServiceMessage? message = _message;
         bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "driver" or "interrupts";
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
-        _what.Text = state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
+        _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
-        _next.Text = message is null ? "" : IncidentPresentation.NextStep(message);
+        FindingRow? prompt = _armed ?? _killing;
+        _next.Text = prompt is not null ? Command(prompt) : _output?.Message ?? (message is null ? "" : IncidentPresentation.NextStep(message));
+        _next.ForeColor = prompt is not null || _output is { Killed: true } ? DarkUi.Text : _output is not null ? DarkUi.Danger : DarkUi.Muted;
+        bool offer = _target is not null || _killing is not null;
+        if (_kill.Visible != offer) _kill.Visible = offer;
+        _kill.Enabled = _killing is null;
+        _kill.Armed = _armed is not null;
+        _kill.Text = _armed is not null ? ConfirmText : KillText;
+        if (_target is not null)
+        {
+            _kill.AccessibleName = _armed is not null ? $"Confirm kill {_target.Culprit} PID {_target.Pid}" : $"Kill {_target.Culprit} PID {_target.Pid}";
+            _kill.AccessibleDescription = _target.Detail.Trim();
+            _tip.SetToolTip(_kill, _armed is not null ? "Activate again to end it; Esc cancels" : $"End {_target.Culprit} (PID {_target.Pid}); asks first");
+        }
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
@@ -154,7 +249,8 @@ internal sealed class DiagnosisView : UserControl
 
     /// <summary>Stacks the non-empty lines top-down at measured line heights inside a block that always reserves every line,
     /// with evidence wrapped to two, so a changing diagnosis never resizes the block or moves anything below it.
-    /// Placement is explicit rather than docked: toggling visibility inside a dock pass leaves stale offsets that clip the last line.</summary>
+    /// The kill command shares the suspect's line at its right edge. Placement is explicit rather than docked:
+    /// toggling visibility inside a dock pass leaves stale offsets that clip the last line.</summary>
     private void Arrange()
     {
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
@@ -169,7 +265,14 @@ internal sealed class DiagnosisView : UserControl
             bool wraps = label == _evidence && width > 0 && TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > width;
             int height = (wraps ? MaxEvidenceLines : 1) * DarkUi.LineHeight(label.Font, DeviceDpi);
-            label.SetBounds(0, y, width, height);
+            int labelWidth = width;
+            if (label == _who && _kill.Visible)
+            {
+                _kill.FitTo(height);
+                _kill.Location = new Point(width - _kill.Width, y);
+                labelWidth = Math.Max(0, _kill.Left - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
+            }
+            label.SetBounds(0, y, labelWidth, height);
             y += height;
         }
     }
@@ -181,10 +284,10 @@ internal sealed class DiagnosisView : UserControl
         Arrange();
     }
 
-    /// <summary>Releases the owned type and tooltip resources.</summary>
+    /// <summary>Releases the owned type, timers, and tooltip resources.</summary>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _tip.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+        if (disposing) { _tip.Dispose(); _confirmTimer.Dispose(); _outputTimer.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
     }
 }
