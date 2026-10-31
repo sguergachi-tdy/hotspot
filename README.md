@@ -57,10 +57,10 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   "CPU  97% total" pads its digits), so changing values never shift neighbouring words or rewrap a line.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.
-  **`[ kill ]`** sits at the right of the suspect's name when the live diagnosis blames one specific user
+  **`[ kill ]`**, right-aligned on the character grid with the value column, sits at the right of the suspect's name when the live diagnosis blames one specific user
   process (never "system", "Process not identified", a driver, the Windows System process, or Hotspot itself).
-  It is muted at rest; on hover or keyboard focus it eases in over 140 ms (brackets open, text turns red,
-  corner marks draw in) around the centered word, or jumps straight there when Windows animations are off. The first click arms it:
+  It is muted at rest; on hover or keyboard focus it eases in over 140 ms (text turns red,
+  corner marks draw in), or jumps straight there when Windows animations are off. The first click arms it:
   the button reads `[ confirm ]` and the next-step line becomes the prompt `$ kill -9 PID name`, with the
   evidence in its tooltip and accessible description. A second click within five seconds ends that process;
   Esc, the timeout, hiding the popup or a changed suspect disarm it. The kill targets the PID and checks its

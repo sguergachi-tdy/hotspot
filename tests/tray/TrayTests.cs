@@ -756,12 +756,12 @@ internal static class TrayTests
                 who.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
                 "kill sits on the suspect's line, flush with the right content edge, one item gap after the name");
             Check(!HasDanger(kill), "at rest the kill command shows no red");
-            Check(InkCentered(kill), "at rest the word and brackets are centered in the command's box");
+            Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), $"at rest the closing bracket ends on the value column's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, (Control)Get(flyout, "_wake")!)})");
             SaveScreenshot(flyout, screenshots, "kill-rest.png");
             Mouse(kill, "OnMouseEnter", Point.Empty);
             Pump(SettleMs);
             Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill), "hover eases the command fully into its red, open-bracket state");
-            Check(InkCentered(kill), "hover opens both brackets evenly, keeping the word centered");
+            Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), "hover never moves the command off the grid");
             SaveScreenshot(flyout, screenshots, "kill-hover.png");
             Mouse(kill, "OnMouseLeave", Point.Empty);
             Pump(SettleMs);
@@ -818,19 +818,6 @@ internal static class TrayTests
             while (clock.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(5); }
         }
 
-        // Ink in the middle band, clear of the corner marks, must leave equal margins on both sides.
-        static bool InkCentered(Control control)
-        {
-            using var bitmap = new Bitmap(control.Width, control.Height);
-            control.DrawToBitmap(bitmap, control.ClientRectangle);
-            Color rest = bitmap.GetPixel(control.Width / 2, 0);
-            int left = int.MaxValue, right = -1;
-            for (int x = 0; x < bitmap.Width; x++)
-                for (int y = bitmap.Height / 4; y < bitmap.Height * 3 / 4; y++)
-                    if (bitmap.GetPixel(x, y) != rest) { left = Math.Min(left, x); right = Math.Max(right, x); }
-            return right >= 0 && Math.Abs(left - (bitmap.Width - 1 - right)) <= 1;
-        }
-
         static bool HasDanger(Control control)
         {
             using var bitmap = new Bitmap(control.Width, control.Height);
@@ -873,6 +860,8 @@ internal static class TrayTests
             Check(kill.Right == heading.ClientSize.Width && kill.Top == heading.Padding.Top && kill.Height == heading.Height - heading.Padding.Vertical,
                 "the kill sits on the heading's text line, flush with the right content edge");
             SaveScreenshot(flyout, screenshots, "recent-kill.png");
+            var recent = (Control)Get(flyout, "_recent")!;
+            Check(InkAligned(flyout, kill, recent), $"the closing bracket ends on the incident time's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, recent)})");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
             Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
@@ -897,6 +886,23 @@ internal static class TrayTests
             if (!victim.HasExited) victim.Kill();
         }
     }
+
+    /// <summary>The rightmost painted pixel inside <paramref name="control"/>'s middle band (clear of corner marks), in form coordinates.</summary>
+    private static int InkRight(Form form, Control control)
+    {
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+        Rectangle box = form.RectangleToClient(control.RectangleToScreen(control.ClientRectangle));
+        box.Offset(form.PointToScreen(Point.Empty).X - form.Left, form.PointToScreen(Point.Empty).Y - form.Top);
+        int right = -1;
+        for (int y = box.Top + box.Height / 4; y < box.Bottom - box.Height / 4; y++)
+            for (int x = box.Left; x < Math.Min(box.Right, bitmap.Width); x++)
+                if (bitmap.GetPixel(x, y) is { } c && c.R + c.G + c.B > 3 * DarkUi.Border.R + 60) right = Math.Max(right, x);
+        return right;
+    }
+
+    /// <summary>Whether two controls' text ends on the same right edge, within the glyphs' differing side bearings.</summary>
+    private static bool InkAligned(Form form, Control a, Control b) => Math.Abs(InkRight(form, a) - InkRight(form, b)) <= DarkUi.Scale(2, a.DeviceDpi);
 
     /// <summary>Exercises the real key handler without adding test-only production entry points.</summary>
     private static void Key(Control control, Keys key) =>

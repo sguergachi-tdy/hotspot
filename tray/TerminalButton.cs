@@ -5,8 +5,8 @@ namespace Hotspot.Tray;
 
 /// <summary>
 /// A shell-style command, drawn as <c>[ word ]</c> with no box: muted at rest and red only on hover, keyboard focus, or while armed.
-/// Hover eases in over a few frames: the brackets open outward by one character around the centered word, the word warms to red, and registration marks draw in at the corners.
-/// The control's width is reserved for its widest word and fully open brackets, so nothing beside it ever moves.
+/// The command is right-aligned on the character grid and never moves; hover eases in over a few frames: it warms to red and registration marks draw in around it.
+/// The control's width is reserved for its widest word, so nothing beside it ever moves.
 /// </summary>
 internal sealed class TerminalButton : Button, DarkUi.IPointerState
 {
@@ -27,7 +27,7 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
     /// <summary>The word reserved by <see cref="FitTo"/>; the control never resizes when <see cref="Control.Text"/> changes to a shorter word.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public string WidestText { get; set; } = "";
 
-    /// <summary>Armed means the next activation acts: the command stays fully red and open until it is disarmed.</summary>
+    /// <summary>Armed means the next activation acts: the command stays fully red and framed until it is disarmed.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Armed
     {
@@ -63,7 +63,7 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
     /// <summary>Whether the command currently shows its active, red state.</summary>
     private bool Active => Enabled && (_armed || Hover || Focused && ShowFocusCues);
 
-    /// <summary>Sizes the hit target to the widest word with open brackets, rounded to the DPI grid, and <paramref name="height"/> tall.</summary>
+    /// <summary>Sizes the hit target to the widest bracketed word plus margin for the marks, rounded to the DPI grid, and <paramref name="height"/> tall.</summary>
     public void FitTo(int height)
     {
         int cell = CharWidth();
@@ -101,7 +101,7 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
     /// <inheritdoc cref="OnGotFocus"/>
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Animate(); }
 
-    /// <summary>Draws the word, brackets opened by the eased progress, and corner marks; pressing fills the surface.</summary>
+    /// <summary>Draws the bracketed word flush right, colored and framed by the eased progress; pressing fills the surface.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
@@ -111,28 +111,30 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
         int cell = CharWidth();
         string word = Text.Replace("&", "");
         int wordWidth = TextRenderer.MeasureText(g, word, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
-        int open = (int)MathF.Round(cell * (1 + p));
-        // The word stays centered in the reserved box; both brackets open outward by the same amount, so the frame stays symmetric.
-        int left = (Width - wordWidth) / 2;
+        // The command is set on the character grid and right-aligned to the content edge, like every value column:
+        // "] " never moves, and nothing inside the brackets moves either, so only color and the marks animate.
+        int close = Width - cell;
+        int left = close - cell - wordWidth;
+        int bracket = left - 2 * cell;
         var line = new Rectangle(0, 0, Width, Height);
+        DrawAt(g, "[", bracket, line, color);
         DrawAt(g, word, left, line, color);
-        DrawAt(g, "[", left - open - cell, line, color);
-        DrawAt(g, "]", left + wordWidth + open, line, color);
+        DrawAt(g, "]", close, line, color);
         int mark = (int)MathF.Round(DarkUi.Scale(MarkLength, DeviceDpi) * p);
         if (mark <= 0) return;
+        // Registration marks frame the command's own cells, from "[" to "]", not the reserved width.
         using var pen = new Pen(Color.FromArgb((int)(255 * p), DarkUi.Danger));
-        int r = Width - 1, b = Height - 1;
-        g.DrawLines(pen, [new Point(0, mark), Point.Empty, new Point(mark, 0)]);
+        int l = Math.Max(0, bracket - cell / 2), r = Width - 1, b = Height - 1;
+        g.DrawLines(pen, [new Point(l, mark), new Point(l, 0), new Point(l + mark, 0)]);
         g.DrawLines(pen, [new Point(r - mark, 0), new Point(r, 0), new Point(r, mark)]);
-        g.DrawLines(pen, [new Point(0, b - mark), new Point(0, b), new Point(mark, b)]);
+        g.DrawLines(pen, [new Point(l, b - mark), new Point(l, b), new Point(l + mark, b)]);
         g.DrawLines(pen, [new Point(r - mark, b), new Point(r, b), new Point(r, b - mark)]);
     }
-
     /// <summary>Draws one run of text from <paramref name="x"/>, vertically centered in <paramref name="line"/>.</summary>
     private void DrawAt(Graphics g, string text, int x, Rectangle line, Color color) =>
         DarkUi.Write(g, text, Font, new Rectangle(x, line.Top, Math.Max(0, line.Right - x), line.Height), color);
 
-    /// <summary>One monospaced character cell, the unit the brackets open by.</summary>
+    /// <summary>One monospaced character cell, the unit the command is set on.</summary>
     private int CharWidth() => TextRenderer.MeasureText("0", Font, Size.Empty, TextFormatFlags.NoPadding).Width;
 
     /// <summary>Stops the frame timer with the control.</summary>
