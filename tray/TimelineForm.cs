@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Hotspot.Tray;
 
 /// <summary>A dark incident report: one diagnosis above aligned small multiples, with detail on inspection.</summary>
@@ -7,6 +9,19 @@ internal sealed class TimelineForm : DarkWindow
     private readonly TimelineChart _chart;
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
+    /// <summary>Visible lines of answer before the box scrolls; enough for the requested cause, evidence and steps.</summary>
+    private const int AnswerLines = 9;
+    private const string InvestigateText = "&Investigate", StopText = "&Stop";
+    private readonly Func<string, Action<string>, CancellationToken, Task<string>> _investigate;
+    private readonly Button _investigateButton;
+    private readonly Panel _answerPanel = new() { Dock = DockStyle.Bottom, Visible = false, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
+    private readonly Label _answerHeading = new DarkLabel { Dock = DockStyle.Top, ForeColor = DarkUi.Accent, Text = $"copilot / {CopilotInvestigator.DisplayName}" };
+    private readonly TextBox _answer = new()
+    {
+        Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
+        BackColor = DarkUi.Background, ForeColor = DarkUi.Text, AccessibleName = "Copilot answer"
+    };
+    private CancellationTokenSource? _running;
 
     /// <summary>Raised by the report's history action.</summary>
     public event Action? HistoryRequested;
@@ -14,7 +29,9 @@ internal sealed class TimelineForm : DarkWindow
     public event Action? CapturesFolderRequested;
 
     /// <summary>Keeps the useful incident graphs, removes the Windows frame and verbose duplicated evidence.</summary>
-    public TimelineForm(ServiceMessage incident)
+    /// <param name="incident">The incident to report.</param>
+    /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
+    public TimelineForm(ServiceMessage incident, Func<string, Action<string>, CancellationToken, Task<string>>? investigate = null)
         : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 576))
     {
         _incident = incident;
@@ -24,12 +41,26 @@ internal sealed class TimelineForm : DarkWindow
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
         actions.Controls.Add(DarkUi.Action("&Copy report", CopyReport));
         actions.Controls.Add(DarkUi.Action("&Files", () => CapturesFolderRequested?.Invoke()));
+        _investigate = investigate ?? CopilotInvestigator.InvestigateAsync;
+        _investigateButton = DarkUi.Action(InvestigateText, Investigate);
+        _investigateButton.AccessibleDescription = $"Asks {CopilotInvestigator.DisplayName} to explain this incident from its saved measurements";
+        actions.Controls.Add(_investigateButton);
+        _answer.Font = Font;
+        _answer.HandleCreated += (_, _) =>
+        {
+            SetWindowTheme(_answer.Handle, "DarkMode_Explorer", null);
+            SendMessage(_answer.Handle, SetMarginsMessage, LeftAndRightMargins, IntPtr.Zero);
+        };
+        _answerPanel.Controls.Add(_answer);
+        _answerPanel.Controls.Add(_answerHeading);
         Controls.Add(_chart);
+        Controls.Add(_answerPanel);
         Controls.Add(_diagnosis);
         Controls.Add(_status);
         Controls.Add(actions);
         _chart.SelectionChanged += UpdateEvidence;
         UpdateEvidence();
+        if (_chart.Error is not null) _status.Text = "Summary retained / open Files for saved captures";
         ResumeLayout(performLayout: true);
     }
 
@@ -37,8 +68,99 @@ internal sealed class TimelineForm : DarkWindow
     private void UpdateEvidence()
     {
         _diagnosis.ShowDiagnosis(_chart.SelectedSample ?? _incident);
-        _status.Text = _chart.Error is null ? "" : "Summary retained / open Files for saved captures";
     }
+
+    /// <summary>Starts an investigation, or stops the running one; the answer streams into a panel under the graphs.</summary>
+    private async void Investigate()
+    {
+        if (_running is not null) { _running.Cancel(); return; }
+        using var running = _running = new CancellationTokenSource();
+        string prompt = CopilotInvestigator.Prompt(_incident, _chart.Seconds);
+        _investigateButton.MinimumSize = _investigateButton.Size;
+        _investigateButton.Text = StopText;
+        if (!_answerPanel.Visible) ShowAnswerPanel();
+        _answer.Text = "";
+        _answer.ForeColor = DarkUi.Text;
+        SetStatus($"Investigating with {CopilotInvestigator.DisplayName}: this can take a few minutes", DarkUi.Muted);
+        try
+        {
+            string answer = await _investigate(prompt, text => BeginInvokeIfOpen(() => { if (_running == running) ShowAnswer(text); }), running.Token);
+            if (IsDisposed) return;
+            ShowAnswer(answer);
+            SetStatus("Suggested by Copilot from the saved measurements; verify before acting", DarkUi.Muted);
+        }
+        catch (OperationCanceledException) when (running.IsCancellationRequested)
+        {
+            if (IsDisposed) return;
+            SetStatus("Investigation stopped", DarkUi.Muted);
+        }
+        catch (Exception e)
+        {
+            TrayLog.Write($"investigate failed: {e.GetType().Name}: {e.Message}");
+            if (IsDisposed) return;
+            SetStatus($"investigate: {FirstLine(e.Message)}", DarkUi.Danger);
+        }
+        finally
+        {
+            if (_running == running) _running = null;
+            if (!IsDisposed) _investigateButton.Text = InvestigateText;
+        }
+    }
+
+    /// <summary>Grows the window by the answer panel, within the screen, so the graphs keep their height.</summary>
+    private void ShowAnswerPanel()
+    {
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        _answerPanel.Height = _answerPanel.Padding.Vertical + _answerHeading.Height + AnswerLines * DarkUi.LineHeight(_answer.Font, DeviceDpi);
+        int height = Math.Min(Height + _answerPanel.Height, area.Height);
+        _answerPanel.Visible = true;
+        SetBounds(Left, Math.Clamp(Top, area.Top, area.Bottom - height), Width, height);
+    }
+
+    /// <summary>Replaces the answer text with Windows line breaks, keeping the reader's scroll position at the end while it streams.</summary>
+    private void ShowAnswer(string text)
+    {
+        _answer.Text = text.ReplaceLineEndings("\r\n");
+        int lines = _answer.GetLineFromCharIndex(_answer.TextLength) + 1;
+        _answer.ScrollBars = lines * DarkUi.LineHeight(_answer.Font, DeviceDpi) > _answer.ClientSize.Height ? ScrollBars.Vertical : ScrollBars.None;
+        _answer.SelectionStart = _answer.TextLength;
+        _answer.ScrollToCaret();
+    }
+
+    /// <summary>Shows one status line in the given color.</summary>
+    private void SetStatus(string text, Color color)
+    {
+        _status.ForeColor = color;
+        _status.Text = text;
+    }
+
+    /// <summary>Marshals SDK-thread updates to the UI, dropping them once the report is closed.</summary>
+    private void BeginInvokeIfOpen(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(action); }
+        catch (InvalidOperationException) { }
+    }
+
+    /// <summary>The first line of an error, short enough for the status line.</summary>
+    private static string FirstLine(string message) => message.Split('\n', 2)[0].Trim();
+
+    /// <summary>Stops a running investigation with the report.</summary>
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _running?.Cancel();
+        base.OnFormClosed(e);
+    }
+
+    /// <summary>EM_SETMARGINS with EC_LEFTMARGIN | EC_RIGHTMARGIN: zero inner margins put the answer on the heading's text column.</summary>
+    private const int SetMarginsMessage = 0xD3;
+    private static readonly IntPtr LeftAndRightMargins = 3;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr window, string? subAppName, string? subIdList);
 
     /// <summary>Preserves all findings and observed processes for sharing without putting the dump on screen.</summary>
     private void CopyReport()
@@ -56,12 +178,12 @@ internal sealed class TimelineForm : DarkWindow
         {
             Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
                 $"{scope}\r\nSuspected findings, not proof of cause:\r\n{findings}\r\n{signals}\r\nTimeline: {_incident.Timeline}");
-            _status.Text = "Report copied";
+            SetStatus("Report copied", DarkUi.Muted);
         }
         catch (System.Runtime.InteropServices.ExternalException e)
         {
             TrayLog.Write($"copy incident report failed: {e.Message}");
-            _status.Text = "Clipboard busy / try Copy report again";
+            SetStatus("Clipboard busy / try Copy report again", DarkUi.Danger);
         }
     }
 }

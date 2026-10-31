@@ -529,6 +529,7 @@ internal static class TrayTests
         typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
         Check(Clipboard.GetText().Contains("Suspected findings, not proof"), "copy report preserves diagnostic qualification");
         viewer.Close();
+        RunInvestigateChecks(incident, screenshots);
         using var unknown = new TimelineForm(new ServiceMessage
         {
             Type = "incident", Start = start, End = start, Timeline = timeline, Stall = true,
@@ -545,6 +546,80 @@ internal static class TrayTests
         missing.Close();
     }
 
+    /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
+    private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)
+    {
+        TaskCompletionSource<string> gate = new();
+        Action<string>? stream = null;
+        string prompt = "";
+        CancellationToken token = default;
+        Task<string> Fake(string text, Action<string> partial, CancellationToken cancel)
+        {
+            gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            (prompt, stream, token) = (text, partial, cancel);
+            cancel.Register(() => gate.TrySetCanceled(cancel));
+            return gate.Task;
+        }
+        // The app's message loop supplies the WinForms context the investigation's await resumes on.
+        void Click(Button button)
+        {
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            button.PerformClick();
+        }
+        static void Until(Func<bool> done)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!done() && clock.ElapsedMilliseconds < 5000) { Application.DoEvents(); Thread.Sleep(5); }
+        }
+
+        string empty = CopilotInvestigator.Prompt(new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End }, []);
+        Check(empty.Contains("- none") && empty.Contains("No per-second timeline"), "an incident without findings or timeline says so instead of inventing data");
+        using var viewer = new TimelineForm(incident, Fake);
+        viewer.Show();
+        Application.DoEvents();
+        var button = (Button)Get(viewer, "_investigateButton")!;
+        var panel = (Panel)Get(viewer, "_answerPanel")!;
+        var answer = (TextBox)Get(viewer, "_answer")!;
+        var status = (Label)Get(viewer, "_status")!;
+        int height = viewer.Height, width = button.Width;
+        Check(!panel.Visible && button.AccessibleDescription!.Contains(CopilotInvestigator.DisplayName), "Investigate names its model and keeps the report unchanged until used");
+
+        Click(button);
+        string[] lines = prompt.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Check(prompt.Contains(incident.Findings[0].Culprit) && lines.Count(l => l.StartsWith("t+") || l.StartsWith("t-")) == 58,
+            "the prompt carries the ranked findings and one digest line per saved second");
+        Check(button.Text == "&Stop" && button.Width == width && panel.Visible && viewer.Height > height &&
+            Screen.FromControl(viewer).WorkingArea.Contains(viewer.Bounds), "a running investigation offers Stop in place and grows the report within the screen");
+        Task.Run(() => stream!("Likely cause: CPU")).Wait();
+        Until(() => answer.Text.Length > 0);
+        Check(answer.Text == "Likely cause: CPU" && status.Text.StartsWith("Investigating") && answer.ScrollBars == ScrollBars.None, "partial answer text streams into the report without an idle scrollbar");
+        CheckNoClippedText(viewer, "Investigating");
+        SaveScreenshot(viewer, screenshots, "investigate-running.png");
+        Task.Run(() => stream!(string.Join("\n", Enumerable.Repeat("Evidence: line", 20)))).Wait();
+        Until(() => answer.ScrollBars == ScrollBars.Vertical);
+        Check(answer.ScrollBars == ScrollBars.Vertical, "a long answer gains a scrollbar");
+        const string Final = "Likely cause: CPU pressure.\nEvidence: cpu 95% at t+5.\nNext steps: close the busy app.";
+        gate.SetResult(Final);
+        Until(() => status.Text.StartsWith("Suggested"));
+        Check(answer.Text == Final.ReplaceLineEndings("\r\n") && status.ForeColor == DarkUi.Muted && button.Text == "&Investigate" && answer.ScrollBars == ScrollBars.None,
+            "the final answer replaces the stream and is labelled as a suggestion to verify");
+        CheckNoClippedText(viewer, "Investigated");
+        SaveScreenshot(viewer, screenshots, "investigate-answer.png");
+
+        int grown = viewer.Height;
+        Click(button);
+        Check(viewer.Height == grown && answer.Text.Length == 0, "a second investigation reuses the open answer panel");
+        Click(button);
+        Until(() => status.Text == "Investigation stopped");
+        Check(token.IsCancellationRequested && button.Text == "&Investigate", "Stop cancels the running investigation");
+        Click(button);
+        gate.SetException(new InvalidOperationException("Not signed in to Copilot\nrun copilot login"));
+        Until(() => status.Text.StartsWith("investigate:"));
+        Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger, "a failure shows its first line in the status color for errors");
+        Click(button);
+        viewer.Close();
+        Check(token.IsCancellationRequested, "closing the report cancels its investigation");
+    }
     /// <summary>Verifies Top causes ranks the saved log merged with replayed incidents, in place, and hands a chosen cause to History.</summary>
     private static void RunTopCausesChecks(string logDirectory, ServiceMessage incident, long start, string? screenshots)
     {

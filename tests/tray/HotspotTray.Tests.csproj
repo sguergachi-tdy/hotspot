@@ -13,4 +13,7 @@
   <ItemGroup>
     <Compile Include="..\..\tray\*.cs" Link="Tray\%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.28" />
+  </ItemGroup>
 </Project>

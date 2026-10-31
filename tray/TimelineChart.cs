@@ -31,6 +31,8 @@ internal sealed class TimelineChart : Control
     public ServiceMessage? SelectedSample => _hover >= 0 ? _seconds[_hover] : null;
     /// <summary>A recoverable file error displayed inside the report rather than a modal dialog.</summary>
     public string? Error => _error;
+    /// <summary>Every saved second in time order, as loaded once from the timeline file.</summary>
+    public IReadOnlyList<ServiceMessage> Seconds => _seconds;
 
     /// <summary>Loads once, orders actual timestamps, and highlights the finding's signal without hiding other evidence.</summary>
     public TimelineChart(ServiceMessage incident)

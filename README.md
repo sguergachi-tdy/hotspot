@@ -94,6 +94,15 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
+* **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, max reasoning) to explain the
+  incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
+  ranked findings, peaks, and one line per saved second (system signals plus the top processes and
+  drivers). The session has no tools, so the model cannot read files, run commands, or change the
+  machine. The answer streams into a panel under the graphs as "Likely cause / Evidence / Next steps";
+  it is a suggestion to verify, not a diagnosis. Max reasoning can take a few minutes; the button
+  becomes **Stop** while it runs, and closing the report cancels it. Errors (for example, not signed in
+  to Copilot) show in red on the status line and in `tray.log`. You must be signed in to GitHub Copilot.
+  The bundled runtime adds about 125 MB to `bin`.
 
 Findings are suspected, not proof of cause. High usage alone does not implicate a process.
 Unidentified lag stays unidentified; interrupt load means DPC/ISR, not ordinary per-core CPU use.
@@ -107,7 +116,7 @@ popup; drag the header to move a window and its edges to resize.
 
 ## Build
 
-Needs MSVC x64 build tools (VS 2019+) and the .NET 9 SDK.
+Needs MSVC x64 build tools (VS 2019+), the .NET 9 SDK, and network access on first build (NuGet restores the Copilot SDK).
 
 ```
 build.cmd
