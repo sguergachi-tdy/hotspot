@@ -786,8 +786,20 @@ internal static class TrayTests
             Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), $"at rest the closing bracket ends on the value column's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, (Control)Get(flyout, "_wake")!)})");
             SaveScreenshot(flyout, screenshots, "kill-rest.png");
             Mouse(kill, "OnMouseEnter", Point.Empty);
+            MethodInfo shown = typeof(TerminalButton).GetMethod("Shown", PrivateInstance)!;
+            string decoding = (string)shown.Invoke(kill, ["kill"])!;
+            Check(!SystemInformation.UIEffectsEnabled || decoding.Length == 4 && decoding != "kill",
+                $"hover decodes the word through same-width terminal glyphs ({decoding})");
             Pump(SettleMs);
-            Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill), "hover eases the command fully into its red, open-bracket state");
+            Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill) && (string)shown.Invoke(kill, ["kill"])! == "kill",
+                "hover eases the command fully into its red, framed state and the word locks in");
+            kill.Pressed = true;
+            using (var pressed = new Bitmap(kill.Width, kill.Height))
+            {
+                kill.DrawToBitmap(pressed, kill.ClientRectangle);
+                Check(pressed.GetPixel(1, kill.Height / 2).ToArgb() == DarkUi.Background.ToArgb(), "pressing never fills a box behind the command");
+            }
+            kill.Pressed = false;
             Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), "hover never moves the command off the grid");
             SaveScreenshot(flyout, screenshots, "kill-hover.png");
             Mouse(kill, "OnMouseLeave", Point.Empty);
