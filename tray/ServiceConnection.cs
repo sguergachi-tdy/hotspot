@@ -127,6 +127,7 @@ internal sealed class ServiceConnection : IDisposable
         try
         {
             ServiceMessage? message = JsonSerializer.Deserialize<ServiceMessage>(line, JsonOptions);
+            if (message is { Type: "cleared" }) return message;
             long minimumTime = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
             long maximumTime = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
             bool validTime = message is { Type: "sample" } ? message.Time >= minimumTime && message.Time <= maximumTime

@@ -142,6 +142,7 @@ void Monitor::tick() {
   pipe_.broadcast(line);
   history_.add(sample, line, assessment);
 
+  if (clearRequested_.exchange(false)) clearIncidents();
   if (auto incident = episodes_.onTick(sample.unixMs, sample, assessment)) recordIncident(*incident);
   if (markRequested_.exchange(false)) recordIncident(history_.markedIncident(sample.unixMs, kMarkLookbackMs));
 
@@ -198,6 +199,9 @@ void Monitor::handleCommand(const std::string& command) {
     logger::info("command: capture");
     capture_.requestSave();
     markRequested_ = true;
+  } else if (command == "clear") {
+    logger::info("command: clear");
+    clearRequested_ = true;
   } else if (command.starts_with("mode ")) {
     CaptureMode mode;
     if (parseCaptureMode(command.substr(5), mode)) capture_.setMode(mode);
@@ -227,6 +231,21 @@ void Monitor::recordIncident(const Incident& incident) {
   const std::string framed = line + "\n";
   DWORD written = 0;
   if (file) WriteFile(file.get(), framed.data(), static_cast<DWORD>(framed.size()), &written, nullptr);
+}
+
+void Monitor::clearIncidents() {
+  {
+    std::lock_guard lock(backlogMutex_);
+    recentIncidents_.clear();
+  }
+  for (const wchar_t* name : {L"incidents.jsonl", L"incidents.jsonl.1"}) {
+    const std::wstring path = dataDirectory_ + L"\\" + name;
+    if (DeleteFileW(path.c_str())) continue;
+    const DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND) logger::warn("clear: cannot delete {} (error {})", toUtf8(path), error);
+  }
+  pruneOldestFiles(dataDirectory_ + L"\\captures", L"incident-*.jsonl", 0);
+  pipe_.broadcast(R"({"type":"cleared"})");
 }
 
 std::vector<std::string> Monitor::backlog() {

@@ -241,6 +241,25 @@ internal static class TrayTests
         historyHost.UpdateContent(true, first, [incident], [], capturePending: true, captureStatus: "Saving");
         Check(history.Visible && ((Button)Get(historyHost, "_capture")!).Text == "Saving...",
             "capture progress updates in place without navigating away from history");
+        int clears = 0;
+        historyHost.ClearRequested += () => clears++;
+        var clear = (Button)Get(history, "_clear")!;
+        var historyStatus = (Label)Get(history, "_status")!;
+        Check(clear.Enabled, "Clear is available while incidents exist");
+        clear.PerformClick();
+        historyHost.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
+        Check(clears == 0 && clear.Text.Contains("Confirm") && historyStatus.Text.Contains("keeps WPR"),
+            "the first Clear click only arms it, and its warning survives live status refreshes");
+        SaveScreenshot(historyHost, screenshots, "history-clear-confirm.png");
+        CheckNoClippedText(historyHost, "History clear confirmation");
+        clear.PerformClick();
+        Check(clears == 1 && !clear.Text.Contains("Confirm"), "a second click confirms Clear once and disarms it");
+        clear.PerformClick();
+        ((RadioButton)Get(historyHost, "_liveTab")!).PerformClick();
+        ((RadioButton)Get(historyHost, "_historyTab")!).PerformClick();
+        Check(clears == 1 && !clear.Text.Contains("Confirm"), "leaving History disarms an unconfirmed Clear");
+        historyHost.UpdateContent(true, first, [], []);
+        Check(!clear.Enabled, "Clear is disabled when there is nothing to delete");
         historyHost.Hide();
 
         using var flyout = new FlyoutForm();
@@ -807,6 +826,23 @@ internal static class TrayTests
             Invoke(tray, "CaptureNow");
             Invoke(tray, "OnMessage", marked);
             Check(Viewer(tray) is { Visible: true }, "fresh capture works after reconnect");
+
+            output.SetLength(0);
+            Invoke(tray, "ClearIncidents");
+            var incidents = (LinkedList<ServiceMessage>)Get(tray, "_incidents")!;
+            Check(System.Text.Encoding.UTF8.GetString(output.ToArray()).Trim() == "clear" && incidents.Count > 0,
+                "Clear sends the clear command and keeps history until the collector confirms");
+            Invoke(tray, "OnMessage", ServiceConnection.Parse("{\"type\":\"cleared\"}")!);
+            Check(incidents.Count == 0 && Viewer(tray) is null && !(bool)Get(tray, "_clearPending")! && (string)Get(tray, "_captureStatus")! == "Incidents cleared",
+                "the collector's confirmation empties history and closes the report whose files were deleted");
+            Invoke(tray, "ClearIncidents");
+            Invoke(tray, "OnConnectedChanged", false);
+            Check((string)Get(tray, "_captureStatus")! == "Clear interrupted / try again", "a disconnect before confirmation reports an interrupted clear");
+            Set(connection, "_writer", null);
+            Invoke(tray, "ClearIncidents");
+            Check((string)Get(tray, "_captureStatus")! == "Clear failed / collector offline" && !(bool)Get(tray, "_clearPending")!, "an offline clear fails visibly");
+            Set(connection, "_writer", writer);
+            Invoke(tray, "OnConnectedChanged", true);
 
             writer.Dispose();
             Check(!connection.Send("capture"), "disposed writer reports failure");

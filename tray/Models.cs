@@ -42,7 +42,7 @@ internal sealed class CaptureInfo
 }
 
 /// <summary>
-/// One line from the service. <see cref="Type"/> is "sample" or "incident"; fields not used by
+/// One line from the service. <see cref="Type"/> is "sample", "incident", or "cleared" (all incidents were deleted); fields not used by
 /// that type keep their defaults. A single shape keeps parsing to one call.
 /// </summary>
 internal sealed class ServiceMessage

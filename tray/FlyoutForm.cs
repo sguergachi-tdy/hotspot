@@ -45,6 +45,8 @@ internal sealed class FlyoutForm : DarkWindow
     public event Action? CaptureRequested;
     /// <summary>Raised by history's saved-files action.</summary>
     public event Action? CapturesFolderRequested;
+    /// <summary>Raised once history's Clear has been confirmed; the tray asks the collector to delete incidents.</summary>
+    public event Action? ClearRequested;
 
     /// <summary>Starts at a typical Live height; <see cref="FitToContent"/> then sizes it to what is actually shown.</summary>
     public FlyoutForm() : base("hotspot", new Size(LogicalWidth, 496))
@@ -61,7 +63,7 @@ internal sealed class FlyoutForm : DarkWindow
         _capture.FlatAppearance.BorderSize = 1;
         _capture.FlatAppearance.BorderColor = DarkUi.Accent;
         _capture.Enabled = false;
-        _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke())
+        _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
         };

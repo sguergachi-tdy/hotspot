@@ -60,6 +60,9 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
   how long ago it happened ("5 min ago", "3 hrs ago") under its time.
+  **Clear** (beside **Files**) asks for a second click within five seconds, then has the collector delete
+  every incident: its in-memory list, `incidents.jsonl` and `.1`, and the `captures\incident-*.jsonl` timelines.
+  WPR traces (`.etl`) are kept. History empties only once the collector confirms.
   **Top causes** ranks every culprit across the whole saved incident log (`incidents.jsonl` and its rotated
   `.1` file in the collector's data folder, re-read in the background each time the tab opens), by total
   disrupted time, then incident count, then recency. Each row shows the total time, the culprit's most frequent

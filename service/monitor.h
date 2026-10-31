@@ -36,6 +36,9 @@ class Monitor {
   void governSelf();
   void handleCommand(const std::string& command);
   void recordIncident(const Incident& incident);
+  /// Forgets every incident: the retained backlog, the incident log and its rotation, and the
+  /// per-incident timelines (WPR traces are kept). Then tells clients with a "cleared" message.
+  void clearIncidents();
   /// Restores retained metadata from the rotating log before starting pipe clients.
   void restoreIncidents();
   /// Saves the samples around `incident` to captures\incident-<start>-<end>.jsonl; returns the
@@ -62,6 +65,7 @@ class Monitor {
   SampleHistory history_;
   bool stopRequested_ = false;
   std::atomic<bool> markRequested_{false};
+  std::atomic<bool> clearRequested_{false};
 
   uint64_t tickCount_ = 0;
   uint64_t lastOwnCpu100ns_ = 0;

@@ -28,6 +28,7 @@ internal sealed class TrayContext : ApplicationContext
     private ServiceMessage? _lastSample;
     private bool _connected;
     private bool _capturePending;
+    private bool _clearPending;
     private DateTime _captureRequestedAt;
     private string _captureStatus = "";
     private DateTime _lastBalloon = DateTime.MinValue;
@@ -73,6 +74,7 @@ internal sealed class TrayContext : ApplicationContext
         _flyout.IncidentClicked += ShowTimeline;
         _flyout.CaptureRequested += CaptureNow;
         _flyout.CapturesFolderRequested += OpenCapturesFolder;
+        _flyout.ClearRequested += ClearIncidents;
         _hotkey = new HotkeyWindow(CaptureNow);
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -134,6 +136,13 @@ internal sealed class TrayContext : ApplicationContext
                 else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, ToolTipIcon.Warning);
             }
         }
+        else if (message.Type == "cleared")
+        {
+            _incidents.Clear();
+            _clearPending = false;
+            _timeline?.Close(); // Its timeline file has just been deleted.
+            _captureStatus = "Incidents cleared";
+        }
         Refresh();
     }
 
@@ -152,6 +161,8 @@ internal sealed class TrayContext : ApplicationContext
                 _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Collector disconnected before capture completed. Try Capture now again.", ToolTipIcon.Warning);
             }
             _capturePending = false;
+            if (_clearPending) _captureStatus = "Clear interrupted / try again";
+            _clearPending = false;
         }
         // Keep history visible while reconnecting; replayed incidents replace matching entries below.
         Refresh();
@@ -245,6 +256,14 @@ internal sealed class TrayContext : ApplicationContext
             ? "Saving / viewer opens when ready"
             : "Capture failed / try again";
         _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, _capturePending ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        Refresh();
+    }
+
+    /// <summary>Asks the collector to delete every incident; history empties when it confirms with "cleared".</summary>
+    private void ClearIncidents()
+    {
+        _clearPending = _connection.Send("clear");
+        _captureStatus = _clearPending ? "Clearing incidents" : "Clear failed / collector offline";
         Refresh();
     }
 
