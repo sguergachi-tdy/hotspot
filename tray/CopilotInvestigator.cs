@@ -5,6 +5,10 @@ using GitHub.Copilot;
 
 namespace Hotspot.Tray;
 
+/// <summary>An investigation so far: the answer text, every streamed character including the model's visible thinking,
+/// and the output tokens Copilot reports once a model call completes (null until then).</summary>
+internal readonly record struct InvestigationProgress(string Answer, int StreamedChars, long? OutputTokens);
+
 /// <summary>
 /// Asks Copilot, through the Copilot SDK and its bundled CLI runtime, to explain one saved incident.
 /// The session has no tools: the model sees only the measured digest in the prompt and cannot read files, run commands, or change the machine.
@@ -32,10 +36,10 @@ internal static class CopilotInvestigator
         "'Next steps:' two or three concrete actions the user can take. Never suggest disabling security software or editing the registry.";
 
     /// <summary>
-    /// Streams an answer for <paramref name="prompt"/>, reporting the text so far through <paramref name="partial"/> (on an SDK thread),
-    /// and returns the final answer. Throws when Copilot is unavailable, the user is not signed in, or <paramref name="cancel"/> fires.
+    /// Streams an answer for <paramref name="prompt"/>, reporting progress through <paramref name="partial"/> (on an SDK thread) as answer or thinking text
+    /// arrives and when token usage is reported, and returns the final answer. Throws when Copilot is unavailable, the user is not signed in, or <paramref name="cancel"/> fires.
     /// </summary>
-    public static async Task<string> InvestigateAsync(string prompt, Action<string> partial, CancellationToken cancel)
+    public static async Task<string> InvestigateAsync(string prompt, Action<InvestigationProgress> partial, CancellationToken cancel)
     {
         var clock = Stopwatch.StartNew();
         await using var client = new CopilotClient(new CopilotClientOptions { WorkingDirectory = Path.GetTempPath() });
@@ -50,16 +54,37 @@ internal static class CopilotInvestigator
             SystemMessage = new SystemMessageConfig { Mode = SystemMessageMode.Replace, Content = Instructions },
         }, cancel);
         var text = new StringBuilder();
-        using IDisposable subscription = session.On<AssistantMessageDeltaEvent>(delta =>
+        int streamed = 0;
+        long? inputTokens = null, outputTokens = null;
+        void Stream(string? delta, bool answer)
         {
-            string snapshot;
-            lock (text) snapshot = text.Append(delta.Data.DeltaContent).ToString();
-            partial(snapshot);
+            InvestigationProgress progress;
+            lock (text)
+            {
+                if (answer) text.Append(delta);
+                streamed += delta?.Length ?? 0;
+                progress = new(text.ToString(), streamed, outputTokens);
+            }
+            partial(progress);
+        }
+        using IDisposable answering = session.On<AssistantMessageDeltaEvent>(delta => Stream(delta.Data.DeltaContent, answer: true));
+        using IDisposable thinking = session.On<AssistantReasoningDeltaEvent>(delta => Stream(delta.Data.DeltaContent, answer: false));
+        using IDisposable usage = session.On<AssistantUsageEvent>(used =>
+        {
+            if (used.Data.OutputTokens is not long output) return;
+            lock (text)
+            {
+                outputTokens = (outputTokens ?? 0) + output;
+                inputTokens = (inputTokens ?? 0) + (used.Data.InputTokens ?? 0);
+            }
+            Stream(null, answer: false);
         });
         AssistantMessageEvent? reply = await session.SendAndWaitAsync(new MessageOptions { Prompt = prompt }, AnswerTimeout, cancel);
         string answer;
         lock (text) answer = (reply?.Data.Content is { Length: > 0 } content ? content : text.ToString()).Trim();
-        TrayLog.Write($"investigate: {Model}/{ReasoningEffort} answered in {clock.ElapsedMilliseconds} ms ({answer.Length} chars)");
+        lock (text)
+            TrayLog.Write($"investigate: {Model}/{ReasoningEffort} answered in {clock.ElapsedMilliseconds} ms ({answer.Length} chars, {streamed} streamed, " +
+                $"tokens in {inputTokens?.ToString(CultureInfo.InvariantCulture) ?? "?"} out {outputTokens?.ToString(CultureInfo.InvariantCulture) ?? "?"})");
         return answer.Length > 0 ? answer : throw new InvalidOperationException("Copilot returned an empty answer");
     }
 

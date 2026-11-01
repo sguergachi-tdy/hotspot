@@ -12,7 +12,7 @@ internal sealed class TimelineForm : DarkWindow
     /// <summary>Visible lines of answer before the box scrolls; enough for the requested cause, evidence and steps.</summary>
     private const int AnswerLines = 9;
     private const string InvestigateText = "&Investigate", StopText = "&Stop";
-    private readonly Func<string, Action<string>, CancellationToken, Task<string>> _investigate;
+    private readonly Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>> _investigate;
     private readonly Button _investigateButton;
     private readonly Panel _answerPanel = new() { Dock = DockStyle.Bottom, Visible = false, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private readonly Label _answerHeading = new DarkLabel { Dock = DockStyle.Top, ForeColor = DarkUi.Accent, Text = $"copilot / {CopilotInvestigator.DisplayName}" };
@@ -49,7 +49,7 @@ internal sealed class TimelineForm : DarkWindow
     /// <summary>Keeps the useful incident graphs, removes the Windows frame and verbose duplicated evidence.</summary>
     /// <param name="incident">The incident to report.</param>
     /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
-    public TimelineForm(ServiceMessage incident, Func<string, Action<string>, CancellationToken, Task<string>>? investigate = null)
+    public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null)
         : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 576))
     {
         _incident = incident;
@@ -108,7 +108,12 @@ internal sealed class TimelineForm : DarkWindow
         SetStatus($"Investigating with {CopilotInvestigator.DisplayName}: this can take a few minutes", DarkUi.Muted);
         try
         {
-            string answer = await _investigate(prompt, text => BeginInvokeIfOpen(() => { if (_running == running) ShowAnswer(text); }), running.Token);
+            string answer = await _investigate(prompt, progress => BeginInvokeIfOpen(() =>
+            {
+                if (_running != running) return;
+                _progress.Report(progress);
+                if (progress.Answer.Length > 0) ShowAnswer(progress.Answer);
+            }), running.Token);
             if (IsDisposed) return;
             ShowAnswer(answer);
             _progress.Finish(ScanPhase.Done);
@@ -172,7 +177,7 @@ internal sealed class TimelineForm : DarkWindow
         while (same < _typed && same < next.Length && next[same] == _received[same]) same++;
         _typed = same;
         _received = next;
-        _progress.SetChars(next.Length);
+
         if (next.Length > 0 && !_expanded) ExpandAnswer();
         // Without animation effects the answer appears as it arrives.
         if (!SystemInformation.UIEffectsEnabled) _typed = next.Length;

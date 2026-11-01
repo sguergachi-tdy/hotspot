@@ -8,7 +8,8 @@ internal enum ScanPhase { Analyzing, Writing, Done, Stopped, Fault }
 
 /// <summary>
 /// One line of investigation progress in the style of an instrument panel: a fixed stage label, a short fixed row of meter cells
-/// swept by an amber scanner head with a fading trail, and a fixed-width elapsed time and character count, centered as one group.
+/// swept by an amber scanner head with a fading trail, and a fixed-width elapsed time and token count, centered as one group.
+/// The count is an estimate, marked "~", from streamed characters until Copilot reports the real output tokens.
 /// Every slot is reserved at its widest, so nothing on the line moves while it runs; it animates only while running.
 /// </summary>
 internal sealed class ScanIndicator : Control
@@ -25,14 +26,18 @@ internal sealed class ScanIndicator : Control
     /// <summary>How much a finished meter keeps of the head color: lit enough to read as complete, dim enough not to compete with the answer.</summary>
     private const float SettledGlow = 0.4f;
     private const int SecondsPerMinute = 60;
-    private const double CharsPerK = 1000;
+    private const double TokensPerK = 1000;
+    /// <summary>Typical characters per token for English text; good enough for a live estimate that is replaced by the reported count.</summary>
+    private const int CharsPerToken = 4;
     /// <summary>Character cells between the label, the meter and the readout.</summary>
     private const int SlotGapChars = 2;
-    /// <summary>The widest readout the slot reserves; elapsed and characters are padded to it.</summary>
-    private const string WidestReadout = "00:00 000.0k";
+    /// <summary>The widest readout the slot reserves; elapsed and tokens are padded to it.</summary>
+    private const string WidestReadout = "00:00 ~000.0k tok";
     private readonly System.Windows.Forms.Timer _frames = new() { Interval = FrameMs };
     private readonly Stopwatch _clock = new();
-    private int _chars;
+    private long _tokens;
+    /// <summary>Whether <see cref="_tokens"/> is Copilot's reported count rather than an estimate.</summary>
+    private bool _exact;
 
     /// <summary>The current stage.</summary>
     public ScanPhase Phase { get; private set; } = ScanPhase.Done;
@@ -53,7 +58,8 @@ internal sealed class ScanIndicator : Control
     /// <summary>Starts a new run from zero.</summary>
     public void Start()
     {
-        _chars = 0;
+        _tokens = 0;
+        _exact = false;
         _clock.Restart();
         SetPhase(ScanPhase.Analyzing);
         // Without animation effects the meter rests and only the clock ticks.
@@ -61,12 +67,14 @@ internal sealed class ScanIndicator : Control
         _frames.Start();
     }
 
-    /// <summary>Records how much of the answer has arrived; the first text moves the stage to writing.</summary>
-    public void SetChars(int chars)
+    /// <summary>Records the tokens so far, reported or estimated; the first answer text moves the stage to writing.</summary>
+    public void Report(InvestigationProgress progress)
     {
         if (!Running) return;
-        _chars = chars;
-        if (chars > 0 && Phase == ScanPhase.Analyzing) SetPhase(ScanPhase.Writing);
+        _exact = progress.OutputTokens is not null;
+        _tokens = progress.OutputTokens ?? progress.StreamedChars / CharsPerToken;
+        if (progress.Answer.Length > 0 && Phase == ScanPhase.Analyzing) SetPhase(ScanPhase.Writing);
+        Invalidate();
     }
 
     /// <summary>Stops the clock and the sweep and shows how the run ended.</summary>
@@ -88,12 +96,12 @@ internal sealed class ScanIndicator : Control
     /// <summary>The stage as the instrument label prints it.</summary>
     private static string Label(ScanPhase phase) => phase.ToString().ToUpperInvariant();
 
-    /// <summary>The elapsed time and received characters, always <see cref="WidestReadout"/> wide.</summary>
+    /// <summary>The elapsed time and tokens, "~" while estimated, always <see cref="WidestReadout"/> wide.</summary>
     private string Readout()
     {
         int seconds = (int)_clock.Elapsed.TotalSeconds;
-        string chars = (_chars / CharsPerK).ToString("0.0", CultureInfo.InvariantCulture) + "k";
-        return string.Create(CultureInfo.InvariantCulture, $"{seconds / SecondsPerMinute:00}:{seconds % SecondsPerMinute:00} {chars,6}");
+        string tokens = (_exact ? "" : "~") + (_tokens / TokensPerK).ToString("0.0", CultureInfo.InvariantCulture) + "k";
+        return string.Create(CultureInfo.InvariantCulture, $"{seconds / SecondsPerMinute:00}:{seconds % SecondsPerMinute:00} {tokens,7} tok");
     }
 
     /// <summary>Draws the label slot, the meter cells, and the readout slot on one line.</summary>

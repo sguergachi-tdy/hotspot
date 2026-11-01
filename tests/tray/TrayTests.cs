@@ -550,10 +550,10 @@ internal static class TrayTests
     private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)
     {
         TaskCompletionSource<string> gate = new();
-        Action<string>? stream = null;
+        Action<InvestigationProgress>? stream = null;
         string prompt = "";
         CancellationToken token = default;
-        Task<string> Fake(string text, Action<string> partial, CancellationToken cancel)
+        Task<string> Fake(string text, Action<InvestigationProgress> partial, CancellationToken cancel)
         {
             gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             (prompt, stream, token) = (text, partial, cancel);
@@ -602,10 +602,16 @@ internal static class TrayTests
         int compact = viewer.Height;
         Until(() => MeterGlow(progress) > 0);
         Check(!SystemInformation.UIEffectsEnabled || MeterGlow(progress) > 0, "the scanner head sweeps the meter in the accent color while waiting");
-        string readout = (string)progress.GetType().GetMethod("Readout", PrivateInstance)!.Invoke(progress, null)!;
-        Check(readout.Length == "00:00 000.0k".Length && readout.StartsWith("00:0"), $"the readout is fixed-width, so the line never shifts ({readout})");
+        string Readout() => (string)progress.GetType().GetMethod("Readout", PrivateInstance)!.Invoke(progress, null)!;
+        string readout = Readout();
+        Check(readout.Length == "00:00 ~000.0k tok".Length && readout.StartsWith("00:0") && readout.EndsWith("~0.0k tok"),
+            $"the readout is fixed-width, so the line never shifts, and starts at an estimated zero ({readout})");
+        Task.Run(() => stream!(new InvestigationProgress("", 4800, null))).Wait();
+        Until(() => Readout().EndsWith("~1.2k tok"));
+        Check(Readout().EndsWith("~1.2k tok") && progress.Phase == ScanPhase.Analyzing && !answer.Visible,
+            $"streamed thinking moves the estimated token count while still analyzing ({Readout()})");
         SaveScreenshot(viewer, screenshots, "investigate-analyzing.png");
-        Task.Run(() => stream!("Likely cause: CPU")).Wait();
+        Task.Run(() => stream!(new InvestigationProgress("Likely cause: CPU", 4817, null))).Wait();
         Until(() => answer.Text.Length > 0);
         Check(answer.Visible && answer.Top == progress.Bottom && viewer.Height > compact, "the answer area opens only when the first text arrives");
         Check(!SystemInformation.UIEffectsEnabled || Typed(answer).Length < "Likely cause: CPU".Length && answer.Text.EndsWith('\u2588'),
@@ -615,10 +621,14 @@ internal static class TrayTests
         Check(progress.Phase == ScanPhase.Writing, "the first streamed text moves the progress line to writing");
         CheckNoClippedText(viewer, "Investigating");
         SaveScreenshot(viewer, screenshots, "investigate-running.png");
-        Task.Run(() => stream!(string.Join("\n", Enumerable.Repeat("Evidence: line", 20)))).Wait();
+        string longAnswer = string.Join("\n", Enumerable.Repeat("Evidence: line", 20));
+        Task.Run(() => stream!(new InvestigationProgress(longAnswer, 4800 + longAnswer.Length, null))).Wait();
         Until(() => answer.ScrollBars == ScrollBars.Vertical);
         Check(answer.ScrollBars == ScrollBars.Vertical, "a long answer gains a scrollbar");
         const string Final = "Likely cause: CPU pressure.\nEvidence: cpu 95% at t+5.\nNext steps: close the busy app.";
+        Task.Run(() => stream!(new InvestigationProgress(longAnswer, 4800 + longAnswer.Length, 2345))).Wait();
+        Until(() => Readout().EndsWith(" 2.3k tok"));
+        Check(Readout().EndsWith("   2.3k tok"), $"Copilot's reported output tokens replace the estimate, without the ~ ({Readout()})");
         gate.SetResult(Final);
         Until(() => status.Text.StartsWith("Suggested"));
         Until(() => answer.Text == Final.ReplaceLineEndings("\r\n"));

@@ -103,8 +103,9 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   drivers). The session has no tools, so the model cannot read files, run commands, or change the
   machine. A progress line under the answer heading shows the stage (ANALYZING until text arrives, then
   WRITING, and finally DONE, STOPPED or FAULT), an amber scanner sweeping a short row of meter cells, and a
-  fixed-width elapsed time and character count, centered as one compact group; with Windows animations off
-  only the clock moves. The answer area opens only when the first text arrives, and the answer types in
+  fixed-width elapsed time and output-token count, centered as one compact group; with Windows animations off
+  only the clock moves. The count is an estimate marked `~` (streamed answer and thinking text, about four
+  characters per token) until Copilot reports the real output tokens, which then replace it. The answer area opens only when the first text arrives, and the answer types in
   behind a block cursor as "Likely cause / Evidence / Next steps";
   it is a suggestion to verify, not a diagnosis. Max reasoning can take a few minutes; the button
   becomes **Stop** while it runs, and closing the report cancels it. Errors (for example, not signed in
