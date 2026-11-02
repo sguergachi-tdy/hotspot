@@ -17,17 +17,25 @@ internal static class TrayTests
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         string timeline = Path.GetTempFileName();
+        // The handlers under test log bad messages, failed commands and kills; keep them out of the user's real tray.log.
+        string realLog = TrayLog.FilePath;
+        string logRoot = Path.Combine(Path.GetTempPath(), $"hotspot-tray-tests-{Environment.ProcessId}");
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", logRoot);
         try
         {
+            Check(TrayLog.FilePath == Path.Combine(logRoot, "Hotspot", "tray.log") && TrayLog.FilePath != realLog,
+                "test runs log to a private folder, not the user's tray.log");
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
             RunPresentationChecks(timeline, args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
+            Check(File.Exists(TrayLog.FilePath), "handler log lines land in the private test log");
             Console.WriteLine($"{_checks} tray checks passed");
         }
         finally
         {
             File.Delete(timeline);
+            if (Directory.Exists(logRoot)) Directory.Delete(logRoot, recursive: true);
         }
     }
 

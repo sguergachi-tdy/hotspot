@@ -41,9 +41,15 @@ internal static class TrayLog
 {
     private const long MaxBytes = 1024 * 1024;
     private static readonly object Gate = new();
-    private static readonly string Directory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hotspot");
-    private static readonly string FilePath = Path.Combine(Directory, "tray.log");
+
+    /// <summary>Resolved like the per-user collector's data folder (%LOCALAPPDATA%\Hotspot), so both logs sit together
+    /// and a process given another LOCALAPPDATA, such as the test run, logs there instead of the user's real log.</summary>
+    private static string Directory => Path.Combine(
+        Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } local ? local
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Hotspot");
+
+    /// <summary>The current log file.</summary>
+    public static string FilePath => Path.Combine(Directory, "tray.log");
 
     /// <summary>Appends a timestamped line. Never throws: logging must not be a failure source.</summary>
     public static void Write(string message)
@@ -52,10 +58,11 @@ internal static class TrayLog
         {
             lock (Gate)
             {
-                System.IO.Directory.CreateDirectory(Directory);
-                var info = new FileInfo(FilePath);
-                if (info.Exists && info.Length > MaxBytes) File.Move(FilePath, FilePath + ".1", overwrite: true);
-                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}");
+                string path = FilePath;
+                System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length > MaxBytes) File.Move(path, path + ".1", overwrite: true);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}");
             }
         }
         catch (Exception)

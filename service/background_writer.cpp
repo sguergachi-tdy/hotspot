@@ -17,16 +17,21 @@ void BackgroundWriter::start() {
   thread_ = std::thread([this] { worker(); });
 }
 
-void BackgroundWriter::post(std::string what, std::function<void()> job) {
+bool BackgroundWriter::post(std::string what, std::function<void()> job) {
   {
     std::lock_guard lock(mutex_);
     if (thread_.joinable() && !stopping_) {
+      if (jobs_.size() >= kMaxQueuedJobs) {
+        logger::error("storage stalled: {} dropped, {} jobs already waiting", what, jobs_.size());
+        return false;
+      }
       jobs_.push_back({std::move(what), std::move(job)});
       wake_.notify_one();
-      return;
+      return true;
     }
   }
   run({std::move(what), std::move(job)});
+  return true;
 }
 
 void BackgroundWriter::stop() {

@@ -235,14 +235,22 @@ void Monitor::saveIncident(const Incident& incident, const std::string& timeline
   const std::wstring path = dataDirectory_ + L"\\incidents.jsonl";
   WIN32_FILE_ATTRIBUTE_DATA info;
   if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) &&
-      ((static_cast<LONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow) > kMaxIncidentLogBytes) {
-    MoveFileExW(path.c_str(), (path + L".1").c_str(), MOVEFILE_REPLACE_EXISTING);
+      ((static_cast<LONGLONG>(info.nFileSizeHigh) << 32) | info.nFileSizeLow) > kMaxIncidentLogBytes &&
+      !MoveFileExW(path.c_str(), (path + L".1").c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    // Appending anyway would let the file grow without limit; the next incident retries the rotation.
+    const DWORD error = GetLastError();
+    logger::error("incident log: cannot rotate {} (error {}); incident not appended", toUtf8(path), error);
+    return;
   }
   UniqueHandle file(CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr));
   const std::string framed = line + "\n";
   DWORD written = 0;
-  if (file) WriteFile(file.get(), framed.data(), static_cast<DWORD>(framed.size()), &written, nullptr);
+  if (!file || !WriteFile(file.get(), framed.data(), static_cast<DWORD>(framed.size()), &written, nullptr) ||
+      written != framed.size()) {
+    const DWORD error = GetLastError();
+    logger::error("incident log: cannot append to {} (error {})", toUtf8(path), error);
+  }
 }
 
 void Monitor::clearIncidents() {

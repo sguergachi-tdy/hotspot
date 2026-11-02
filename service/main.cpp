@@ -8,6 +8,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -38,7 +39,8 @@ enum class RunMode { Service, User, Console };
 SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 SERVICE_STATUS g_status{};
 hs::UniqueHandle g_stopEvent;
-hs::Monitor* g_monitor = nullptr;
+// Set and cleared by the monitor thread, read by the service-control thread.
+std::atomic<hs::Monitor*> g_monitor{nullptr};
 
 std::wstring dataDirectory(bool service) {
   const std::wstring base = service ? hs::environmentVariable(L"ProgramData", L"C:\\ProgramData")
@@ -67,8 +69,8 @@ DWORD WINAPI serviceControl(DWORD control, DWORD eventType, LPVOID eventData, LP
       SetEvent(g_stopEvent.get());
       return NO_ERROR;
     case SERVICE_CONTROL_SESSIONCHANGE:
-      if (g_monitor && eventData) {
-        g_monitor->onSessionChange(eventType, static_cast<WTSSESSION_NOTIFICATION*>(eventData)->dwSessionId);
+      if (hs::Monitor* monitor = g_monitor.load(); monitor && eventData) {
+        monitor->onSessionChange(eventType, static_cast<WTSSESSION_NOTIFICATION*>(eventData)->dwSessionId);
       }
       return NO_ERROR;
     case SERVICE_CONTROL_INTERROGATE:

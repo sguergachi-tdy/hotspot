@@ -258,6 +258,22 @@ void testBackgroundWriter() {
   release.set_value();
   writer.stop();
   CHECK(stalled && order == "iab");
+
+  // A disk that never recovers: jobs beyond the cap are dropped instead of piling up.
+  BackgroundWriter stuck;
+  stuck.start();
+  std::promise<void> unstick;
+  std::shared_future<void> unstuck = unstick.get_future().share();
+  std::atomic<bool> blocking{false};
+  CHECK(stuck.post("block", [&, unstuck] { blocking = true; unstuck.wait(); }));
+  while (!blocking) std::this_thread::yield();
+  std::atomic<size_t> ran{0};
+  size_t accepted = 0;
+  for (size_t i = 0; i < BackgroundWriter::kMaxQueuedJobs + 5; ++i) accepted += stuck.post("queued", [&] { ++ran; }) ? 1 : 0;
+  CHECK(accepted == BackgroundWriter::kMaxQueuedJobs);
+  unstick.set_value();
+  stuck.stop();
+  CHECK(ran == BackgroundWriter::kMaxQueuedJobs);
 }
 
 }  // namespace

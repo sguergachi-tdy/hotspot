@@ -134,7 +134,7 @@ bool PipeServer::writeLine(Client& client, const std::string& line) {
   OVERLAPPED ov{};
   ov.hEvent = event.get();
   DWORD written = 0;
-  if (WriteFile(client.pipe.get(), framed.data(), static_cast<DWORD>(framed.size()), &written, &ov)) return true;
+  if (WriteFile(client.pipe.get(), framed.data(), static_cast<DWORD>(framed.size()), &written, &ov)) return written == framed.size();
   if (GetLastError() != ERROR_IO_PENDING) return false;
   return completeIo(client.pipe.get(), ov, stopEvent_.get(), kWriteTimeoutMs) == static_cast<long long>(framed.size());
 }
