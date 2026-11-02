@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "analyzer.h"
+#include "background_writer.h"
 #include "canary.h"
 #include "deep_capture.h"
 #include "driver_trace.h"
@@ -35,15 +36,20 @@ class Monitor {
   void tick();
   void governSelf();
   void handleCommand(const std::string& command);
+  /// Snapshots the samples around `incident` and hands saving and announcing it to writer_, so a
+  /// stalled disk never stops sampling.
   void recordIncident(const Incident& incident);
-  /// Forgets every incident: the retained backlog, the incident log and its rotation, and the
-  /// per-incident timelines (WPR traces are kept). Then tells clients with a "cleared" message.
+  /// Writer thread: saves the timeline first (clients open it on arrival), then keeps, broadcasts
+  /// and appends the incident line.
+  void saveIncident(const Incident& incident, const std::string& timeline);
+  /// Writer thread: forgets every incident: the retained backlog, the incident log and its rotation,
+  /// and the per-incident timelines (WPR traces are kept). Then tells clients with a "cleared" message.
   void clearIncidents();
   /// Restores retained metadata from the rotating log before starting pipe clients.
   void restoreIncidents();
-  /// Saves the samples around `incident` to captures\incident-<start>-<end>.jsonl; returns the
-  /// UTF-8 path, or "" if it could not be written. Needs no privileges.
-  std::string writeTimeline(const Incident& incident);
+  /// Saves `timeline` to captures\incident-<start>-<end>.jsonl; returns the UTF-8 path, or "" if
+  /// it could not be written. Needs no privileges.
+  std::string writeTimeline(const Incident& incident, const std::string& timeline);
   std::vector<std::string> backlog();
 
   std::wstring dataDirectory_;
@@ -71,6 +77,9 @@ class Monitor {
   uint64_t lastOwnCpu100ns_ = 0;
   uint64_t lastGovernMs_ = 0;
   int overBudgetTicks_ = 0;
+
+  // Declared last so it is destroyed first, while the members its jobs use still exist.
+  BackgroundWriter writer_;
 };
 
 }  // namespace hs

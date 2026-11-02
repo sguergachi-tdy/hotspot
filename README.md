@@ -164,6 +164,8 @@ when it is running, and never starts a per-user collector next to it. Service da
 * Every subsystem fails independently. Without ETW, per-driver names are unavailable; overall interrupt measurements and timelines still work.
 * The service pauses its own driver trace if it uses more than 3% of one core for 30 s.
 * Logs, captures and incidents are size-capped and rotated.
+* Incident files are saved on a background thread, so a stalled disk cannot pause sampling. A save over 1 s is
+  logged in `hotspotd.log` as `storage stall: ... took N ms`. The incident reaches the tray after its timeline is saved.
 * The pipe (`\\.\pipe\Hotspot`) accepts local clients only, and users cannot create server instances.
 
 ## Limitations

@@ -69,6 +69,7 @@ void Monitor::run(HANDLE stopEvent) {
   driverTrace_.start();
   capture_.start();
   pipe_.start();
+  writer_.start();
   logger::info("monitor running");
 
   LARGE_INTEGER frequency, next;
@@ -94,6 +95,7 @@ void Monitor::run(HANDLE stopEvent) {
   }
 
   logger::info("monitor stopping");
+  writer_.stop();
   pipe_.stop();
   capture_.stop();
   driverTrace_.stop();
@@ -142,7 +144,7 @@ void Monitor::tick() {
   pipe_.broadcast(line);
   history_.add(sample, line, assessment);
 
-  if (clearRequested_.exchange(false)) clearIncidents();
+  if (clearRequested_.exchange(false)) writer_.post("clear", [this] { clearIncidents(); });
   if (auto incident = episodes_.onTick(sample.unixMs, sample, assessment)) recordIncident(*incident);
   if (markRequested_.exchange(false)) recordIncident(history_.markedIncident(sample.unixMs, kMarkLookbackMs));
 
@@ -157,7 +159,7 @@ void Monitor::tick() {
   if (tickCount_ % kDriverRefreshTicks == 0) driverTrace_.refreshDrivers();
 }
 
-std::string Monitor::writeTimeline(const Incident& incident) {
+std::string Monitor::writeTimeline(const Incident& incident, const std::string& timeline) {
   const std::wstring directory = dataDirectory_ + L"\\captures";
   createDirectoryTree(directory);
   // Zero-padded start/end times keep names unique and in chronological (= pruning) order.
@@ -168,10 +170,9 @@ std::string Monitor::writeTimeline(const Incident& incident) {
     logger::error("timeline: cannot create {} (error {})", toUtf8(path), GetLastError());
     return {};
   }
-  const std::string content = history_.linesSince(incident.startMs - kTimelineLeadMs);
   DWORD written = 0;
-  if (!WriteFile(file.get(), content.data(), static_cast<DWORD>(content.size()), &written, nullptr) ||
-      written != content.size()) {
+  if (!WriteFile(file.get(), timeline.data(), static_cast<DWORD>(timeline.size()), &written, nullptr) ||
+      written != timeline.size()) {
     logger::error("timeline: write failed (error {})", GetLastError());
     return {};
   }
@@ -211,7 +212,12 @@ void Monitor::handleCommand(const std::string& command) {
 }
 
 void Monitor::recordIncident(const Incident& incident) {
-  const std::string line = incidentToJson(incident, writeTimeline(incident));
+  std::string timeline = history_.linesSince(incident.startMs - kTimelineLeadMs);
+  writer_.post("incident save", [this, incident, timeline = std::move(timeline)] { saveIncident(incident, timeline); });
+}
+
+void Monitor::saveIncident(const Incident& incident, const std::string& timeline) {
+  const std::string line = incidentToJson(incident, writeTimeline(incident, timeline));
   logger::info("incident: {}", incident.summary);
   {
     std::lock_guard lock(backlogMutex_);

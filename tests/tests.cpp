@@ -1,10 +1,13 @@
 // Unit tests for hotspotd's pure logic. Exit code 0 = all passed.
 
+#include <atomic>
 #include <cstdio>
+#include <future>
 #include <string>
 #include <sstream>
 
 #include "../service/analyzer.h"
+#include "../service/background_writer.h"
 #include "../service/capture_policy.h"
 #include "../service/driver_trace.h"
 #include "../service/json.h"
@@ -238,6 +241,25 @@ void testSampleHistory() {
   CHECK(quiet.summary == "You marked lag: nothing measured looked wrong");
 }
 
+// A stalled job must not block the poster (the sampling thread); jobs still run in order.
+void testBackgroundWriter() {
+  BackgroundWriter writer;
+  std::string order;
+  writer.post("inline", [&] { order += "i"; });
+  CHECK(order == "i");  // not started: runs on the caller
+
+  writer.start();
+  std::promise<void> release;
+  std::shared_future<void> released = release.get_future().share();
+  std::atomic<bool> stalled{false};
+  writer.post("stall", [&, released] { stalled = true; released.wait(); order += "a"; });
+  writer.post("next", [&] { order += "b"; });
+  CHECK(order == "i");  // both posts returned while the first job is still stuck
+  release.set_value();
+  writer.stop();
+  CHECK(stalled && order == "iab");
+}
+
 }  // namespace
 
 int main() {
@@ -249,6 +271,7 @@ int main() {
   testEpisodes();
   testCapturePolicy();
   testSampleHistory();
+  testBackgroundWriter();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
