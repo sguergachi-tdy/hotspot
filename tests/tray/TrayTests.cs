@@ -574,6 +574,10 @@ internal static class TrayTests
 
         string empty = CopilotInvestigator.Prompt(new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End }, []);
         Check(empty.Contains("- none") && empty.Contains("No per-second timeline"), "an incident without findings or timeline says so instead of inventing data");
+        string gapped = CopilotInvestigator.Prompt(incident,
+            [new ServiceMessage { Type = "sample", Time = incident.Start }, new ServiceMessage { Type = "sample", Time = incident.Start + 20_000 }]);
+        Check(gapped.Contains("GAP 20.0 s with no samples between t+0 and t+20") && gapped.Contains("Driver trace: off"),
+            "the prompt marks missing seconds and an untraced run instead of letting them read as calm");
         using var viewer = new TimelineForm(incident, Fake);
         viewer.Show();
         Application.DoEvents();

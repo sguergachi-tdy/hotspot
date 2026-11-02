@@ -106,7 +106,9 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   fixed-width elapsed time and output-token count, centered as one compact group; with Windows animations off
   only the clock moves. The count is an estimate marked `~` (streamed answer and thinking text, about four
   characters per token) until Copilot reports the real output tokens, which then replace it. The answer area opens only when the first text arrives, and the answer types in
-  behind a block cursor as "Likely cause / Evidence / Next steps";
+  behind a block cursor as a short plain-text report: SUMMARY, then "- " bullets under LIKELY CAUSES (with confidence),
+  EVIDENCE, BLIND SPOTS and NEXT STEPS. The prompt explains what each signal means and what Hotspot cannot see, marks
+  missing seconds as GAP lines and says when the driver trace was off, so a quiet timeline still gets ranked suspects;
   it is a suggestion to verify, not a diagnosis. Max reasoning can take a few minutes; the button
   becomes **Stop** while it runs, and closing the report cancels it. Errors (for example, not signed in
   to Copilot) show in red on the status line and in `tray.log`. You must be signed in to GitHub Copilot.

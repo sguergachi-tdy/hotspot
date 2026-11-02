@@ -12,6 +12,7 @@ internal readonly record struct InvestigationProgress(string Answer, int Streame
 /// <summary>
 /// Asks Copilot, through the Copilot SDK and its bundled CLI runtime, to explain one saved incident.
 /// The session has no tools: the model sees only the measured digest in the prompt and cannot read files, run commands, or change the machine.
+/// The answer is a short plain-text report (SUMMARY, LIKELY CAUSES, EVIDENCE, BLIND SPOTS, NEXT STEPS) with "- " bullets.
 /// </summary>
 internal static class CopilotInvestigator
 {
@@ -26,14 +27,34 @@ internal static class CopilotInvestigator
     /// <summary>Process rows per ranked list in each second's digest line; deeper ranks rarely change the answer.</summary>
     private const int TopRows = 3;
     private const double BytesPerMb = 1024 * 1024;
+    /// <summary>Samples are one second apart; a longer step than this means seconds are missing from the timeline.</summary>
+    private const long MissingSampleMs = 1500;
 
-    /// <summary>Keeps the answer short, plain, and honest about what the data can and cannot show.</summary>
+    /// <summary>
+    /// Teaches the model what each signal means and what Hotspot cannot see, so a quiet timeline still yields ranked
+    /// suspects instead of "nothing found", and asks for a short bulleted report that reads well in the monospaced answer box.
+    /// </summary>
     private const string Instructions =
-        "You are a Windows responsiveness analyst inside Hotspot, a tray tool that records one-second samples around UI stalls. " +
-        "Explain the incident you are given using only its measurements. Findings are suspicions, not proof; say when the data cannot decide. " +
-        "Reply in plain text with no markdown, at most 180 words, in exactly three parts, each starting on its own line: " +
-        "'Likely cause:' one or two sentences; 'Evidence:' the specific numbers and times that support it; " +
-        "'Next steps:' two or three concrete actions the user can take. Never suggest disabling security software or editing the registry.";
+        """
+        You are a Windows responsiveness analyst inside Hotspot, a tray tool that records one-second samples around UI stalls.
+        Explain the incident from its measurements. Findings are suspicions, not proof. Never invent numbers.
+
+        How to read the data:
+        - wake = how late a normal-priority (app) and a high-priority (critical) timer thread woke. App wake over about 50 ms is felt as lag. Critical wake over a few ms points below the process level: DPCs/ISRs, drivers, power state.
+        - High cpu with a dominant process = CPU contention. High hard faults with low free RAM or high commit = paging. High disk latency or queue = storage.
+        - High wake with low cpu, normal dpc/isr and calm disk means the cause is outside what Hotspot measures: GPU or display driver, CPU power state or throttling, firmware (SMI), an untraced driver, or a storage or file-system stall (antivirus/EDR filter drivers, Group Policy, a slow disk). Rank these by the evidence instead of saying nothing was found.
+        - Disk latency counts only completed I/O, so an I/O that hangs for seconds may not show at all.
+        - A GAP line means Hotspot itself could not sample or save for that long. That usually means a system-wide storage or file-system stall, a near-total freeze, or sleep. Treat it as strong evidence.
+        - When the driver trace is off, missing driver rows prove nothing.
+
+        Reply in plain text for a monospaced box. No markdown: no #, *, backticks or tables. Use exactly these sections, in this order, each label on its own line in capitals, then a blank line between sections:
+        SUMMARY: one or two short sentences: the most likely cause and your confidence (high, medium or low).
+        LIKELY CAUSES: up to three lines starting "- ", most likely first, each "cause (confidence): why".
+        EVIDENCE: two to five lines starting "- ", each with the specific t+ times and numbers.
+        BLIND SPOTS: one or two lines starting "- ": what Hotspot did not measure that could change the answer.
+        NEXT STEPS: two or three lines starting "- ": concrete checks, such as the Windows Event Viewer System log at the incident time (disk, stornvme/storahci, Ntfs, Kernel-Power, WHEA, display driver), Reliability Monitor, or a Hotspot capture run as admin for a WPR trace and driver timings.
+        Keep it under 250 words and keep each bullet to one or two short lines. Never suggest disabling security software or editing the registry.
+        """;
 
     /// <summary>
     /// Streams an answer for <paramref name="prompt"/>, reporting progress through <paramref name="partial"/> (on an SDK thread) as answer or thinking text
@@ -100,9 +121,18 @@ internal static class CopilotInvestigator
         foreach (FindingRow f in incident.Findings) prompt.AppendLine(CultureInfo.InvariantCulture, $"- [{f.Severity}] {f.Category}: {f.Culprit}: {f.Detail.Trim()}");
         if (incident.Findings.Count == 0) prompt.AppendLine("- none");
         if (seconds.Count == 0) return prompt.AppendLine("No per-second timeline was saved.").ToString();
+        prompt.AppendLine(seconds.Any(s => s.DriverTrace)
+            ? "Driver trace: on (per-driver DPC/ISR timings listed when present)."
+            : "Driver trace: off (needs admin), so no per-driver timings were measured.");
         prompt.AppendLine(CultureInfo.InvariantCulture,
             $"Per-second samples ({seconds.Count}); t is seconds from incident start; wake = timer wake delay (app / critical); core int = busiest core's DPC+ISR share; disk -1 = not measured:");
-        foreach (ServiceMessage s in seconds) prompt.AppendLine(Digest(s, incident.Start));
+        for (int i = 0; i < seconds.Count; i++)
+        {
+            if (i > 0 && seconds[i].Time - seconds[i - 1].Time > MissingSampleMs)
+                prompt.AppendLine(CultureInfo.InvariantCulture,
+                    $"GAP {(seconds[i].Time - seconds[i - 1].Time) / 1000.0:0.0} s with no samples between t{Offset(seconds[i - 1], incident.Start)} and t{Offset(seconds[i], incident.Start)}");
+            prompt.AppendLine(Digest(seconds[i], incident.Start));
+        }
         return prompt.ToString();
     }
 
@@ -111,7 +141,7 @@ internal static class CopilotInvestigator
     {
         var line = new StringBuilder();
         line.Append(CultureInfo.InvariantCulture,
-            $"t{(s.Time - start) / 1000.0:+0;-0} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% " +
+            $"t{Offset(s, start)} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
             $"hard faults {s.HardFaults:0}/s disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");
@@ -123,6 +153,9 @@ internal static class CopilotInvestigator
         foreach (FindingRow f in s.Findings) line.Append(CultureInfo.InvariantCulture, $" | finding {f.Category} {f.Culprit}");
         return line.ToString();
     }
+
+    /// <summary>Seconds from incident start, signed, as in "+5" or "-12".</summary>
+    private static string Offset(ServiceMessage s, long start) => ((s.Time - start) / 1000.0).ToString("+0;-0", CultureInfo.InvariantCulture);
 
     /// <summary>Appends one ranked process list, if any, as "label name value, ...".</summary>
     private static void Append(StringBuilder line, string label, List<ProcessRow> rows, Func<ProcessRow, FormattableString> value)
