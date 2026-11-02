@@ -168,6 +168,11 @@ when it is running, and never starts a per-user collector next to it. Service da
 * Logs, captures and incidents are size-capped and rotated.
 * Incident files are saved on a background thread, so a stalled disk cannot pause sampling. A save over 1 s is
   logged in `hotspotd.log` as `storage stall: ... took N ms`. The incident reaches the tray after its timeline is saved.
+* Logs live in `%LOCALAPPDATA%\Hotspot` (the service uses its own data folder). `hotspotd.log` records start and stop
+  with the reason (service stop, Windows shutdown, sign-out, console close), an `alive: N samples taken` line each
+  minute, and `sampling paused N ms` when a tick runs more than a second late. `tray.log` records tray start and exit,
+  Exit from the menu, Windows session ending, collector connect and disconnect, and fatal errors. A process ended
+  from outside (Task Manager, security software) cannot log its own end: the last `alive` line dates it to the minute.
 * The pipe (`\\.\pipe\Hotspot`) accepts local clients only, and users cannot create server instances.
 
 ## Limitations

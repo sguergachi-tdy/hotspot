@@ -19,6 +19,8 @@ constexpr size_t kTopDrivers = 5;
 constexpr size_t kRecentIncidents = 50;
 constexpr uint64_t kTrayCheckTicks = 10;
 constexpr uint64_t kDriverRefreshTicks = 60;
+// One "alive" log line a minute, so the log shows roughly when the collector stopped if it is ended without warning.
+constexpr uint64_t kHeartbeatTicks = 60;
 constexpr LONGLONG kMaxIncidentLogBytes = 5 * 1024 * 1024;
 // Self-governor: if hotspotd uses more than this share of one core for this
 // many consecutive seconds, the expensive driver trace is paused.
@@ -84,7 +86,10 @@ void Monitor::run(HANDLE stopEvent) {
     next.QuadPart += tickTicks;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    if (now.QuadPart > next.QuadPart + tickTicks) next = now;  // resumed from sleep: don't burst
+    if (now.QuadPart > next.QuadPart + tickTicks) {  // resumed from sleep, or this process was blocked: don't burst
+      logger::warn("sampling paused {} ms (sleep, or the collector was blocked)", (now.QuadPart - next.QuadPart) * 1000 / frequency.QuadPart);
+      next = now;
+    }
     const int64_t waitMs = std::max<int64_t>(0, (next.QuadPart - now.QuadPart) * 1000 / frequency.QuadPart);
     if (WaitForSingleObject(stopEvent, static_cast<DWORD>(waitMs)) != WAIT_TIMEOUT) break;
     try {
@@ -157,6 +162,7 @@ void Monitor::tick() {
     }
   }
   if (tickCount_ % kDriverRefreshTicks == 0) driverTrace_.refreshDrivers();
+  if (tickCount_ % kHeartbeatTicks == 0) logger::info("alive: {} samples taken", tickCount_);
 }
 
 std::string Monitor::writeTimeline(const Incident& incident, const std::string& timeline) {

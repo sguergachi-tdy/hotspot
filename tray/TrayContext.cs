@@ -65,7 +65,7 @@ internal sealed class TrayContext : ApplicationContext
         startAtSignIn.Click += (_, _) => SetAutostart(startAtSignIn);
         menu.Items.Add(startAtSignIn);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        menu.Items.Add("Exit", null, (_, _) => { TrayLog.Write("exit chosen from the tray menu"); ExitThread(); });
         DarkUi.StyleMenu(menu, _flyout.Font);
 
         _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -151,6 +151,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (_connected == connected) return;
         _connected = connected;
+        TrayLog.Write(connected ? "collector connected" : "collector disconnected");
         if (connected) _collector.OnConnected();
         if (!connected)
         {

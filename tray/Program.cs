@@ -13,6 +13,8 @@ internal static class Program
     {
         using var mutex = new Mutex(true, SingleInstanceMutex, out bool owned);
         if (!owned) return ExitUserClosed;
+        TrayLog.Write($"tray started (pid {Environment.ProcessId})");
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, e) => TrayLog.Write($"Windows session ending ({e.Reason})");
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Crash(e.Exception);
@@ -22,6 +24,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         using var context = new TrayContext();
         Application.Run(context);
+        TrayLog.Write("tray exited");
         return ExitUserClosed;
     }
 

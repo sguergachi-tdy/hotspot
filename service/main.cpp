@@ -62,6 +62,7 @@ DWORD WINAPI serviceControl(DWORD control, DWORD eventType, LPVOID eventData, LP
   switch (control) {
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
+      hs::logger::info("stop requested: {}", control == SERVICE_CONTROL_SHUTDOWN ? "Windows shutting down" : "service stop");
       reportStatus(SERVICE_STOP_PENDING, NO_ERROR, kStopWaitHintMs);
       SetEvent(g_stopEvent.get());
       return NO_ERROR;
@@ -105,7 +106,11 @@ void WINAPI serviceMain(DWORD, LPWSTR*) {
   reportStatus(SERVICE_STOPPED);
 }
 
-BOOL WINAPI consoleControl(DWORD) {
+BOOL WINAPI consoleControl(DWORD type) {
+  hs::logger::info("stop requested: {}", type == CTRL_LOGOFF_EVENT    ? "user signing out"
+                                         : type == CTRL_SHUTDOWN_EVENT ? "Windows shutting down"
+                                         : type == CTRL_CLOSE_EVENT    ? "console closed"
+                                                                       : "Ctrl+C");
   SetEvent(g_stopEvent.get());
   return TRUE;
 }
