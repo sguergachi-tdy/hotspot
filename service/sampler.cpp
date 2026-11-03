@@ -3,7 +3,9 @@
 #include <winternl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <exception>
 
 namespace hs {
 
@@ -21,6 +23,15 @@ constexpr double k100nsPerSecond = 1e7;
 constexpr double k100nsPerMillisecond = 1e4;
 constexpr uint64_t kBytesPerMb = 1024 * 1024;
 constexpr uint32_t kSystemPid = 4;
+// How long a tick waits for this second's process query before using the previous result.
+constexpr auto kProcessWaitTime = std::chrono::milliseconds(250);
+// Older process results are dropped rather than shown as current.
+constexpr uint64_t kMaxProcessAgeMs = 3000;
+// Process queries slower than this are logged, at most once per kSlowQueryLogIntervalMs.
+constexpr uint64_t kSlowProcessQueryMs = 1000;
+constexpr uint64_t kSlowQueryLogIntervalMs = 60'000;
+constexpr uint64_t kSlowSystemSampleMs = 500;
+constexpr uint64_t kSlowSampleLogIntervalMs = 60'000;
 
 // SYSTEM_PROCESS_INFORMATION (x64), complete through the I/O counters.
 struct SpiProcess {
@@ -107,25 +118,89 @@ void selectTop(std::vector<Candidate>& candidates, Metric metric, std::vector<Pr
 
 SystemSampler::SystemSampler() : processBuffer_(kInitialProcessBuffer) {
   QueryPerformanceFrequency(&qpcFrequency_);
-  QueryPerformanceCounter(&lastQpc_);
   logicalProcessors_ = std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
   openDisks();
+  processThread_ = std::thread([this] { processWorker(); });
+}
+
+SystemSampler::~SystemSampler() {
+  {
+    std::lock_guard lock(processMutex_);
+    stopping_ = true;
+  }
+  processChanged_.notify_all();
+  processThread_.join();
 }
 
 void SystemSampler::collect(Sample& sample) {
-  LARGE_INTEGER now;
-  QueryPerformanceCounter(&now);
-  const double elapsed = static_cast<double>(now.QuadPart - lastQpc_.QuadPart) / static_cast<double>(qpcFrequency_.QuadPart);
-  lastQpc_ = now;
-
+  const uint64_t started = GetTickCount64();
   collectCpu(sample);
+  const uint64_t afterCpu = GetTickCount64();
   collectMemory(sample);
-  collectProcesses(sample, elapsed);
+  const uint64_t afterMemory = GetTickCount64();
+  collectProcesses(sample);
+  const uint64_t afterProcesses = GetTickCount64();
   if (++ticksSinceDiskScan_ >= kDiskRescanTicks) openDisks();
   collectDisks(sample);
+  const uint64_t finished = GetTickCount64();
+  if (finished - started >= kSlowSystemSampleMs &&
+      (lastSlowSampleLogMs_ == 0 || finished - lastSlowSampleLogMs_ >= kSlowSampleLogIntervalMs)) {
+    lastSlowSampleLogMs_ = finished;
+    logger::warn("slow system sample: CPU {} ms, memory {} ms, processes {} ms, disks {} ms",
+                 afterCpu - started, afterMemory - afterCpu, afterProcesses - afterMemory, finished - afterProcesses);
+  }
 }
 
-void SystemSampler::collectProcesses(Sample& sample, double elapsedSeconds) {
+void SystemSampler::collectProcesses(Sample& sample) {
+  std::unique_lock lock(processMutex_);
+  if (!processBusy_) {
+    processBusy_ = true;
+    processChanged_.notify_all();
+  }
+  processChanged_.wait_for(lock, kProcessWaitTime, [this] { return !processBusy_; });
+  if (!latestProcesses_ || GetTickCount64() - latestProcessesAtMs_ > kMaxProcessAgeMs) return;
+  const ProcessSnapshot& latest = *latestProcesses_;
+  sample.hardFaultsPerSec = latest.hardFaultsPerSec;
+  sample.topCpu = latest.topCpu;
+  sample.topHardFaults = latest.topHardFaults;
+  sample.topIo = latest.topIo;
+  sample.topMemory = latest.topMemory;
+}
+
+void SystemSampler::processWorker() {
+  std::unique_lock lock(processMutex_);
+  for (;;) {
+    processChanged_.wait(lock, [this] { return processBusy_ || stopping_; });
+    if (stopping_) return;
+    lock.unlock();
+    ProcessSnapshot snapshot;
+    const uint64_t started = GetTickCount64();
+    bool ok = false;
+    try {
+      ok = queryProcesses(snapshot);
+    } catch (const std::exception& e) {
+      logger::error("process sampling failed: {}", e.what());
+    }
+    const uint64_t finished = GetTickCount64();
+    if (finished - started >= kSlowProcessQueryMs &&
+        (lastSlowQueryLogMs_ == 0 || finished - lastSlowQueryLogMs_ >= kSlowQueryLogIntervalMs)) {
+      logger::warn("slow process query: {} ms; process lists may lag", finished - started);
+      lastSlowQueryLogMs_ = finished;
+    }
+    lock.lock();
+    if (ok) {
+      latestProcesses_ = std::move(snapshot);
+      // Some process counters may have been read when the query began.
+      latestProcessesAtMs_ = started;
+    }
+    processBusy_ = false;
+    processChanged_.notify_all();
+  }
+}
+
+bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
+  LARGE_INTEGER queryStarted;
+  QueryPerformanceCounter(&queryStarted);
   NTSTATUS status = kStatusInfoLengthMismatch;
   for (int attempt = 0; attempt < kQueryAttempts; ++attempt) {
     ULONG needed = 0;
@@ -139,8 +214,11 @@ void SystemSampler::collectProcesses(Sample& sample, double elapsedSeconds) {
   if (!NT_SUCCESS(status)) {
     if (!warnedProcessQuery_) logger::error("NtQuerySystemInformation(processes) failed: 0x{:08X}", static_cast<uint32_t>(status));
     warnedProcessQuery_ = true;
-    return;
+    return false;
   }
+  warnedProcessQuery_ = false;
+  const double elapsedSeconds =
+      static_cast<double>(queryStarted.QuadPart - lastProcessQpc_.QuadPart) / static_cast<double>(qpcFrequency_.QuadPart);
 
   std::vector<Candidate> candidates;
   candidates.reserve(history_.size() + 16);
@@ -162,7 +240,8 @@ void SystemSampler::collectProcesses(Sample& sample, double elapsedSeconds) {
         const double cpu = percentOf(static_cast<double>(now.cpuTime - std::min(now.cpuTime, was.cpuTime)), cpuCapacity);
         const double faults = ratePerSecond(now.hardFaults, was.hardFaults, elapsedSeconds);
         const double io = ratePerSecond(now.ioBytes, was.ioBytes, elapsedSeconds);
-        sample.hardFaultsPerSec += faults;
+        if (out.hardFaultsPerSec < 0) out.hardFaultsPerSec = 0;
+        out.hardFaultsPerSec += faults;
         candidates.push_back({p, cpu, faults, io, p->PagefileUsage});
       }
       nextHistory_.emplace(pid, now);
@@ -172,11 +251,13 @@ void SystemSampler::collectProcesses(Sample& sample, double elapsedSeconds) {
     if (offset + sizeof(SpiProcess) > processBuffer_.size()) break;
   }
   history_.swap(nextHistory_);
+  lastProcessQpc_ = queryStarted;
 
-  selectTop(candidates, [](const Candidate& c) { return c.cpu; }, sample.topCpu);
-  selectTop(candidates, [](const Candidate& c) { return c.faults; }, sample.topHardFaults);
-  selectTop(candidates, [](const Candidate& c) { return c.io; }, sample.topIo);
-  selectTop(candidates, [](const Candidate& c) { return static_cast<double>(c.privateBytes); }, sample.topMemory);
+  selectTop(candidates, [](const Candidate& c) { return c.cpu; }, out.topCpu);
+  selectTop(candidates, [](const Candidate& c) { return c.faults; }, out.topHardFaults);
+  selectTop(candidates, [](const Candidate& c) { return c.io; }, out.topIo);
+  selectTop(candidates, [](const Candidate& c) { return static_cast<double>(c.privateBytes); }, out.topMemory);
+  return true;
 }
 
 void SystemSampler::collectCpu(Sample& sample) {

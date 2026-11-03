@@ -1,3 +1,5 @@
+extern alias TrayApp;
+
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -12,9 +14,11 @@ internal static class TrayTests
 
     /// <summary>Runs capture lifecycle checks on an STA thread; a failed check exits nonzero.</summary>
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
+        if (args.LastOrDefault() != IsolatedDesktop.ChildArgument) return IsolatedDesktop.Run();
+        args = args[..^1];
+        TrayApp::ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         string timeline = Path.GetTempFileName();
         // The handlers under test log bad messages, failed commands and kills; keep them out of the user's real tray.log.
@@ -37,6 +41,7 @@ internal static class TrayTests
             File.Delete(timeline);
             if (Directory.Exists(logRoot)) Directory.Delete(logRoot, recursive: true);
         }
+        return 0;
     }
 
     /// <summary>Verifies the compact dark UI, honest evidence, accessible history, and synchronized chart inspection.</summary>
@@ -66,6 +71,10 @@ internal static class TrayTests
         Check(IncidentPresentation.Duration(incident) == "0:04", "duration includes the final sample");
         var disk = new ServiceMessage { DiskLatencyMs = -1, Findings = [new FindingRow { Category = "disk" }] };
         Check(double.IsNaN(IncidentPresentation.Resource(disk).Value(disk)), "missing disk data is not labeled healthy");
+        var missingPaging = ServiceConnection.Parse("{\"type\":\"sample\",\"hardFaults\":-1}");
+        Check(missingPaging is not null && double.IsNaN(SignalMetric.Paging.Value(missingPaging)) &&
+            SignalMetric.Paging.Value(new ServiceMessage { HardFaults = 0 }) == 0,
+            "an unavailable paging rate is distinct from a measured zero");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
@@ -178,6 +187,9 @@ internal static class TrayTests
         Check(list.Selected?.Start == start - 5000, "history refresh preserves selection");
         Key(list, Keys.Enter);
         Check(opened?.Start == start - 5000, "Enter opens the keyboard-selected row");
+        historyHost.Show();
+        Application.DoEvents();
+        search.Clear();
         history.UpdateIncidents(Enumerable.Range(0, 50).Select(i => new ServiceMessage
         {
             Type = "incident", Start = start - i * 5000, End = start - i * 5000, Findings = first.Findings
@@ -189,8 +201,6 @@ internal static class TrayTests
         const int Composited = 0x02000000;
         const uint MouseWheelMessage = 0x020A;
         const int WheelDelta = 120;
-        historyHost.Show();
-        Application.DoEvents();
         Check((GetWindowLong(historyHost.Handle, ExtendedWindowStyle) & Composited) == 0 &&
             Descendants(historyHost).Where(c => c is DarkLabel or IncidentList or Sparkline || c.GetType().Name is "DarkButton" or "DarkTab")
                 .All(c => (bool)typeof(Control).GetMethod("GetStyle", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -259,11 +269,11 @@ internal static class TrayTests
         historyHost.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(clears == 0 && clear.Text.Contains("Confirm") && historyStatus.Text.Contains("keeps WPR"),
             "the first Clear click only arms it, and its warning survives live status refreshes");
-        SaveScreenshot(historyHost, screenshots, "history-clear-confirm.png");
-        CheckNoClippedText(historyHost, "History clear confirmation");
         clear.PerformClick();
         Check(clears == 1 && !clear.Text.Contains("Confirm"), "a second click confirms Clear once and disarms it");
         clear.PerformClick();
+        SaveScreenshot(historyHost, screenshots, "history-clear-confirm.png");
+        CheckNoClippedText(historyHost, "History clear confirmation");
         ((RadioButton)Get(historyHost, "_liveTab")!).PerformClick();
         ((RadioButton)Get(historyHost, "_historyTab")!).PerformClick();
         Check(clears == 1 && !clear.Text.Contains("Confirm"), "leaving History disarms an unconfirmed Clear");
@@ -492,7 +502,7 @@ internal static class TrayTests
             {
                 Type = "sample", Time = start - 30000 + i * 1000, Cpu = i is >= 30 and <= 45 ? 85 + i % 10 : 10 + i % 12,
                 NormalLateMs = i is >= 30 and <= 45 ? 65 + i % 7 * 12 : 2 + i % 4, RtLateMs = i is >= 32 and <= 44 ? 8 + i % 5 : 0.4,
-                MemoryLoad = 65 + i % 5, HardFaults = i is >= 30 and <= 38 ? 550 + i % 5 * 90 : 12,
+                MemoryLoad = 65 + i % 5, HardFaults = i == 0 ? -1 : i is >= 30 and <= 38 ? 550 + i % 5 * 90 : 12,
                 DiskLatencyMs = i is >= 18 and <= 21 ? -1 : 2 + i % 4, Dpc = 0.4, Isr = 0.1, MaxCoreInterrupt = 3 + i % 5,
                 Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
@@ -536,6 +546,9 @@ internal static class TrayTests
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
         typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
         Check(Clipboard.GetText().Contains("Suspected findings, not proof"), "copy report preserves diagnostic qualification");
+        Key(reportChart, Keys.Home);
+        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
+        Check(Clipboard.GetText().Contains("paging not measured"), "copied reports identify an unavailable paging rate");
         viewer.Close();
         RunInvestigateChecks(incident, screenshots);
         using var unknown = new TimelineForm(new ServiceMessage
@@ -583,9 +596,10 @@ internal static class TrayTests
         string empty = CopilotInvestigator.Prompt(new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End }, []);
         Check(empty.Contains("- none") && empty.Contains("No per-second timeline"), "an incident without findings or timeline says so instead of inventing data");
         string gapped = CopilotInvestigator.Prompt(incident,
-            [new ServiceMessage { Type = "sample", Time = incident.Start }, new ServiceMessage { Type = "sample", Time = incident.Start + 20_000 }]);
-        Check(gapped.Contains("GAP 20.0 s with no samples between t+0 and t+20") && gapped.Contains("Driver trace: off"),
-            "the prompt marks missing seconds and an untraced run instead of letting them read as calm");
+            [new ServiceMessage { Type = "sample", Time = incident.Start }, new ServiceMessage { Type = "sample", Time = incident.Start + 20_000, HardFaults = 2 }]);
+        Check(gapped.Contains("GAP 20.0 s with no samples between t+0 and t+20") && gapped.Contains("Driver trace: off") &&
+            gapped.Contains("hard faults not measured") && gapped.Contains("hard faults 2/s"),
+            "the prompt distinguishes missing seconds, untraced drivers and unavailable paging from measured values");
         using var viewer = new TimelineForm(incident, Fake);
         viewer.Show();
         Application.DoEvents();
@@ -1024,6 +1038,7 @@ internal static class TrayTests
     private static void CheckNoClippedText(Form form, string state)
     {
         Application.DoEvents();
+        Check(form.Visible, $"{state}: the window stays visible while text is checked");
         foreach (Label label in Descendants(form).OfType<Label>().Where(l => l.Visible && l.Text.Length > 0))
         {
             Rectangle inner = new(label.Padding.Left, label.Padding.Top,

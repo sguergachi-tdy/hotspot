@@ -82,21 +82,25 @@ void checkCpu(const Sample& s, std::vector<Finding>& out) {
   const Health h = grade(s.cpuPercent, limits::kCpuWarnPercent, limits::kCpuBadPercent);
   const double top = s.topCpu.empty() ? 0 : s.topCpu.front().cpuPercent;
   addProcess(out, h, "cpu", s.topCpu,
-      std::format("CPU {}% total, top process {}%", fixed(s.cpuPercent, kPercentWidth), fixed(top, kPercentWidth)), top);
+      std::format("CPU {}% total, top process {}", fixed(s.cpuPercent, kPercentWidth),
+                  s.topCpu.empty() ? "not identified" : fixed(top, kPercentWidth) + "%"), top);
 }
 
 void checkMemory(const Sample& s, std::vector<Finding>& out) {
   const double hogMb = s.topMemory.empty() ? 0 : s.topMemory.front().privateBytes / kBytesPerMb;
   addProcess(out, grade(s.memoryLoadPercent, limits::kMemoryWarnPercent, limits::kMemoryBadPercent), "memory", s.topMemory,
-      std::format("RAM {}% used ({} MB free); largest user {} MB", fixed(s.memoryLoadPercent, kPercentWidth),
-                  fixed(static_cast<double>(s.availableMb), kMbWidth), fixed(hogMb, kMbWidth)),
+      std::format("RAM {}% used ({} MB free); largest user {}", fixed(s.memoryLoadPercent, kPercentWidth),
+                  fixed(static_cast<double>(s.availableMb), kMbWidth),
+                  s.topMemory.empty() ? "not identified" : fixed(hogMb, kMbWidth) + " MB"),
       s.memoryLoadPercent);
   addProcess(out, grade(s.commitPercent, limits::kCommitWarnPercent, limits::kCommitBadPercent), "memory", s.topMemory,
       std::format("commit charge at {}% of limit", fixed(s.commitPercent, kPercentWidth)), s.commitPercent);
-  const double topFaults = s.topHardFaults.empty() ? 0 : s.topHardFaults.front().hardFaultsPerSec;
-  addProcess(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory", s.topHardFaults,
-      std::format("hard page faults {}/s (top process {}/s)", fixed(s.hardFaultsPerSec, kCountWidth), fixed(topFaults, kCountWidth)),
-      s.hardFaultsPerSec / 100);
+  if (s.hardFaultsPerSec >= 0) {
+    const double topFaults = s.topHardFaults.empty() ? 0 : s.topHardFaults.front().hardFaultsPerSec;
+    addProcess(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory", s.topHardFaults,
+        std::format("hard page faults {}/s (top process {}/s)", fixed(s.hardFaultsPerSec, kCountWidth), fixed(topFaults, kCountWidth)),
+        s.hardFaultsPerSec / 100);
+  }
 }
 
 void checkDisk(const Sample& s, std::vector<Finding>& out) {
@@ -104,8 +108,8 @@ void checkDisk(const Sample& s, std::vector<Finding>& out) {
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
   const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
   addProcess(out, h, "disk", s.topIo,
-      std::format("disk latency {} ms, queue {}; top I/O {} MB/s", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
-                  fixed(topMbps, kMbpsWidth, 1)),
+      std::format("disk latency {} ms, queue {}; top I/O {}", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
+                  s.topIo.empty() ? "not identified" : fixed(topMbps, kMbpsWidth, 1) + " MB/s"),
       s.diskLatencyMs / 2);
 }
 

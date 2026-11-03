@@ -39,7 +39,7 @@ struct Sample {
   uint32_t memoryLoadPercent = 0;
   uint64_t availableMb = 0;
   double commitPercent = 0;
-  double hardFaultsPerSec = 0;
+  double hardFaultsPerSec = -1;  // -1 = no usable process-rate sample
 
   double diskLatencyMs = -1;  // worst disk average latency, -1 = unknown
   double diskQueueDepth = -1; // worst disk queue depth, -1 = unknown

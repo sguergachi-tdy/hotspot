@@ -4,7 +4,7 @@ Finds what makes Windows feel slow (mouse lag, hitches, slow app launches) and n
 culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 
 * **`hotspotd.exe`** (C++, no dependencies beyond Windows): the collector. It samples once a second and runs per-user (no admin) or as a LocalSystem service.
-* **`HotspotTray.exe`** (C# WinForms, no NuGet packages): the tray icon and hotspot flyout.
+* **`HotspotTray.exe`** (C# WinForms, with the GitHub Copilot SDK): the tray icon and hotspot flyout.
 
 ## What it measures
 
@@ -126,15 +126,31 @@ popup; drag the header to move a window and its edges to resize.
 
 ## Build
 
-Needs MSVC x64 build tools (VS 2019+), the .NET 9 SDK, and network access on first build (NuGet restores the Copilot SDK).
+Needs MSVC x64 build tools (VS 2019 16.7 or later), the .NET 9 SDK, PowerShell, and network
+access on first build (NuGet restores the Copilot SDK).
 
 ```
 build.cmd
 ```
 
-This builds `bin\hotspotd.exe`, runs the collector unit tests (`bin\hotspot_tests.exe`), publishes
-`bin\HotspotTray.exe`, and runs the tray capture-lifecycle and native UX tests (which briefly open
-test viewers). Production code contains no test-only hooks.
+This builds `bin\hotspotd.exe`, publishes `bin\HotspotTray.exe`, and runs the collector and tray
+tests (the tray checks use a private desktop, so their windows cannot steal focus). Changed C++ files and their actual header dependents are
+compiled in parallel; unchanged objects and .NET outputs are reused. Both test suites still run
+on every build, in parallel. The tray tests reference the actual tray assembly rather than compiling
+its source twice; there are no test-only production functions. A clean build takes longer.
+
+To build without replacing a running installation, choose a separate output directory:
+
+```
+set "HOTSPOT_BIN=%CD%\bin-staging"
+build.cmd
+set "HOTSPOT_BIN="
+```
+
+Builds share `obj` and the tray's intermediate files, so do not run two builds at once.
+After an isolated build, `powershell -NoProfile -File tests\build-smoke.ps1` checks incremental
+dependencies and missing-output recovery. Add `-CheckFailure` to also verify that a failing suite
+fails the build while the other suite still runs, and that mismatched tray tests are rejected.
 
 ## Run (no admin needed)
 
@@ -170,11 +186,20 @@ when it is running, and never starts a per-user collector next to it. Service da
   logged in `hotspotd.log` as `storage stall: ... took N ms`. The incident reaches the tray after its timeline is saved.
   At most 32 saves wait behind a stalled disk; more are dropped and logged, so memory stays bounded. If
   `incidents.jsonl` cannot be rotated or appended, that is logged, and it never grows past its cap.
+* The per-process list runs on its own thread. Under heavy load with many processes, Windows can take over a second
+  to list them; the sample waits up to 250 ms (plus any scheduling delay) and uses the last list (up to 3 s old
+  from the start of its query, otherwise none), so a slow process query alone does not stop sampling.
+  When no process-rate sample is available, paging is shown as not measured, not zero. Sleep,
+  scheduling, storage or other slow system calls can still cause gaps. Queries over 1 s are logged as
+  `slow process query`, at most once a minute.
 * Measured cost (5 min, 20-thread PC): collector about 1.3% of one core and 3 MB private memory; tray 0.2% hidden and
   0.8% with the popup open, about 15-25 MB. Handles, threads and GDI/USER objects stay flat.
 * Logs live in `%LOCALAPPDATA%\Hotspot` (the service uses its own data folder). `hotspotd.log` records start and stop
   with the reason (service stop, Windows shutdown, sign-out, console close), an `alive: N samples taken` line each
-  minute, and `sampling paused N ms` when a tick runs more than a second late. `tray.log` records tray start and exit,
+  minute, `sampling paused N ms` when a tick runs more than a second late, and `slow tick` when a tick wakes over
+  300 ms late or runs for over 300 ms (rate-limited separately for ticks above and below 1 s, with how late it woke
+  and how long the system sample took). Rate-limited `slow system sample` lines
+  break out time spent on CPU, memory, process and disk queries. `tray.log` records tray start and exit,
   Exit from the menu, Windows session ending, collector connect and disconnect, and fatal errors. A process ended
   from outside (Task Manager, security software) cannot log its own end: the last `alive` line dates it to the minute.
   The tray test run logs to its own temporary folder, not your `tray.log`.

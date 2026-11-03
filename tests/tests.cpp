@@ -14,6 +14,8 @@
 #include "../service/incident_history.h"
 #include "../service/metrics.h"
 #include "../service/model.h"
+#include "../service/protocol.h"
+#include "../service/sampler.h"
 #include "../service/timeline.h"
 
 namespace {
@@ -97,6 +99,8 @@ void testAnalyzer() {
   CHECK(ok.health == Health::Good);
   CHECK(!ok.stall);
   CHECK(ok.summary == "OK");
+  CHECK(calm.hardFaultsPerSec == -1);
+  CHECK(sampleToJson(calm, ok, {}).find("\"hardFaults\":-1.00") != std::string::npos);
 
   Sample busy = calm;
   busy.cpuPercent = 97;
@@ -144,6 +148,17 @@ void testAnalyzer() {
   CHECK(!detail(fewDigits, "cpu").empty() && detail(fewDigits, "cpu").size() == detail(moreDigits, "cpu").size());
   CHECK(!detail(fewDigits, "latency").empty() && detail(fewDigits, "latency").size() == detail(moreDigits, "latency").size());
   CHECK(detail(fewDigits, "cpu") == "CPU  97% total, top process   8%");
+  CHECK(detail(unranked, "cpu").find("top process not identified") != std::string::npos);
+  Sample unrankedMemory = calm;
+  unrankedMemory.memoryLoadPercent = 99;
+  CHECK(detail(unrankedMemory, "memory").find("largest user not identified") != std::string::npos);
+  Sample unrankedDisk = calm;
+  unrankedDisk.diskLatencyMs = 100;
+  CHECK(detail(unrankedDisk, "disk").find("top I/O not identified") != std::string::npos);
+  Sample paged = calm;
+  paged.hardFaultsPerSec = 2300;
+  paged.topHardFaults.push_back({42, "hog.exe", 0, 1000});
+  CHECK(detail(paged, "memory").find("hard page faults  2300/s") != std::string::npos);
 }
 
 void testEpisodes() {
@@ -276,6 +291,21 @@ void testBackgroundWriter() {
   CHECK(ran == BackgroundWriter::kMaxQueuedJobs);
 }
 
+// The real sampler eventually supplies process details without requiring an active collector.
+void testSystemSampler() {
+  constexpr int kAttempts = 20;
+  constexpr DWORD kTickMs = 1000;
+  SystemSampler sampler;
+  bool sawProcesses = false;
+  for (int i = 0; i < kAttempts && !sawProcesses; ++i) {
+    Sample sample;
+    sampler.collect(sample);
+    sawProcesses = !sample.topMemory.empty();
+    if (!sawProcesses) Sleep(kTickMs);
+  }
+  CHECK(sawProcesses);
+}
+
 }  // namespace
 
 int main() {
@@ -288,6 +318,7 @@ int main() {
   testCapturePolicy();
   testSampleHistory();
   testBackgroundWriter();
+  testSystemSampler();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

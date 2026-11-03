@@ -74,6 +74,8 @@ class Monitor {
   std::atomic<bool> clearRequested_{false};
 
   uint64_t tickCount_ = 0;
+  /// How long the last tick's system sample took, for the slow-tick log.
+  int64_t lastCollectMs_ = 0;
   uint64_t lastOwnCpu100ns_ = 0;
   uint64_t lastGovernMs_ = 0;
   int overBudgetTicks_ = 0;

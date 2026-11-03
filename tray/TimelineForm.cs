@@ -268,7 +268,7 @@ internal sealed class TimelineForm : DarkWindow
             : IncidentPresentation.Evidence(current);
         string signals = _chart.SelectedSample is null
             ? $"Peak app wake: {_incident.PeakNormalLateMs:0} ms; critical wake: {_incident.PeakRtLateMs:0.0} ms"
-            : $"CPU {current.Cpu:0}%; memory {current.MemoryLoad:0}%; paging {current.HardFaults:0}/s; " +
+            : $"CPU {current.Cpu:0}%; memory {current.MemoryLoad:0}%; paging {(current.HardFaults < 0 ? "not measured" : $"{current.HardFaults:0}/s")}; " +
               $"disk {(current.DiskLatencyMs < 0 ? "not measured" : $"{current.DiskLatencyMs:0} ms")}; core DPC/ISR {current.MaxCoreInterrupt:0}%";
         try
         {

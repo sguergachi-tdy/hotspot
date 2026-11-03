@@ -66,7 +66,7 @@ internal sealed class ServiceMessage
     public double MemoryLoad { get; init; }
     public double AvailableMb { get; init; }
     public double Commit { get; init; }
-    public double HardFaults { get; init; }
+    public double HardFaults { get; init; } = -1;
     public double DiskLatencyMs { get; init; }
     public double DiskQueue { get; init; }
     public double RtLateMs { get; init; }

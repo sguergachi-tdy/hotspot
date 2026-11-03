@@ -15,6 +15,9 @@ constexpr wchar_t kTrayExecutable[] = L"HotspotTray.exe";
 constexpr uint32_t kRtCanaryPeriodMs = 10;
 constexpr uint32_t kNormalCanaryPeriodMs = 20;
 constexpr int64_t kTickMs = 1000;
+// A tick that wakes or runs this late is logged with where the time went, so gaps in timelines can be explained.
+constexpr int64_t kSlowTickMs = 300;
+constexpr uint64_t kSlowTickLogIntervalMs = 60'000;
 constexpr size_t kTopDrivers = 5;
 constexpr size_t kRecentIncidents = 50;
 constexpr uint64_t kTrayCheckTicks = 10;
@@ -80,6 +83,8 @@ void Monitor::run(HANDLE stopEvent) {
   const int64_t tickTicks = frequency.QuadPart * kTickMs / 1000;
   lastOwnCpu100ns_ = ownCpuTime100ns();
   lastGovernMs_ = GetTickCount64();
+  uint64_t lastSlowTickLogMs = 0;
+  uint64_t lastSevereTickLogMs = 0;
 
   for (;;) {
     if (stopRequested_) break;
@@ -92,10 +97,22 @@ void Monitor::run(HANDLE stopEvent) {
     }
     const int64_t waitMs = std::max<int64_t>(0, (next.QuadPart - now.QuadPart) * 1000 / frequency.QuadPart);
     if (WaitForSingleObject(stopEvent, static_cast<DWORD>(waitMs)) != WAIT_TIMEOUT) break;
+    LARGE_INTEGER woke, done;
+    QueryPerformanceCounter(&woke);
     try {
       tick();
     } catch (const std::exception& e) {
       logger::error("tick failed: {}", e.what());
+    }
+    QueryPerformanceCounter(&done);
+    const int64_t lateMs = std::max<int64_t>(0, (woke.QuadPart - next.QuadPart) * 1000 / frequency.QuadPart);
+    const int64_t tickMs = (done.QuadPart - woke.QuadPart) * 1000 / frequency.QuadPart;
+    const uint64_t nowMs = GetTickCount64();
+    uint64_t& lastLogMs = lateMs > kTickMs || tickMs > kTickMs ? lastSevereTickLogMs : lastSlowTickLogMs;
+    if ((lateMs > kSlowTickMs || tickMs > kSlowTickMs) &&
+        (lastLogMs == 0 || nowMs - lastLogMs >= kSlowTickLogIntervalMs)) {
+      lastLogMs = nowMs;
+      logger::warn("slow tick: woke {} ms late, ran {} ms (system sample {} ms)", lateMs, tickMs, lastCollectMs_);
     }
   }
 
@@ -132,7 +149,9 @@ void Monitor::tick() {
   ++tickCount_;
   Sample sample;
   sample.unixMs = unixMillisNow();
+  const uint64_t collectStart = GetTickCount64();
   sampler_.collect(sample);
+  lastCollectMs_ = static_cast<int64_t>(GetTickCount64() - collectStart);
   sample.rtLatenessMs = rtCanary_.takeWorstLatenessMs();
   sample.normalLatenessMs = normalCanary_.takeWorstLatenessMs();
   sample.topDrivers = driverTrace_.drain(kTopDrivers);

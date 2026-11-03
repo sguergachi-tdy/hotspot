@@ -11,9 +11,6 @@
     <StartupObject>Hotspot.Tray.TrayTests</StartupObject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\tray\*.cs" Link="Tray\%(Filename)%(Extension)" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.28" />
+    <ProjectReference Include="..\..\tray\HotspotTray.csproj" Aliases="global,TrayApp" />
   </ItemGroup>
 </Project>

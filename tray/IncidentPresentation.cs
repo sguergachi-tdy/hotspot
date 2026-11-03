@@ -99,7 +99,7 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%");
     public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%");
     public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%");
-    public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults, 1000, v => $"{v:0}/s");
+    public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults < 0 ? double.NaN : s.HardFaults, 1000, v => $"{v:0}/s");
     public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%");
     public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms");
 }

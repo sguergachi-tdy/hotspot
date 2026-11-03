@@ -140,10 +140,11 @@ internal static class CopilotInvestigator
     private static string Digest(ServiceMessage s, long start)
     {
         var line = new StringBuilder();
+        string hardFaults = s.HardFaults < 0 ? "not measured" : s.HardFaults.ToString("0", CultureInfo.InvariantCulture) + "/s";
         line.Append(CultureInfo.InvariantCulture,
             $"t{Offset(s, start)} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
-            $"hard faults {s.HardFaults:0}/s disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
+            $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");
         Append(line, "faults", s.TopHardFaults, p => $"{p.HardFaults:0}/s");
         Append(line, "io", s.TopIo, p => $"{p.IoBytes / BytesPerMb:0.0}MB/s");
