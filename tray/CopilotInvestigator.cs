@@ -42,9 +42,11 @@ internal static class CopilotInvestigator
         How to read the data:
         - wake = how late a normal-priority (app) and a high-priority (critical) timer thread woke. App wake over about 50 ms is felt as lag. Critical wake over a few ms points below the process level: DPCs/ISRs, drivers, power state.
         - High cpu with a dominant process = CPU contention. High hard faults with low free RAM or high commit = paging. High disk latency or queue = storage.
-        - High wake with low cpu, normal dpc/isr and calm disk means the cause is outside what Hotspot measures: GPU or display driver, CPU power state or throttling, firmware (SMI), an untraced driver, or a storage or file-system stall (antivirus/EDR filter drivers, Group Policy, a slow disk). Rank these by the evidence instead of saying nothing was found.
+        - gpu = busiest GPU engine (and its type); near 100 during lag points at the top GPU process or the display driver. clock = CPU speed as % of base clock; well under 100 during lag means power saving or thermal throttling, over 100 is turbo. -1 = not measured.
+        - High wake with low cpu, normal dpc/isr, calm disk, moderate gpu and a normal clock means the cause is outside what Hotspot measures: an untraced driver, firmware (SMI), CPU idle-state exits, or a storage or file-system stall (antivirus/EDR filter drivers, Group Policy, a slow disk). Rank these by the evidence instead of saying nothing was found.
         - Disk latency counts only completed I/O, so an I/O that hangs for seconds may not show at all.
         - A GAP line means Hotspot itself could not sample or save for that long. That usually means a system-wide storage or file-system stall, a near-total freeze, or sleep. Treat it as strong evidence.
+        - A second with no process lists means the process query was still running; it is not proof that no process was busy.
         - When the driver trace is off, missing driver rows prove nothing.
 
         Reply in plain text for a monospaced box. No markdown: no #, *, backticks or tables. Use exactly these sections, in this order, each label on its own line in capitals, then a blank line between sections:
@@ -142,10 +144,12 @@ internal static class CopilotInvestigator
         var line = new StringBuilder();
         string hardFaults = s.HardFaults < 0 ? "not measured" : s.HardFaults.ToString("0", CultureInfo.InvariantCulture) + "/s";
         line.Append(CultureInfo.InvariantCulture,
-            $"t{Offset(s, start)} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% " +
+            $"t{Offset(s, start)} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% clock {s.CpuPerformance:0}% " +
+            $"gpu {s.Gpu:0}%{(s.GpuEngine.Length > 0 ? " " + s.GpuEngine : "")} " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
             $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");
+        Append(line, "gpu", s.TopGpu, p => $"{p.Gpu:0.0}%");
         Append(line, "faults", s.TopHardFaults, p => $"{p.HardFaults:0}/s");
         Append(line, "io", s.TopIo, p => $"{p.IoBytes / BytesPerMb:0.0}MB/s");
         Append(line, "private", s.TopMemory, p => $"{p.PrivateBytes / BytesPerMb:0}MB");

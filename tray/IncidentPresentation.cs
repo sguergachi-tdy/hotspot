@@ -18,6 +18,7 @@ internal static class IncidentPresentation
     public static string What(ServiceMessage message) => Cause(message)?.Category switch
     {
         "cpu" => "CPU contention", "memory" => "Memory pressure", "disk" => "Storage delay",
+        "gpu" => "GPU load", "power" => "Slow CPU clock",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
         "latency" => "Wake delay", "stall" => "Unidentified stall", _ => message.Stall ? "Unidentified stall" : "No measured issue"
     };
@@ -32,6 +33,8 @@ internal static class IncidentPresentation
         "cpu" => "Check its workload or priority.",
         "memory" => "Reduce memory use; check paging.",
         "disk" => "Pause heavy I/O; check the drive.",
+        "gpu" => "Check the GPU-heavy app or display driver.",
+        "power" => "Use a faster power mode; check cooling.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -85,6 +88,8 @@ internal static class IncidentPresentation
         "memory" => Cause(message)!.Detail.Contains("fault", StringComparison.OrdinalIgnoreCase)
             ? SignalMetric.Paging : Cause(message)!.Detail.StartsWith("commit", StringComparison.OrdinalIgnoreCase) ? SignalMetric.Commit : SignalMetric.Memory,
         "disk" => SignalMetric.Disk,
+        "gpu" => SignalMetric.Gpu,
+        "power" => SignalMetric.CpuClock,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
         _ => SignalMetric.Cpu
     };
@@ -96,6 +101,8 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms");
     public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms");
     public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%");
+    public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%");
+    public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%");
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%");
     public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%");
     public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%");
@@ -158,7 +165,7 @@ internal sealed class DiagnosisView : UserControl
     private void Render()
     {
         ServiceMessage? message = _message;
-        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "driver" or "interrupts";
+        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "gpu" or "power" or "driver" or "interrupts";
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");

@@ -9,6 +9,8 @@ internal sealed class ProcessRow
     public double HardFaults { get; init; }
     public double IoBytes { get; init; }
     public long PrivateBytes { get; init; }
+    /// <summary>Share of this process's busiest GPU engine (GPU list only).</summary>
+    public double Gpu { get; init; }
 }
 
 /// <summary>Per-driver DPC/ISR time over the last second.</summary>
@@ -34,7 +36,7 @@ internal sealed class FindingRow
     public long Created { get; init; }
 
     /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
-    public bool BlamesProcess => Category is "cpu" or "memory" or "disk";
+    public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu";
 }
 
 /// <summary>Deep-capture (WPR) status.</summary>
@@ -63,6 +65,11 @@ internal sealed class ServiceMessage
     public double Dpc { get; init; }
     public double Isr { get; init; }
     public double MaxCoreInterrupt { get; init; }
+    /// <summary>CPU speed as a percentage of base clock (above 100 is turbo); -1 when not measured, including older timelines.</summary>
+    public double CpuPerformance { get; init; } = -1;
+    /// <summary>Busiest GPU engine's load; -1 when not measured, including older timelines.</summary>
+    public double Gpu { get; init; } = -1;
+    public string GpuEngine { get; init; } = "";
     public double MemoryLoad { get; init; }
     public double AvailableMb { get; init; }
     public double Commit { get; init; }
@@ -76,6 +83,7 @@ internal sealed class ServiceMessage
     public List<ProcessRow> TopHardFaults { get; init; } = [];
     public List<ProcessRow> TopIo { get; init; } = [];
     public List<ProcessRow> TopMemory { get; init; } = [];
+    public List<ProcessRow> TopGpu { get; init; } = [];
     public List<DriverRow> Drivers { get; init; } = [];
     public CaptureInfo Capture { get; init; } = new();
 

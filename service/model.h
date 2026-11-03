@@ -16,6 +16,7 @@ struct ProcessStat {
   double ioBytesPerSec = 0;     // read + write + other transfer bytes
   uint64_t privateBytes = 0;    // commit charge
   int64_t createTime = 0;       // FILETIME; with pid, identifies this process instance
+  double gpuPercent = 0;        // share of this process's busiest GPU engine
 };
 
 /// Kernel DPC/ISR time attributed to one driver over the last interval.
@@ -35,6 +36,10 @@ struct Sample {
   double dpcPercent = 0;
   double isrPercent = 0;
   double maxCoreInterruptPercent = 0;  // worst single core DPC+ISR share
+  double cpuPerformancePercent = -1;   // CPU speed as % of base clock (>100 = turbo), -1 = unknown
+
+  double gpuPercent = -1;  // busiest GPU engine, -1 = unknown
+  std::string gpuEngine;   // that engine's type, e.g. "3d"
 
   uint32_t memoryLoadPercent = 0;
   uint64_t availableMb = 0;
@@ -51,6 +56,7 @@ struct Sample {
   std::vector<ProcessStat> topHardFaults;
   std::vector<ProcessStat> topIo;
   std::vector<ProcessStat> topMemory;
+  std::vector<ProcessStat> topGpu;
   std::vector<DriverStat> topDrivers;
   bool driverTraceActive = false;
 };

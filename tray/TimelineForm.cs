@@ -50,10 +50,11 @@ internal sealed class TimelineForm : DarkWindow
     /// <param name="incident">The incident to report.</param>
     /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
     public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null)
-        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 576))
+        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 624))
     {
         _incident = incident;
-        MinimumSize = new Size(680, 544);
+        // Tall enough for every graph lane at its minimum height plus the axis; each added lane needs 24 more.
+        MinimumSize = new Size(680, 600);
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
@@ -268,7 +269,8 @@ internal sealed class TimelineForm : DarkWindow
             : IncidentPresentation.Evidence(current);
         string signals = _chart.SelectedSample is null
             ? $"Peak app wake: {_incident.PeakNormalLateMs:0} ms; critical wake: {_incident.PeakRtLateMs:0.0} ms"
-            : $"CPU {current.Cpu:0}%; memory {current.MemoryLoad:0}%; paging {(current.HardFaults < 0 ? "not measured" : $"{current.HardFaults:0}/s")}; " +
+            : $"CPU {current.Cpu:0}%; CPU clock {(current.CpuPerformance < 0 ? "not measured" : $"{current.CpuPerformance:0}%")}; " +
+              $"GPU {(current.Gpu < 0 ? "not measured" : $"{current.Gpu:0}%")}; memory {current.MemoryLoad:0}%; paging {(current.HardFaults < 0 ? "not measured" : $"{current.HardFaults:0}/s")}; " +
               $"disk {(current.DiskLatencyMs < 0 ? "not measured" : $"{current.DiskLatencyMs:0} ms")}; core DPC/ISR {current.MaxCoreInterrupt:0}%";
         try
         {

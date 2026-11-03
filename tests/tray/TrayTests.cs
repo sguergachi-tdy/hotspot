@@ -75,6 +75,19 @@ internal static class TrayTests
         Check(missingPaging is not null && double.IsNaN(SignalMetric.Paging.Value(missingPaging)) &&
             SignalMetric.Paging.Value(new ServiceMessage { HardFaults = 0 }) == 0,
             "an unavailable paging rate is distinct from a measured zero");
+        var oldSample = ServiceConnection.Parse("{\"type\":\"sample\"}");
+        Check(oldSample is not null && double.IsNaN(SignalMetric.Gpu.Value(oldSample)) && double.IsNaN(SignalMetric.CpuClock.Value(oldSample)) &&
+            oldSample.TopGpu.Count == 0 && oldSample.GpuEngine == "", "older timelines without GPU or clock data show them as not measured");
+        var gpuSample = ServiceConnection.Parse("{\"type\":\"sample\",\"gpu\":97.5,\"gpuEngine\":\"3D\",\"cpuPerformance\":42," +
+            "\"topGpu\":[{\"pid\":1234,\"name\":\"game.exe\",\"gpu\":96}]}");
+        Check(gpuSample is not null && SignalMetric.Gpu.Value(gpuSample) == 97.5 && SignalMetric.CpuClock.Value(gpuSample) == 42 &&
+            gpuSample.TopGpu is [{ Name: "game.exe", Gpu: 96 }], "GPU, engine, clock and GPU process rows are parsed");
+        Check(ServiceConnection.Parse("{\"type\":\"sample\",\"topGpu\":[{\"pid\":1,\"name\":null}]}") is null, "GPU rows with null names are rejected");
+        var gpuFinding = new ServiceMessage { Findings = [new FindingRow { Category = "gpu", Culprit = "game.exe", Pid = 1234, Created = 5 }] };
+        Check(IncidentPresentation.Resource(gpuFinding) == SignalMetric.Gpu && gpuFinding.Findings[0].BlamesProcess,
+            "a GPU finding graphs GPU load and can offer KILL for its process");
+        Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "power", Culprit = "CPU clock" }] }) == SignalMetric.CpuClock,
+            "a power finding graphs CPU clock");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
@@ -511,10 +524,12 @@ internal static class TrayTests
         Application.DoEvents();
         CheckDarkWindow(viewer);
         var reportChart = (TimelineChart)Get(viewer, "_chart")!;
-        Check(reportChart.Height >= viewer.Font.Height * 8, "eight aligned report graphs fit without a scrollbar");
+        int lanes = ((SignalMetric[])Get(reportChart, "_metrics")!).Length;
+        Check(lanes == 10, "the report graphs every measured signal, including GPU and CPU clock");
+        Check(reportChart.Height >= viewer.Font.Height * lanes, "all aligned report graphs fit without a scrollbar");
         Rectangle plot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
         int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
-        Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / 8 % grid == 0,
+        Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
             "graph labels, plot origin, and every row share the eight-point spacing grid");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
         Mouse(reportChart, "OnMouseMove", hover);
@@ -541,7 +556,8 @@ internal static class TrayTests
         viewer.Size = viewer.MinimumSize;
         Application.DoEvents();
         CheckNoClippedText(viewer, "Report at minimum size");
-        Check(reportChart.Height >= viewer.Font.Height * 8, "smallest report retains all graph rows");
+        Rectangle smallPlot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
+        Check(smallPlot.Bottom + 4 * grid <= reportChart.Height, "smallest report retains every graph row and the time axis");
         Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
         CheckCopiedReport(viewer, "Suspected findings, not proof", "copy report preserves diagnostic qualification");

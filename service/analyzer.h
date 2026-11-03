@@ -36,6 +36,10 @@ constexpr double kDiskLatencyWarnMs = 25;
 constexpr double kDiskLatencyBadMs = 100;
 constexpr double kDiskQueueWarn = 4;
 constexpr double kDiskQueueBad = 16;
+// GPU load and CPU clock only explain lag the wake canaries measured: a busy GPU (games, video) or a slow
+// clock while idle is normal by itself, so these raise at most a warning and only while threads wake late.
+constexpr double kGpuWarnPercent = 90;
+constexpr double kCpuClockWarnPercent = 50;
 constexpr size_t kMaxFindings = 6;
 // An incident ends after this many consecutive healthy seconds...
 constexpr int kIncidentQuietSeconds = 3;

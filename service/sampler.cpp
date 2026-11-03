@@ -138,7 +138,9 @@ void SystemSampler::collect(Sample& sample) {
   const uint64_t afterCpu = GetTickCount64();
   collectMemory(sample);
   const uint64_t afterMemory = GetTickCount64();
-  collectProcesses(sample);
+  const std::vector<std::pair<uint32_t, double>> gpu = counters_.collect(sample, kTopCount);
+  const uint64_t afterCounters = GetTickCount64();
+  collectProcesses(sample, gpu);
   const uint64_t afterProcesses = GetTickCount64();
   if (++ticksSinceDiskScan_ >= kDiskRescanTicks) openDisks();
   collectDisks(sample);
@@ -146,25 +148,40 @@ void SystemSampler::collect(Sample& sample) {
   if (finished - started >= kSlowSystemSampleMs &&
       (lastSlowSampleLogMs_ == 0 || finished - lastSlowSampleLogMs_ >= kSlowSampleLogIntervalMs)) {
     lastSlowSampleLogMs_ = finished;
-    logger::warn("slow system sample: CPU {} ms, memory {} ms, processes {} ms, disks {} ms",
-                 afterCpu - started, afterMemory - afterCpu, afterProcesses - afterMemory, finished - afterProcesses);
+    logger::warn("slow system sample: CPU {} ms, memory {} ms, counters {} ms, processes {} ms, disks {} ms",
+                 afterCpu - started, afterMemory - afterCpu, afterCounters - afterMemory, afterProcesses - afterCounters,
+                 finished - afterProcesses);
   }
 }
 
-void SystemSampler::collectProcesses(Sample& sample) {
+void SystemSampler::collectProcesses(Sample& sample, const std::vector<std::pair<uint32_t, double>>& gpu) {
   std::unique_lock lock(processMutex_);
   if (!processBusy_) {
     processBusy_ = true;
     processChanged_.notify_all();
   }
   processChanged_.wait_for(lock, kProcessWaitTime, [this] { return !processBusy_; });
-  if (!latestProcesses_ || GetTickCount64() - latestProcessesAtMs_ > kMaxProcessAgeMs) return;
-  const ProcessSnapshot& latest = *latestProcesses_;
-  sample.hardFaultsPerSec = latest.hardFaultsPerSec;
-  sample.topCpu = latest.topCpu;
-  sample.topHardFaults = latest.topHardFaults;
-  sample.topIo = latest.topIo;
-  sample.topMemory = latest.topMemory;
+  const ProcessSnapshot* latest = latestProcesses_ ? &*latestProcesses_ : nullptr;
+  for (const auto& [pid, percent] : gpu) {
+    ProcessStat stat;
+    stat.pid = pid;
+    stat.gpuPercent = percent;
+    stat.name = pid == kSystemPid ? "System" : "pid " + std::to_string(pid);
+    if (latest) {
+      if (const auto identity = latest->identities.find(pid); identity != latest->identities.end()) {
+        stat.name = identity->second.first;
+        stat.createTime = identity->second.second;
+      }
+    }
+    sample.topGpu.push_back(std::move(stat));
+  }
+  if (!latest || latestProcessesUsed_ || GetTickCount64() - latestProcessesAtMs_ > kMaxProcessAgeMs) return;
+  latestProcessesUsed_ = true;
+  sample.hardFaultsPerSec = latest->hardFaultsPerSec;
+  sample.topCpu = latest->topCpu;
+  sample.topHardFaults = latest->topHardFaults;
+  sample.topIo = latest->topIo;
+  sample.topMemory = latest->topMemory;
 }
 
 void SystemSampler::processWorker() {
@@ -190,6 +207,7 @@ void SystemSampler::processWorker() {
     lock.lock();
     if (ok) {
       latestProcesses_ = std::move(snapshot);
+      latestProcessesUsed_ = false;
       // Some process counters may have been read when the query began.
       latestProcessesAtMs_ = started;
     }
@@ -222,6 +240,7 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
 
   std::vector<Candidate> candidates;
   candidates.reserve(history_.size() + 16);
+  out.identities.reserve(history_.size() + 16);
   nextHistory_.clear();
   const double cpuCapacity = elapsedSeconds * k100nsPerSecond * logicalProcessors_;
 
@@ -245,6 +264,7 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
         candidates.push_back({p, cpu, faults, io, p->PagefileUsage});
       }
       nextHistory_.emplace(pid, now);
+      out.identities.emplace(pid, std::pair{processName(*p, pid), p->CreateTime.QuadPart});
     }
     if (p->NextEntryOffset == 0) break;
     offset += p->NextEntryOffset;

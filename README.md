@@ -12,7 +12,9 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 |---|---|---|
 | Stall canaries | Two threads (time-critical / normal) on high-resolution timers; lateness of their wakeups | DPC/ISR or power-state stalls / CPU contention |
 | Driver DPC/ISR time | Private ETW kernel session (needs SYSTEM) | The specific `.sys` driver |
-| Per-process CPU, hard faults, I/O, private memory | `NtQuerySystemInformation` | The specific process |
+| Per-process CPU, hard faults, I/O, private memory | `NtQuerySystemInformation` (each snapshot used for one second only; a late query shows "not measured" rather than repeating old numbers) | The specific process |
+| GPU engine load, per process | PDH `\GPU Engine(*)\Utilization Percentage` (no admin) | A GPU-heavy app or the display driver |
+| CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Power saving or thermal throttling |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
 | Memory load, commit | `GlobalMemoryStatusEx` | Paging pressure |
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
@@ -21,7 +23,7 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
 `captures\incident-<start>-<end>.jsonl` (newest 50 kept). Click an incident in the flyout to see it:
-the suspected culprit above aligned graphs of wake delay, CPU, DPC/ISR, memory, paging and
+the suspected culprit above aligned graphs of wake delay, CPU, CPU clock, GPU, DPC/ISR, memory, paging and
 disk latency. If you feel lag the detector missed, press
 **Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline,
 and the incident viewer opens automatically once it is saved. Automatic incidents and recent
@@ -213,5 +215,6 @@ when it is running, and never starts a per-user collector next to it. Service da
 ## Limitations
 
 * Without admin, the driver trace and WPR are unavailable. DPC/ISR load still shows per core (not per driver), and incident timelines are still saved.
-* GPU stalls are not measured directly; they show up as an "unknown stall".
+  GPU load and CPU clock still work. Still out of reach without admin: per-driver timings, wait chains and stacks, CPU idle-state exits and firmware (SMI) stalls.
+* GPU and slow-clock findings are raised only while wakes are late, so a game or video at full GPU does not by itself count as lag.
 * Viewing `.etl` captures requires WPA (Windows Performance Toolkit).

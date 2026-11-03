@@ -113,6 +113,27 @@ void checkDisk(const Sample& s, std::vector<Finding>& out) {
       s.diskLatencyMs / 2);
 }
 
+/// True when a thread woke late enough to be felt, so GPU load or a slow clock can be offered as the reason.
+bool lagging(const Sample& s) {
+  return s.rtLatenessMs >= limits::kRtLateWarnMs || s.normalLatenessMs >= limits::kNormalLateWarnMs;
+}
+
+void checkGpu(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s) || s.gpuPercent < limits::kGpuWarnPercent) return;
+  const double top = s.topGpu.empty() ? 0 : s.topGpu.front().gpuPercent;
+  addProcess(out, Health::Warn, "gpu", s.topGpu,
+      std::format("GPU {}% busy ({} engine), top process {}", fixed(s.gpuPercent, kPercentWidth),
+                  s.gpuEngine.empty() ? "unknown" : s.gpuEngine,
+                  s.topGpu.empty() ? "not identified" : fixed(top, kPercentWidth) + "%"), s.gpuPercent);
+}
+
+void checkClock(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s) || s.cpuPerformancePercent < 0 || s.cpuPerformancePercent >= limits::kCpuClockWarnPercent) return;
+  add(out, Health::Warn, "power", "CPU clock",
+      std::format("CPU at {}% of base speed (power saving or thermal throttling)", fixed(s.cpuPerformancePercent, kPercentWidth)),
+      limits::kCpuClockWarnPercent - s.cpuPerformancePercent);
+}
+
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
   // Zero magnitude so measured causes of equal severity rank above the symptom.
   add(out, grade(s.rtLatenessMs, limits::kRtLateWarnMs, limits::kRtLateStallMs), "latency", "system",
@@ -129,6 +150,8 @@ Assessment assess(const Sample& sample) {
   checkCpu(sample, a.findings);
   checkMemory(sample, a.findings);
   checkDisk(sample, a.findings);
+  checkGpu(sample, a.findings);
+  checkClock(sample, a.findings);
   checkLatency(sample, a.findings);
 
   a.stall = sample.rtLatenessMs >= limits::kRtLateStallMs || sample.normalLatenessMs >= limits::kNormalLateStallMs;
@@ -136,7 +159,7 @@ Assessment assess(const Sample& sample) {
                                      [](const Finding& f) { return f.category != "latency"; });
   if (a.stall && !explained) {
     add(a.findings, Health::Bad, "stall", "unknown",
-        "system stalled with no measured cause (GPU, power state, or untraced driver)", kUnexplainedStallMagnitude);
+        "system stalled with no measured cause (untraced driver, firmware, or power state)", kUnexplainedStallMagnitude);
   }
 
   std::stable_sort(a.findings.begin(), a.findings.end(),

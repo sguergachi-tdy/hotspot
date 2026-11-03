@@ -16,6 +16,7 @@ void writeProcesses(JsonWriter& w, std::string_view name, const std::vector<Proc
         .field("hardFaults", p.hardFaultsPerSec)
         .field("ioBytes", p.ioBytesPerSec)
         .field("privateBytes", p.privateBytes)
+        .field("gpu", p.gpuPercent)
         .endObject();
   }
   w.endArray();
@@ -50,6 +51,9 @@ std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStat
       .field("dpc", s.dpcPercent)
       .field("isr", s.isrPercent)
       .field("maxCoreInterrupt", s.maxCoreInterruptPercent)
+      .field("cpuPerformance", s.cpuPerformancePercent)
+      .field("gpu", s.gpuPercent)
+      .field("gpuEngine", s.gpuEngine)
       .field("memoryLoad", s.memoryLoadPercent)
       .field("availableMb", s.availableMb)
       .field("commit", s.commitPercent)
@@ -63,6 +67,7 @@ std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStat
   writeProcesses(w, "topHardFaults", s.topHardFaults);
   writeProcesses(w, "topIo", s.topIo);
   writeProcesses(w, "topMemory", s.topMemory);
+  writeProcesses(w, "topGpu", s.topGpu);
   w.key("drivers").beginArray();
   for (const DriverStat& d : s.topDrivers) {
     w.beginObject()

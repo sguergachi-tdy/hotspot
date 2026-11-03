@@ -134,6 +134,7 @@ internal sealed class ServiceConnection : IDisposable
                 : message is { Type: "incident" } && message.Start >= minimumTime && message.End <= maximumTime && message.End >= message.Start;
             if (!validTime || message is null || message.Findings is null || message.Capture is null ||
                 message.TopCpu is null || message.TopHardFaults is null || message.TopIo is null || message.TopMemory is null ||
+                message.TopGpu is null || message.GpuEngine is null ||
                 message.Drivers is null || message.Summary is null || message.Timeline is null ||
                 message.Capture.LastFile is null || message.Capture.Mode is null || message.Capture.State is null ||
                 message.Findings.Any(f => f is null || f.Category is null || f.Culprit is null || f.Detail is null) ||
@@ -141,6 +142,7 @@ internal sealed class ServiceConnection : IDisposable
                 message.TopHardFaults.Any(p => p is null || p.Name is null) ||
                 message.TopIo.Any(p => p is null || p.Name is null) ||
                 message.TopMemory.Any(p => p is null || p.Name is null) ||
+                message.TopGpu.Any(p => p is null || p.Name is null) ||
                 message.Drivers.Any(d => d is null || d.Name is null))
             {
                 TrayLog.Write("bad message: unsupported type, invalid timestamp, or missing fields");

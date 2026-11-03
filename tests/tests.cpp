@@ -1,5 +1,6 @@
 // Unit tests for hotspotd's pure logic. Exit code 0 = all passed.
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <future>
@@ -9,6 +10,7 @@
 #include "../service/analyzer.h"
 #include "../service/background_writer.h"
 #include "../service/capture_policy.h"
+#include "../service/counters.h"
 #include "../service/driver_trace.h"
 #include "../service/json.h"
 #include "../service/incident_history.h"
@@ -304,6 +306,63 @@ void testSystemSampler() {
     if (!sawProcesses) Sleep(kTickMs);
   }
   CHECK(sawProcesses);
+  // The CPU clock counter is present on every supported Windows; it needs two collections to form a rate.
+  Sample clocked;
+  sampler.collect(clocked);
+  CHECK(clocked.cpuPerformancePercent > 0);
+}
+
+void testGpuCounters() {
+  GpuEngineUse use;
+  CHECK(parseGpuInstance(L"pid_42188_luid_0x00000000_0x000215ED_phys_0_eng_0_engtype_3D", 23.5, use));
+  CHECK(use.pid == 42188 && use.engine == L"luid_0x00000000_0x000215ED_phys_0_eng_0" && use.type == L"3D" && use.percent == 23.5);
+  CHECK(!parseGpuInstance(L"luid_0x0_phys_0_eng_0_engtype_3D", 1, use));
+  CHECK(!parseGpuInstance(L"pid__luid_0x0_engtype_3D", 1, use));
+  CHECK(!parseGpuInstance(L"pid_1_luid_0x0_eng_0", 1, use));
+  CHECK(!parseGpuInstance(L"pid_1_luid_0x0_eng_0_engtype_", 1, use));
+  CHECK(!parseGpuInstance(L"pid_99999999999_luid_0x0_eng_0_engtype_3D", 1, use));
+
+  // Task Manager's rules: an engine's load is the sum over processes; a process's GPU is its busiest engine.
+  const std::vector<GpuEngineUse> uses = {
+      {10, L"luid_a_eng_0", L"3D", 40}, {11, L"luid_a_eng_0", L"3D", 50},
+      {10, L"luid_a_eng_3", L"VideoDecode", 70}, {12, L"luid_a_eng_0", L"3D", 0},
+      {11, L"luid_a_eng_0", L"3D", 30},  // a second instance for the same process and engine adds up
+  };
+  const GpuSummary gpu = summarizeGpu(uses, 2);
+  CHECK(gpu.busiestPercent == 100 && gpu.busiestType == "3D");  // 120 capped
+  CHECK(gpu.topProcesses.size() == 2);
+  CHECK((gpu.topProcesses[0] == std::pair<uint32_t, double>(11, 80)));
+  CHECK((gpu.topProcesses[1] == std::pair<uint32_t, double>(10, 70)));
+  const GpuSummary idle = summarizeGpu({{10, L"luid_a_eng_0", L"3D", 0}}, 5);
+  CHECK(idle.busiestPercent == 0 && idle.busiestType.empty() && idle.topProcesses.empty());
+}
+
+void testGpuAndClockFindings() {
+  const auto has = [](const Assessment& a, const std::string& category) {
+    return std::any_of(a.findings.begin(), a.findings.end(), [&](const Finding& f) { return f.category == category; });
+  };
+  Sample busyGpu;
+  busyGpu.gpuPercent = 99;
+  busyGpu.gpuEngine = "3d";
+  busyGpu.topGpu.push_back({7, "game.exe", 0, 0, 0, 0, 133000000000000000, 97});
+  busyGpu.cpuPerformancePercent = 30;
+  // Without measured lag a busy GPU or slow clock is normal and must not raise anything.
+  CHECK(assess(busyGpu).health == Health::Good);
+  Sample lagged = busyGpu;
+  lagged.normalLatenessMs = 150;
+  const Assessment a = assess(lagged);
+  CHECK(has(a, "gpu") && has(a, "power") && !has(a, "stall"));
+  const auto gpu = std::find_if(a.findings.begin(), a.findings.end(), [](const Finding& f) { return f.category == "gpu"; });
+  CHECK(gpu->culprit == "game.exe" && gpu->pid == 7 && gpu->severity == Health::Warn);
+  CHECK(gpu->detail == "GPU  99% busy (3d engine), top process  97%");
+  Sample unmeasured;
+  unmeasured.normalLatenessMs = 150;  // -1 GPU and clock: the stall stays unexplained
+  CHECK(has(assess(unmeasured), "stall") && !has(assess(unmeasured), "gpu") && !has(assess(unmeasured), "power"));
+
+  const std::string json = sampleToJson(lagged, a, {});
+  CHECK(json.find("\"gpu\":99.00") != std::string::npos && json.find("\"gpuEngine\":\"3d\"") != std::string::npos);
+  CHECK(json.find("\"cpuPerformance\":30.00") != std::string::npos);
+  CHECK(json.find("\"topGpu\":[{\"pid\":7,\"name\":\"game.exe\"") != std::string::npos);
 }
 
 }  // namespace
@@ -319,6 +378,8 @@ int main() {
   testSampleHistory();
   testBackgroundWriter();
   testSystemSampler();
+  testGpuCounters();
+  testGpuAndClockFindings();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

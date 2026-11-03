@@ -21,7 +21,7 @@ internal sealed class TimelineChart : Control
     /// <summary>All signals remain in the report; no mixed-unit overlays or detached color legend.</summary>
     private static readonly SignalMetric[] AllMetrics =
     [
-        SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.Cpu, SignalMetric.DpcIsr,
+        SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.Cpu, SignalMetric.CpuClock, SignalMetric.Gpu, SignalMetric.DpcIsr,
         SignalMetric.Memory, SignalMetric.Paging, SignalMetric.CoreInterrupts, SignalMetric.Disk
     ];
 

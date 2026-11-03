@@ -2,7 +2,7 @@
 CXXFLAGS=/nologo /std:c++latest /permissive- /EHsc /W4 /WX /O2 /MT /Z7 /sdl /guard:cf \
  /external:anglebrackets /external:W0 \
  /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_WIN32_WINNT=0x0A00
-LIBS=advapi32.lib ntdll.lib wtsapi32.lib userenv.lib
+LIBS=advapi32.lib ntdll.lib wtsapi32.lib userenv.lib pdh.lib
 LDFLAGS=/link /DEBUG /OPT:REF /OPT:ICF /guard:cf
 
 all: native managed
