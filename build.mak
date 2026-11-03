@@ -16,7 +16,7 @@ managed: "$(HOTSPOT_BIN)\.build\tray-publish.stamp" obj\tray-tests.stamp
 {service\}.cpp{obj\}.obj::
     cl $(CXXFLAGS) /MP$(HS_PARALLEL) /sourceDependencies obj\dependencies\ /c $< /Foobj\ /Fdobj\compile.pdb
 
-$(HS_OBJECTS) obj\main.obj: service build.cmd build.ps1 build.mak obj\msvc-toolchain.txt "$(HS_CL)"
+$(HS_OBJECTS) obj\main.obj: service build.cmd setup-msvc.cmd build.ps1 build.mak obj\msvc-toolchain.txt "$(HS_CL)"
 
 force-dependencies:
 
@@ -27,7 +27,7 @@ force-dependencies:
 obj\hotspotd.res: service\hotspotd.rc assets\hotspot.ico build.mak
     rc /nologo /fo obj\hotspotd.res service\hotspotd.rc
 
-obj\tests.obj: tests\tests.cpp tests build.cmd build.ps1 build.mak obj\msvc-toolchain.txt "$(HS_CL)"
+obj\tests.obj: tests\tests.cpp tests build.cmd setup-msvc.cmd build.ps1 build.mak obj\msvc-toolchain.txt "$(HS_CL)"
     cl $(CXXFLAGS) /sourceDependencies obj\dependencies\ /c tests\tests.cpp /Fo$@ /Fdobj\tests.pdb
 
 "$(HOTSPOT_BIN)\hotspotd.exe": obj\main.obj $(HS_OBJECTS) obj\hotspotd.res service build.mak "$(HS_LINK)"
@@ -36,15 +36,15 @@ obj\tests.obj: tests\tests.cpp tests build.cmd build.ps1 build.mak obj\msvc-tool
 "$(HOTSPOT_BIN)\hotspot_tests.exe": obj\tests.obj $(HS_OBJECTS) build.mak "$(HS_LINK)"
     cl $(CXXFLAGS) obj\tests.obj $(HS_OBJECTS) $(LIBS) /Fdobj\tests.pdb /Fe$@ $(LDFLAGS)
 
-"$(HOTSPOT_BIN)\.build\tray-publish.stamp": $(HS_TRAY_INPUTS) $(HS_DOTNET_CONFIG) $(HS_TRAY_REPAIR) assets\hotspot.ico \
-                                            build.cmd build.ps1 build.mak obj\dotnet-sdk.txt obj\dotnet-config.txt
+"$(HOTSPOT_BIN)\.build\tray-publish.stamp": $(HS_TRAY_INPUTS) $(HS_DOTNET_CONFIG) $(HS_DOTNET_REVISION_REPAIR) $(HS_TRAY_REPAIR) assets\hotspot.ico \
+                                            build.cmd setup-msvc.cmd build.ps1 build.mak obj\dotnet-sdk.txt obj\dotnet-config.txt obj\dotnet-revision.txt
     @if exist $@ del /q $@
     dotnet publish tray\HotspotTray.csproj -c Release -p:Platform=x64 -o "$(HOTSPOT_BIN)" --nologo -v quiet
     powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -WriteManifest app
     @echo published>$@
 
-obj\tray-tests.stamp: $(HS_TRAY_INPUTS) $(HS_TEST_INPUTS) $(HS_DOTNET_CONFIG) $(HS_TEST_REPAIR) assets\hotspot.ico \
-                      build.cmd build.ps1 build.mak obj\dotnet-sdk.txt obj\dotnet-config.txt
+obj\tray-tests.stamp: $(HS_TRAY_INPUTS) $(HS_TEST_INPUTS) $(HS_DOTNET_CONFIG) $(HS_DOTNET_REVISION_REPAIR) $(HS_TEST_REPAIR) assets\hotspot.ico \
+                      build.cmd setup-msvc.cmd build.ps1 build.mak obj\dotnet-sdk.txt obj\dotnet-config.txt obj\dotnet-revision.txt
     @if exist $@ del /q $@
     dotnet build tests\tray\HotspotTray.Tests.csproj -c Release -p:Platform=x64 --nologo -v quiet
     powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -WriteManifest tests

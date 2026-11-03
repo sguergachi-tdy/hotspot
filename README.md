@@ -134,10 +134,14 @@ build.cmd
 ```
 
 This builds `bin\hotspotd.exe`, publishes `bin\HotspotTray.exe`, and runs the collector and tray
-tests (the tray checks use a private desktop, so their windows cannot steal focus). Changed C++ files and their actual header dependents are
+tests (the tray checks use a private desktop, so their windows cannot steal focus; copy-report checks
+overwrite Windows' shared clipboard). Changed C++ files and their actual header dependents are
 compiled in parallel; unchanged objects and .NET outputs are reused. Both test suites still run
 on every build, in parallel. The tray tests reference the actual tray assembly rather than compiling
-its source twice; there are no test-only production functions. A clean build takes longer.
+its source twice; mismatched outputs are rebuilt before testing. A Git revision change also rebuilds
+both so their embedded version stays current. If Git is unavailable in a checkout, the build warns
+and rebuilds those outputs rather than reusing an uncertain version. There are no test-only
+production functions. A clean build takes longer.
 
 To build without replacing a running installation, choose a separate output directory:
 
@@ -149,8 +153,9 @@ set "HOTSPOT_BIN="
 
 Builds share `obj` and the tray's intermediate files, so do not run two builds at once.
 After an isolated build, `powershell -NoProfile -File tests\build-smoke.ps1` checks incremental
-dependencies and missing-output recovery. Add `-CheckFailure` to also verify that a failing suite
-fails the build while the other suite still runs, and that mismatched tray tests are rejected.
+dependencies and missing-output recovery, reusing one MSVC setup for all checks. Add
+`-CheckFailure` to also verify that a failing suite fails the build while the other suite still
+runs, and that mismatched tray outputs are repaired.
 
 ## Run (no admin needed)
 

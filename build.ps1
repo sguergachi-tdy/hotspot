@@ -200,6 +200,22 @@ $sdk = & dotnet --version
 if ($LASTEXITCODE -ne 0) { throw 'Unable to determine the .NET SDK version.' }
 Update-Marker 'obj\dotnet-sdk.txt' $sdk.Trim()
 
+# The SDK embeds the Git revision in assembly metadata, so a commit invalidates both managed outputs.
+$env:HS_DOTNET_REVISION_REPAIR = ''
+$revision = ''
+if (Test-Path -LiteralPath '.git') {
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $revision = & $git.Source rev-parse --verify HEAD 2>$null
+    }
+    if (-not $git -or $LASTEXITCODE -ne 0) {
+        Write-Warning 'Cannot determine the Git revision; rebuilding managed outputs to keep version metadata current.'
+        $env:HS_DOTNET_REVISION_REPAIR = 'force-dependencies'
+        $revision = ''
+    }
+}
+Update-Marker 'obj\dotnet-revision.txt' $revision
+
 $sources = @(Get-ChildItem service -Filter '*.cpp' -File | Sort-Object Length -Descending)
 $maxCompilerProcesses = 12
 $env:HS_PARALLEL = [string][Math]::Min($maxCompilerProcesses, [Environment]::ProcessorCount)
@@ -262,12 +278,29 @@ try {
     if ((Wait-Command $trayBuild) -ne 0) { $failed = $true }
     $trayTests = $null
     if (-not $failed) {
-        $publishedHash = Get-FileDigest (Join-Path $output 'HotspotTray.dll')
-        $testedHash = Get-FileDigest (Join-Path $testOutput 'HotspotTray.dll')
+        $publishedAssembly = Join-Path $output 'HotspotTray.dll'
+        $testedAssembly = Join-Path $testOutput 'HotspotTray.dll'
+        $publishedHash = Get-FileDigest $publishedAssembly
+        $testedHash = Get-FileDigest $testedAssembly
         if ($publishedHash -ne $testedHash) {
-            [Console]::Error.WriteLine('The tray test assembly differs from the published app; refusing to run stale tests.')
-            $failed = $true
-        } else {
+            Write-Warning 'The published tray differs from the test assembly; rebuilding both before running tests.'
+            Remove-Item -LiteralPath $publishedAssembly, $testedAssembly
+            $env:HS_TRAY_REPAIR = 'force-dependencies'
+            $env:HS_TEST_REPAIR = 'force-dependencies'
+            $trayRepair = Start-Command 'Tray repair' $nmake '/nologo /f build.mak HS_SKIP_NATIVE_DEPS=1 managed'
+            $commands.Add($trayRepair)
+            if ((Wait-Command $trayRepair) -ne 0) {
+                $failed = $true
+            } else {
+                $publishedHash = Get-FileDigest $publishedAssembly
+                $testedHash = Get-FileDigest $testedAssembly
+                if ($publishedHash -ne $testedHash) {
+                    [Console]::Error.WriteLine('The tray test assembly still differs from the published app; refusing to run stale tests.')
+                    $failed = $true
+                }
+            }
+        }
+        if (-not $failed) {
             $trayTests = Start-Command 'Tray tests' (Join-Path $testOutput 'HotspotTray.Tests.exe') ''
             $commands.Add($trayTests)
         }

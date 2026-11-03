@@ -1,4 +1,4 @@
-param([switch] $CheckFailure)
+param([switch] $CheckFailure, [switch] $ToolchainReady)
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -9,12 +9,23 @@ if ($output -eq $liveOutput -or -not (Test-Path -LiteralPath $output)) {
     throw 'Build smoke checks require a separate, existing output directory.'
 }
 
+# Set up the same toolchain as build.cmd once, instead of repeating it for every probe.
+if (-not $ToolchainReady) {
+    $command = 'call "' + [IO.Path]::GetFullPath('setup-msvc.cmd') +
+        '" && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -ToolchainReady'
+    if ($CheckFailure) { $command += ' -CheckFailure' }
+    & $env:ComSpec /d /c $command
+    exit $LASTEXITCODE
+}
+
 # Capture native stderr without PowerShell treating an expected nonzero exit as a terminating error.
 function Invoke-Build([string] $arguments) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $lines = & $env:ComSpec /c "build.cmd $arguments" 2>&1
+        $parameters = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'build.ps1')
+        if ($arguments) { $parameters += $arguments }
+        $lines = & powershell.exe @parameters 2>&1
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
@@ -49,7 +60,10 @@ function With-NewerFile([string] $path, [scriptblock] $check) {
 # Temporarily hide a generated file without overwriting an existing backup.
 function With-MissingFile([string] $path, [scriptblock] $check) {
     $file = (Resolve-Path -LiteralPath $path).Path
-    $backup = "$file.hotspot-smoke-backup"
+    $backup = [IO.Path]::GetFullPath('obj\hotspot-smoke-backup')
+    if ($backup.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The smoke backup must be outside the published output directory.'
+    }
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
     Move-Item -LiteralPath $file -Destination $backup
     try {
@@ -66,6 +80,7 @@ function NativeSources([string] $plan) {
         ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 }
 
+$completed = $false
 try {
     $plan = Get-BuildPlan
     Assert ($plan -notmatch '(?im)^\s*(cl|rc|dotnet)\s') 'Run a successful build before the smoke checks.'
@@ -132,6 +147,17 @@ try {
             if (Test-Path -LiteralPath $manifest) { Remove-Item -LiteralPath $manifest }
         }
     }
+    With-MissingFile 'obj\dotnet-revision.txt' {
+        $marker = [IO.Path]::GetFullPath('obj\dotnet-revision.txt')
+        try {
+            [IO.File]::WriteAllText($marker, 'outdated revision')
+            $plan = Get-BuildPlan
+            Assert ($plan -match 'dotnet publish' -and $plan -match 'dotnet build tests\\tray\\HotspotTray\.Tests\.csproj') `
+                'A changed Git revision must rebuild the tray and its tests.'
+        } finally {
+            if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
+        }
+    }
     With-MissingFile 'obj\dependencies\sampler.cpp.json' {
         Assert (((NativeSources (Get-BuildPlan)) -join ',') -eq 'sampler.cpp') 'A missing dependency report must force its source to rebuild.'
     }
@@ -149,34 +175,42 @@ try {
 
     if ($CheckFailure) {
         $testExe = Join-Path $output 'hotspot_tests.exe'
-        $backup = "$testExe.hotspot-smoke-backup"
-        if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
-        Move-Item -LiteralPath $testExe -Destination $backup
-        try {
-            Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination $testExe
-            [IO.File]::SetLastWriteTimeUtc($testExe, [DateTime]::UtcNow.AddMinutes(1))
-            $result = Invoke-Build ''
-            Assert ($result.Code -ne 0 -and $result.Text -match '\d+ tray checks passed') `
-                "A failing native suite must fail the build while the tray suite still runs.`n$($result.Text)"
-        } finally {
-            if (Test-Path -LiteralPath $testExe) { Remove-Item -LiteralPath $testExe }
-            Move-Item -LiteralPath $backup -Destination $testExe
+        With-MissingFile $testExe {
+            try {
+                Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination $testExe
+                [IO.File]::SetLastWriteTimeUtc($testExe, [DateTime]::UtcNow.AddMinutes(1))
+                $result = Invoke-Build ''
+                Assert ($result.Code -ne 0 -and $result.Text -match '\d+ tray checks passed') `
+                    "A failing native suite must fail the build while the tray suite still runs.`n$($result.Text)"
+            } finally {
+                if (Test-Path -LiteralPath $testExe) { Remove-Item -LiteralPath $testExe }
+            }
         }
 
-        With-MissingFile (Join-Path $output 'HotspotTray.dll') {
-            $publishedApp = Join-Path $output 'HotspotTray.dll'
-            try {
-                Copy-Item -LiteralPath 'tests\tray\bin\x64\Release\net9.0-windows\HotspotTray.Tests.dll' -Destination $publishedApp
-                $result = Invoke-Build ''
-                Assert ($result.Code -ne 0 -and $result.Text -match 'differs from the published app') `
-                    "Mismatched tray tests must fail the build.`n$($result.Text)"
-            } finally {
-                if (Test-Path -LiteralPath $publishedApp) { Remove-Item -LiteralPath $publishedApp }
+        $publishedApp = Join-Path $output 'HotspotTray.dll'
+        $testedApp = [IO.Path]::GetFullPath('tests\tray\bin\x64\Release\net9.0-windows\HotspotTray.dll')
+        foreach ($staleApp in @($publishedApp, $testedApp)) {
+            With-MissingFile $staleApp {
+                try {
+                    Copy-Item -LiteralPath 'tests\tray\bin\x64\Release\net9.0-windows\HotspotTray.Tests.dll' -Destination $staleApp
+                    $result = Invoke-Build ''
+                    $published = [Convert]::ToBase64String([IO.File]::ReadAllBytes($publishedApp))
+                    $tested = [Convert]::ToBase64String([IO.File]::ReadAllBytes($testedApp))
+                    Assert ($result.Code -eq 0 -and $result.Text -match 'Tray repair' -and
+                        $result.Text -match '\d+ tray checks passed' -and $published -eq $tested) `
+                        "Mismatched tray tests must be rebuilt before they run.`n$($result.Text)"
+                } finally {
+                    if (Test-Path -LiteralPath $staleApp) { Remove-Item -LiteralPath $staleApp }
+                }
             }
         }
     }
-    Write-Output 'Build dependency and output-repair checks passed.'
+    $completed = $true
 } finally {
     # Restore the generated dependency rules after the missing-report check.
-    Get-BuildPlan | Out-Null
+    $plan = Get-BuildPlan
+    if ($completed) {
+        Assert ($plan -notmatch '(?im)^\s*(cl|rc|dotnet)\s') 'Restored outputs must leave the build up to date.'
+    }
 }
+Write-Output 'Build dependency and output-repair checks passed.'

@@ -544,11 +544,9 @@ internal static class TrayTests
         Check(reportChart.Height >= viewer.Font.Height * 8, "smallest report retains all graph rows");
         Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
-        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
-        Check(Clipboard.GetText().Contains("Suspected findings, not proof"), "copy report preserves diagnostic qualification");
+        CheckCopiedReport(viewer, "Suspected findings, not proof", "copy report preserves diagnostic qualification");
         Key(reportChart, Keys.Home);
-        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
-        Check(Clipboard.GetText().Contains("paging not measured"), "copied reports identify an unavailable paging rate");
+        CheckCopiedReport(viewer, "paging not measured", "copied reports identify an unavailable paging rate");
         viewer.Close();
         RunInvestigateChecks(incident, screenshots);
         using var unknown = new TimelineForm(new ServiceMessage
@@ -565,6 +563,31 @@ internal static class TrayTests
         Check(((TimelineChart)Get(missing, "_chart")!).Error == "No timeline saved.", "missing timeline has explicit in-report recovery");
         SaveScreenshot(missing, screenshots, "unavailable-timeline.png");
         missing.Close();
+    }
+
+    /// <summary>Checks the real copy action while tolerating brief contention on Windows' shared clipboard.</summary>
+    private static void CheckCopiedReport(TimelineForm viewer, string expected, string description)
+    {
+        const int maxAttempts = 10, retryDelayMs = 100;
+        ExternalException? lastError = null;
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
+            try
+            {
+                if (((Label)Get(viewer, "_status")!).Text == "Report copied")
+                {
+                    string text = Clipboard.GetText();
+                    lastError = null;
+                    if (text.Contains(expected)) { Check(true, description); return; }
+                }
+                else lastError = new ExternalException("Clipboard was busy while copying the report.");
+            }
+            catch (ExternalException error) { lastError = error; }
+            if (attempt + 1 < maxAttempts) Thread.Sleep(retryDelayMs);
+        }
+        if (lastError is not null) throw new InvalidOperationException("The shared clipboard remained busy during the copy-report check.", lastError);
+        Check(false, description);
     }
 
     /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
