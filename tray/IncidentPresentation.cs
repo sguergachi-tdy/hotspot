@@ -19,6 +19,7 @@ internal static class IncidentPresentation
     {
         "cpu" => "CPU contention", "memory" => "Memory pressure", "disk" => "Storage delay",
         "gpu" => "GPU load", "power" => "Slow CPU clock",
+        "cpu-limit" => "CPU restricted", "cpu-core" => "Busy CPU core", "cpu-queue" => "CPU work waiting", "paging" => "Paging pressure",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
         "latency" => "Wake delay", "stall" => "Unidentified stall", _ => message.Stall ? "Unidentified stall" : "No measured issue"
     };
@@ -35,6 +36,9 @@ internal static class IncidentPresentation
         "disk" => "Pause heavy I/O; check the drive.",
         "gpu" => "Check the GPU-heavy app or display driver.",
         "power" => "Use a faster power mode; check cooling.",
+        "cpu-limit" => "Check power policy and cooling; heat is unconfirmed.",
+        "cpu-core" or "cpu-queue" => "Check busy threads and background work.",
+        "paging" => "Reduce memory use; check storage activity.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -90,18 +94,34 @@ internal static class IncidentPresentation
         "disk" => SignalMetric.Disk,
         "gpu" => SignalMetric.Gpu,
         "power" => SignalMetric.CpuClock,
+        "cpu-limit" => SignalMetric.CpuLimit,
+        "cpu-core" => SignalMetric.CoreCpu,
+        "cpu-queue" => SignalMetric.CpuQueue,
+        "paging" => SignalMetric.PageTraffic,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
         _ => SignalMetric.Cpu
     };
 }
 
 /// <summary>A labeled signal with a stable minimum scale; unavailable values are NaN, never zero.</summary>
-internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format)
+internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format, bool LowerIsWorse = false)
 {
+    /// <summary>The worst finite saved value; a reduced performance guarantee is worse, not a higher one.</summary>
+    public double Worst(IEnumerable<ServiceMessage> samples)
+    {
+        IEnumerable<double> values = samples.Select(Value).Where(double.IsFinite).DefaultIfEmpty(double.NaN);
+        return LowerIsWorse ? values.Min() : values.Max();
+    }
+
     public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms");
     public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms");
     public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%");
     public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%");
+    public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%", LowerIsWorse: true);
+    public static readonly SignalMetric CoreCpu = new("Busiest CPU", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%");
+    public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}");
+    public static readonly SignalMetric PageTraffic = new("Page traffic",
+        s => s.PagesInput < 0 || s.PagesOutput < 0 ? double.NaN : s.PagesInput + s.PagesOutput, 1000, v => $"{v:0}/s");
     public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%");
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%");
     public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%");
@@ -165,7 +185,8 @@ internal sealed class DiagnosisView : UserControl
     private void Render()
     {
         ServiceMessage? message = _message;
-        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "gpu" or "power" or "driver" or "interrupts";
+        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "gpu" or "power" or "driver" or "interrupts"
+            or "cpu-limit" or "cpu-core" or "cpu-queue" or "paging";
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");

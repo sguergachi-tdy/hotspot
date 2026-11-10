@@ -37,6 +37,11 @@ struct Sample {
   double isrPercent = 0;
   double maxCoreInterruptPercent = 0;  // worst single core DPC+ISR share
   double cpuPerformancePercent = -1;   // CPU speed as % of base clock (>100 = turbo), -1 = unknown
+  double maxCoreCpuPercent = -1;       // busiest logical processor, -1 = no usable interval
+  double cpuPerformanceLimitPercent = -1;  // guaranteed performance as % of nominal; not actual clock
+  double cpuLimitFlags = -1;           // opaque Windows reason flags; -1 = unavailable
+  double processorQueueLength = -1;    // threads ready to run, excluding those already running
+  uint32_t logicalProcessors = 0;      // denominator for interpreting the system-wide queue
 
   double gpuPercent = -1;  // busiest GPU engine, -1 = unknown
   std::string gpuEngine;   // that engine's type, e.g. "3d"
@@ -45,6 +50,8 @@ struct Sample {
   uint64_t availableMb = 0;
   double commitPercent = 0;
   double hardFaultsPerSec = -1;  // -1 = no usable process-rate sample
+  double pagesInputPerSec = -1;   // pages read to resolve hard faults, including mapped files (not only pagefile)
+  double pagesOutputPerSec = -1;  // pages written to free physical memory
 
   double diskLatencyMs = -1;  // worst disk average latency, -1 = unknown
   double diskQueueDepth = -1; // worst disk queue depth, -1 = unknown

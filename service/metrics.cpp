@@ -27,6 +27,7 @@ CpuBreakdown computeCpu(const std::vector<ProcessorTimes>& previous, const std::
     const double coreDpc = static_cast<double>(b.dpc - a.dpc);
     const double coreInterrupt = static_cast<double>(b.interrupt - a.interrupt);
     if (coreTotal <= 0) continue;
+    result.maxCoreBusyPercent = std::max(result.maxCoreBusyPercent, percentOf(coreTotal - coreIdle, coreTotal));
     total += coreTotal;
     busy += coreTotal - coreIdle;
     dpc += coreDpc;

@@ -128,10 +128,43 @@ void checkGpu(const Sample& s, std::vector<Finding>& out) {
 }
 
 void checkClock(const Sample& s, std::vector<Finding>& out) {
+  if (lagging(s) && s.cpuPerformanceLimitPercent >= 0 &&
+      s.cpuPerformanceLimitPercent < limits::kCpuUnrestrictedPercent) {
+    add(out, Health::Warn, "cpu-limit", "CPU performance limit",
+        std::format("Windows guarantees {}% of nominal CPU performance (policy or hardware limit; thermal cause unconfirmed)",
+                    fixed(s.cpuPerformanceLimitPercent, kPercentWidth)),
+        limits::kCpuUnrestrictedPercent - s.cpuPerformanceLimitPercent);
+    return;
+  }
   if (!lagging(s) || s.cpuPerformancePercent < 0 || s.cpuPerformancePercent >= limits::kCpuClockWarnPercent) return;
   add(out, Health::Warn, "power", "CPU clock",
       std::format("CPU at {}% of base speed (power saving or thermal throttling)", fixed(s.cpuPerformancePercent, kPercentWidth)),
       limits::kCpuClockWarnPercent - s.cpuPerformancePercent);
+}
+
+/// Distinguishes local core saturation, queued runnable threads, and paging pressure without blaming an unrelated process.
+void checkContention(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s)) return;
+  if (s.maxCoreCpuPercent >= limits::kCoreBusyWarnPercent && s.cpuPercent < limits::kCpuWarnPercent) {
+    add(out, Health::Warn, "cpu-core", "Busy logical CPU",
+        std::format("busiest logical CPU {}% busy while total CPU is {}% (process not identified)",
+                    fixed(s.maxCoreCpuPercent, kPercentWidth), fixed(s.cpuPercent, kPercentWidth)), s.maxCoreCpuPercent);
+  }
+  if (s.logicalProcessors > 0 &&
+      s.processorQueueLength > s.logicalProcessors * limits::kQueuePerCpuWarn) {
+    add(out, Health::Warn, "cpu-queue", "CPU scheduler",
+        std::format("{} ready threads waiting across {} logical CPUs (instantaneous queue)",
+                    fixed(s.processorQueueLength, kCountWidth), s.logicalProcessors),
+        s.processorQueueLength / s.logicalProcessors);
+  }
+  if ((s.memoryLoadPercent >= limits::kMemoryWarnPercent || s.commitPercent >= limits::kCommitWarnPercent) &&
+      std::max(s.pagesInputPerSec, s.pagesOutputPerSec) >= limits::kPagingTrafficWarnPerSec) {
+    const auto pages = [](double value) { return value < 0 ? std::string("not measured") : fixed(value, kCountWidth) + "/s"; };
+    add(out, Health::Warn, "paging", "Memory paging",
+        std::format("pages read {}, written {} during memory pressure (reads include mapped files)",
+                    pages(s.pagesInputPerSec), pages(s.pagesOutputPerSec)),
+        std::max(s.pagesInputPerSec, s.pagesOutputPerSec) / limits::kPagingTrafficWarnPerSec);
+  }
 }
 
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
@@ -152,6 +185,7 @@ Assessment assess(const Sample& sample) {
   checkDisk(sample, a.findings);
   checkGpu(sample, a.findings);
   checkClock(sample, a.findings);
+  checkContention(sample, a.findings);
   checkLatency(sample, a.findings);
 
   a.stall = sample.rtLatenessMs >= limits::kRtLateStallMs || sample.normalLatenessMs >= limits::kNormalLateStallMs;

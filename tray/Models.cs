@@ -67,6 +67,15 @@ internal sealed class ServiceMessage
     public double MaxCoreInterrupt { get; init; }
     /// <summary>CPU speed as a percentage of base clock (above 100 is turbo); -1 when not measured, including older timelines.</summary>
     public double CpuPerformance { get; init; } = -1;
+    /// <summary>Busiest logical CPU, unavailable until a usable interval exists.</summary>
+    public double MaxCoreCpu { get; init; } = -1;
+    /// <summary>Windows' guaranteed performance as % of nominal, not actual speed or proof of heat.</summary>
+    public double CpuPerformanceLimit { get; init; } = -1;
+    /// <summary>Raw Windows limit flags; meanings are not inferred. -1 means unavailable.</summary>
+    public double CpuLimitFlags { get; init; } = -1;
+    /// <summary>Instantaneous count of ready threads waiting, excluding running threads.</summary>
+    public double ProcessorQueue { get; init; } = -1;
+    public int LogicalProcessors { get; init; }
     /// <summary>Busiest GPU engine's load; -1 when not measured, including older timelines.</summary>
     public double Gpu { get; init; } = -1;
     public string GpuEngine { get; init; } = "";
@@ -74,6 +83,10 @@ internal sealed class ServiceMessage
     public double AvailableMb { get; init; }
     public double Commit { get; init; }
     public double HardFaults { get; init; } = -1;
+    /// <summary>Pages read to resolve hard faults, including mapped-file reads, not only pagefile.</summary>
+    public double PagesInput { get; init; } = -1;
+    /// <summary>Pages written to free physical memory, or -1 when unavailable.</summary>
+    public double PagesOutput { get; init; } = -1;
     public double DiskLatencyMs { get; init; }
     public double DiskQueue { get; init; }
     public double RtLateMs { get; init; }

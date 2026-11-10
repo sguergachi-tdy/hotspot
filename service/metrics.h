@@ -20,9 +20,10 @@ struct CpuBreakdown {
   double dpcPercent = 0;
   double interruptPercent = 0;
   double maxCoreInterruptPercent = 0;
+  double maxCoreBusyPercent = -1;  // unavailable until a positive-length per-core interval exists
 };
 
-/// Computes CPU usage between two snapshots. Mismatched sizes yield zeros.
+/// Computes CPU usage between two snapshots. Mismatched sizes leave usage at zero and busiest core unavailable.
 CpuBreakdown computeCpu(const std::vector<ProcessorTimes>& previous, const std::vector<ProcessorTimes>& current);
 
 /// Rate of a monotonically increasing counter; a reset (current < previous) yields 0.

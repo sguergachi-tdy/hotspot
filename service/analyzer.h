@@ -40,6 +40,12 @@ constexpr double kDiskQueueBad = 16;
 // clock while idle is normal by itself, so these raise at most a warning and only while threads wake late.
 constexpr double kGpuWarnPercent = 90;
 constexpr double kCpuClockWarnPercent = 50;
+// Extra evidence requires measured wake delay. Queue length is normalized by logical CPU count;
+// paging also requires low-memory pressure, because mapped-file reads alone are not memory exhaustion.
+constexpr double kCoreBusyWarnPercent = 95;
+constexpr double kCpuUnrestrictedPercent = 100;
+constexpr double kQueuePerCpuWarn = 1;
+constexpr double kPagingTrafficWarnPerSec = 1000;
 constexpr size_t kMaxFindings = 6;
 // An incident ends after this many consecutive healthy seconds...
 constexpr int kIncidentQuietSeconds = 3;

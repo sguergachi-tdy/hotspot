@@ -296,6 +296,7 @@ void SystemSampler::collectCpu(Sample& sample) {
   sample.dpcPercent = cpu.dpcPercent;
   sample.isrPercent = cpu.interruptPercent;
   sample.maxCoreInterruptPercent = cpu.maxCoreInterruptPercent;
+  sample.maxCoreCpuPercent = cpu.maxCoreBusyPercent;
   previousCpu_ = std::move(current);
 }
 

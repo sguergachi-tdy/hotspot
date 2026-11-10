@@ -1,6 +1,6 @@
 #pragma once
 // Windows performance counters (PDH) that need no admin rights: how busy each GPU engine is and
-// which processes use it (as in Task Manager), and the CPU's current speed relative to its base clock.
+// which processes use it, CPU speed/limits, runnable threads and paging traffic.
 
 #include <windows.h>
 #include <pdh.h>
@@ -45,7 +45,7 @@ class PerfCounters {
   PerfCounters(const PerfCounters&) = delete;
   PerfCounters& operator=(const PerfCounters&) = delete;
   ~PerfCounters();
-  /// Fills gpuPercent, gpuEngine and cpuPerformancePercent, and returns at most `top` GPU processes by PID
+  /// Fills GPU, CPU speed/limits, processor queue and paging fields; returns at most `top` GPU processes by PID
   /// (named by the caller, which knows the process list). Never throws on OS failure.
   std::vector<std::pair<uint32_t, double>> collect(Sample& sample, size_t top);
 
@@ -53,6 +53,15 @@ class PerfCounters {
   PDH_HQUERY query_ = nullptr;
   PDH_HCOUNTER gpu_ = nullptr;
   PDH_HCOUNTER cpuPerformance_ = nullptr;
+  PDH_HCOUNTER cpuLimit_ = nullptr;
+  PDH_HCOUNTER cpuLimitFlags_ = nullptr;
+  PDH_HCOUNTER processorQueue_ = nullptr;
+  PDH_HCOUNTER pagesInput_ = nullptr;
+  PDH_HCOUNTER pagesOutput_ = nullptr;
+  /// Adds an optional counter, logging once on failure; unavailable counters keep their fields at -1.
+  void addCounter(const wchar_t* path, PDH_HCOUNTER& counter);
+  /// Reads a nonnegative finite value, or leaves the field unavailable on failure or counter warm-up.
+  static void readCounter(PDH_HCOUNTER counter, double& value);
   std::vector<std::byte> buffer_;
   std::vector<GpuEngineUse> uses_;
   bool warnedCollect_ = false;

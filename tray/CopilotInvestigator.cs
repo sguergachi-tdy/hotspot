@@ -42,7 +42,10 @@ internal static class CopilotInvestigator
         How to read the data:
         - wake = how late a normal-priority (app) and a high-priority (critical) timer thread woke. App wake over about 50 ms is felt as lag. Critical wake over a few ms points below the process level: DPCs/ISRs, drivers, power state.
         - High cpu with a dominant process = CPU contention. High hard faults with low free RAM or high commit = paging. High disk latency or queue = storage.
-        - gpu = busiest GPU engine (and its type); near 100 during lag points at the top GPU process or the display driver. clock = CPU speed as % of base clock; well under 100 during lag means power saving or thermal throttling, over 100 is turbo. -1 = not measured.
+        - gpu = busiest GPU engine (and its type); near 100 during lag points at the top GPU process or the display driver. clock = CPU speed as % of base clock; low clock may mean normal power saving, over 100 is turbo. Low clock alone never proves throttling. -1 = not measured for any added counter.
+        - cpu limit = Windows' guaranteed performance as % of nominal, not actual speed. Below 100 indicates a policy/platform restriction that may involve power budget or cooling, NOT proof of thermal throttling. limit flags are raw opaque Windows values: do not decode them or invent a thermal cause. CPU temperature is not measured.
+        - busiest cpu = busiest logical CPU; near 100 with lower total CPU suggests local saturation, not which process caused it. cpu queue = instantaneous ready threads waiting, excluding running threads; compare with logical CPUs. One queue spike does not prove sustained contention.
+        - pages in/out = pages read to resolve hard faults / written to free physical RAM per second. Reads include mapped files and executables, not only pagefile. Correlate with low RAM, high commit, disk latency and wakes before blaming memory pressure; page counts are not fault counts.
         - High wake with low cpu, normal dpc/isr, calm disk, moderate gpu and a normal clock means the cause is outside what Hotspot measures: an untraced driver, firmware (SMI), CPU idle-state exits, or a storage or file-system stall (antivirus/EDR filter drivers, Group Policy, a slow disk). Rank these by the evidence instead of saying nothing was found.
         - Disk latency counts only completed I/O, so an I/O that hangs for seconds may not show at all.
         - A GAP line means Hotspot itself could not sample or save for that long. That usually means a system-wide storage or file-system stall, a near-total freeze, or sleep. Treat it as strong evidence.
@@ -146,6 +149,8 @@ internal static class CopilotInvestigator
         line.Append(CultureInfo.InvariantCulture,
             $"t{Offset(s, start)} {s.Health}{(s.Stall ? " STALL" : "")} wake {s.NormalLateMs:0.0}/{s.RtLateMs:0.0}ms cpu {s.Cpu:0}% clock {s.CpuPerformance:0}% " +
             $"gpu {s.Gpu:0}%{(s.GpuEngine.Length > 0 ? " " + s.GpuEngine : "")} " +
+            $"busiest cpu {s.MaxCoreCpu:0}% cpu limit {s.CpuPerformanceLimit:0}% limit flags {s.CpuLimitFlags:0} " +
+            $"cpu queue {s.ProcessorQueue:0}/{s.LogicalProcessors} logical CPUs pages in/out {s.PagesInput:0}/{s.PagesOutput:0}/s " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
             $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");

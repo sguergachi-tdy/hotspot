@@ -79,6 +79,10 @@ void testMetrics() {
   CHECK(cpu.busyPercent == 25);
   CHECK(cpu.dpcPercent == 10);
   CHECK(cpu.maxCoreInterruptPercent == 20);
+  CHECK(cpu.maxCoreBusyPercent == 50);
+  CHECK(computeCpu({}, b).maxCoreBusyPercent == -1);
+  CHECK(computeCpu(b, b).maxCoreBusyPercent == -1);
+  CHECK(computeCpu(b, a).maxCoreBusyPercent == -1);
   CHECK(computeCpu({}, b).busyPercent == 0);
 }
 
@@ -365,6 +369,69 @@ void testGpuAndClockFindings() {
   CHECK(json.find("\"topGpu\":[{\"pid\":7,\"name\":\"game.exe\"") != std::string::npos);
 }
 
+/// New evidence requires measured lag; unavailable counters and idle power saving must not fabricate a thermal cause.
+void testContentionFindings() {
+  const auto has = [](const Sample& s, const char* category) {
+    const Assessment a = assess(s);
+    return std::any_of(a.findings.begin(), a.findings.end(),
+                       [&](const Finding& f) { return f.category == category; });
+  };
+  Sample s;
+  s.cpuPercent = 40;
+  s.cpuPerformanceLimitPercent = 60;
+  s.maxCoreCpuPercent = limits::kCoreBusyWarnPercent;
+  s.logicalProcessors = 8;
+  s.processorQueueLength = 9;
+  CHECK(assess(s).health == Health::Good);
+  s.normalLatenessMs = limits::kNormalLateWarnMs;
+  CHECK(has(s, "cpu-limit") && has(s, "cpu-core") && has(s, "cpu-queue"));
+  const Assessment restricted = assess(s);
+  for (const Finding& f : restricted.findings) CHECK(f.pid == 0 && f.createTime == 0);
+  const auto restriction = std::find_if(restricted.findings.begin(), restricted.findings.end(),
+                                      [](const Finding& f) { return f.category == "cpu-limit"; });
+  CHECK(restriction != restricted.findings.end() && restriction->detail.find("thermal cause unconfirmed") != std::string::npos);
+  CHECK(sampleToJson(s, restricted, {}).find("\"cpuPerformanceLimit\":60.00") != std::string::npos);
+  CHECK(sampleToJson(s, restricted, {}).find("\"processorQueue\":9.00") != std::string::npos);
+  CHECK(sampleToJson(s, restricted, {}).find("\"maxCoreCpu\":95.00") != std::string::npos);
+  CHECK(sampleToJson(s, restricted, {}).find("\"logicalProcessors\":8") != std::string::npos);
+  s.cpuPerformanceLimitPercent = 100;
+  s.cpuLimitFlags = 1;  // Opaque flags alone cannot establish a particular restriction or thermal cause.
+  CHECK(!has(s, "cpu-limit"));
+  s.cpuPerformanceLimitPercent = -1;
+  CHECK(!has(s, "cpu-limit"));
+  s.cpuPercent = limits::kCpuWarnPercent;
+  CHECK(!has(s, "cpu-core"));  // Total CPU pressure already explains this case.
+  s.cpuPercent = 40;
+  s.maxCoreCpuPercent = limits::kCoreBusyWarnPercent - 1;
+  CHECK(!has(s, "cpu-core"));
+  s.processorQueueLength = 8;
+  CHECK(!has(s, "cpu-queue"));
+  s.logicalProcessors = 0;
+  s.processorQueueLength = 100;
+  CHECK(!has(s, "cpu-queue"));
+  s.processorQueueLength = -1;
+  s.logicalProcessors = 8;
+  CHECK(!has(s, "cpu-queue"));
+  s.pagesInputPerSec = limits::kPagingTrafficWarnPerSec;
+  s.pagesOutputPerSec = 0;
+  CHECK(!has(s, "paging"));  // File reads without pressure are not evidence of memory exhaustion.
+  s.memoryLoadPercent = limits::kMemoryWarnPercent;
+  CHECK(has(s, "paging"));
+  s.normalLatenessMs = 0;
+  CHECK(!has(s, "paging"));
+  s.rtLatenessMs = limits::kRtLateWarnMs;
+  s.memoryLoadPercent = 50;
+  s.commitPercent = limits::kCommitWarnPercent;
+  s.pagesInputPerSec = -1;
+  s.pagesOutputPerSec = limits::kPagingTrafficWarnPerSec;
+  CHECK(has(s, "paging"));  // Write pressure is still usable when reads are unavailable.
+  const std::string json = sampleToJson(s, assess(s), {});
+  CHECK(json.find("\"pagesInput\":-1.00") != std::string::npos && json.find("\"pagesOutput\":1000.00") != std::string::npos);
+  CHECK(json.find("\"cpuLimitFlags\":1.00") != std::string::npos);
+  s.pagesOutputPerSec = limits::kPagingTrafficWarnPerSec - 1;
+  CHECK(!has(s, "paging"));
+}
+
 }  // namespace
 
 int main() {
@@ -380,6 +447,7 @@ int main() {
   testSystemSampler();
   testGpuCounters();
   testGpuAndClockFindings();
+  testContentionFindings();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

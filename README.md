@@ -14,7 +14,11 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Driver DPC/ISR time | Private ETW kernel session (needs SYSTEM) | The specific `.sys` driver |
 | Per-process CPU, hard faults, I/O, private memory | `NtQuerySystemInformation` (each snapshot used for one second only; a late query shows "not measured" rather than repeating old numbers) | The specific process |
 | GPU engine load, per process | PDH `\GPU Engine(*)\Utilization Percentage` (no admin) | A GPU-heavy app or the display driver |
-| CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Power saving or thermal throttling |
+| CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Reduced speed; not proof of thermal throttling |
+| CPU performance limit | PDH `% Performance Limit` and raw `Performance Limit Flags` (no admin) | Windows policy or platform restrictions; not proof of overheating |
+| Busiest logical CPU | Existing per-processor CPU time deltas (no extra OS query) | A saturated logical CPU hidden by low total usage |
+| CPU queue | PDH `\System\Processor Queue Length`, alongside logical CPU count (no admin) | Ready threads waiting for CPU time; an instantaneous snapshot, not an interval average |
+| Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
 | Memory load, commit | `GlobalMemoryStatusEx` | Paging pressure |
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
@@ -117,6 +121,16 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   to Copilot) show in red on the status line and in `tray.log`. Copying a report keeps the failure reason
   visible until you retry; timeouts explicitly offer a retry. You must be signed in to GitHub Copilot.
   The bundled runtime adds about 125 MB to `bin`.
+
+Additional CPU-limit, busiest-core, ready-queue and paging-traffic findings require measured wake delay;
+paging traffic also requires high RAM use or commit. They name the system mechanism, not an unrelated top process.
+The ten graph lanes stay compact: a leading CPU-limit finding uses the clock lane, busiest-core or queue
+uses the CPU lane, and paging traffic uses the paging lane, each with its own label and units.
+Select a second and **Copy report** for all added values; Copilot also receives them for every saved second.
+Older captures and unsupported counters show not measured, never a healthy zero.
+Hotspot does not collect CPU temperature or decode the platform-specific limit flags.
+Thermal-zone temperature/reason counters are not readable on every PC. The exact thermal/power reason remains
+unconfirmed: a low clock is not proof of throttling, and a reduced Windows performance guarantee is not proof of heat.
 
 Findings are suspected, not proof of cause. High usage alone does not implicate a process.
 Unidentified lag stays unidentified; interrupt load means DPC/ISR, not ordinary per-core CPU use.

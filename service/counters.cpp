@@ -3,6 +3,7 @@
 #include <pdhmsg.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 #include "util.h"
@@ -77,17 +78,32 @@ GpuSummary summarizeGpu(const std::vector<GpuEngineUse>& uses, size_t top) {
 
 PerfCounters::PerfCounters() {
   if (PDH_STATUS status = PdhOpenQueryW(nullptr, 0, &query_); status != ERROR_SUCCESS) {
-    logger::warn("performance counters unavailable (PdhOpenQuery 0x{:08X}); GPU and CPU clock not measured", static_cast<uint32_t>(status));
+    logger::warn("performance counters unavailable (PdhOpenQuery 0x{:08X}); optional responsiveness counters not measured", static_cast<uint32_t>(status));
     query_ = nullptr;
     return;
   }
-  if (PDH_STATUS status = PdhAddEnglishCounterW(query_, kGpuPath, 0, &gpu_); status != ERROR_SUCCESS) {
-    logger::warn("GPU engine counters unavailable (0x{:08X}); GPU not measured", static_cast<uint32_t>(status));
-    gpu_ = nullptr;
+  addCounter(kGpuPath, gpu_);
+  addCounter(kCpuPerformancePath, cpuPerformance_);
+  addCounter(L"\\Processor Information(_Total)\\% Performance Limit", cpuLimit_);
+  addCounter(L"\\Processor Information(_Total)\\Performance Limit Flags", cpuLimitFlags_);
+  addCounter(L"\\System\\Processor Queue Length", processorQueue_);
+  addCounter(L"\\Memory\\Pages Input/sec", pagesInput_);
+  addCounter(L"\\Memory\\Pages Output/sec", pagesOutput_);
+}
+
+void PerfCounters::addCounter(const wchar_t* path, PDH_HCOUNTER& counter) {
+  if (PDH_STATUS status = PdhAddEnglishCounterW(query_, path, 0, &counter); status != ERROR_SUCCESS) {
+    logger::warn("performance counter {} unavailable (0x{:08X}); not measured", toUtf8(path), static_cast<uint32_t>(status));
+    counter = nullptr;
   }
-  if (PDH_STATUS status = PdhAddEnglishCounterW(query_, kCpuPerformancePath, 0, &cpuPerformance_); status != ERROR_SUCCESS) {
-    logger::warn("CPU performance counter unavailable (0x{:08X}); CPU clock not measured", static_cast<uint32_t>(status));
-    cpuPerformance_ = nullptr;
+}
+
+void PerfCounters::readCounter(PDH_HCOUNTER counter, double& result) {
+  if (!counter) return;
+  PDH_FMT_COUNTERVALUE value{};
+  if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &value) == ERROR_SUCCESS &&
+      validValue(value) && std::isfinite(value.doubleValue) && value.doubleValue >= 0) {
+    result = value.doubleValue;
   }
 }
 
@@ -96,6 +112,7 @@ PerfCounters::~PerfCounters() {
 }
 
 std::vector<std::pair<uint32_t, double>> PerfCounters::collect(Sample& sample, size_t top) {
+  sample.logicalProcessors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
   if (!query_) return {};
   if (PDH_STATUS status = PdhCollectQueryData(query_); status != ERROR_SUCCESS) {
     if (!warnedCollect_) logger::warn("PdhCollectQueryData failed: 0x{:08X}", static_cast<uint32_t>(status));
@@ -104,13 +121,12 @@ std::vector<std::pair<uint32_t, double>> PerfCounters::collect(Sample& sample, s
   }
   warnedCollect_ = false;
 
-  if (cpuPerformance_) {
-    PDH_FMT_COUNTERVALUE value{};
-    if (PdhGetFormattedCounterValue(cpuPerformance_, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &value) == ERROR_SUCCESS &&
-        validValue(value)) {
-      sample.cpuPerformancePercent = value.doubleValue;
-    }
-  }
+  readCounter(cpuPerformance_, sample.cpuPerformancePercent);
+  readCounter(cpuLimit_, sample.cpuPerformanceLimitPercent);
+  readCounter(cpuLimitFlags_, sample.cpuLimitFlags);
+  readCounter(processorQueue_, sample.processorQueueLength);
+  readCounter(pagesInput_, sample.pagesInputPerSec);
+  readCounter(pagesOutput_, sample.pagesOutputPerSec);
   if (!gpu_) return {};
 
   // Rates need two collections, so the first call (and any call after a counter reset) reports nothing.

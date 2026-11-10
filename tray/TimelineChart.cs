@@ -18,7 +18,7 @@ internal sealed class TimelineChart : Control
     private int _hover = -1;
     private bool _pinned;
 
-    /// <summary>All signals remain in the report; no mixed-unit overlays or detached color legend.</summary>
+    /// <summary>Ten resource lanes; findings select the relevant CPU, clock or paging variant without mixed-unit overlays.</summary>
     private static readonly SignalMetric[] AllMetrics =
     [
         SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.Cpu, SignalMetric.CpuClock, SignalMetric.Gpu, SignalMetric.DpcIsr,
@@ -40,7 +40,11 @@ internal sealed class TimelineChart : Control
         _incident = incident;
         _seconds = ReadTimeline(incident.Timeline, out _error);
         SignalMetric resource = IncidentPresentation.Resource(incident);
-        _metrics = AllMetrics.Select(m => m == SignalMetric.Memory && resource == SignalMetric.Commit ? resource : m).ToArray();
+        _metrics = AllMetrics.Select(m =>
+            m == SignalMetric.Memory && resource == SignalMetric.Commit ||
+            m == SignalMetric.Cpu && (resource == SignalMetric.CoreCpu || resource == SignalMetric.CpuQueue) ||
+            m == SignalMetric.CpuClock && resource == SignalMetric.CpuLimit ||
+            m == SignalMetric.Paging && resource == SignalMetric.PageTraffic ? resource : m).ToArray();
         _worst = Enumerable.Range(0, _seconds.Count)
             .Where(i => _seconds[i].Time >= incident.Start && _seconds[i].Time <= incident.End)
             .OrderByDescending(i => _seconds[i].Stall)
@@ -112,7 +116,7 @@ internal sealed class TimelineChart : Control
             var row = new Rectangle(plot.Left, y + Scale(8), plot.Width, Math.Max(1, (int)rowHeight - Scale(16)));
             double top = SignalPlot.ScaleTop(_seconds, metric);
             double value = _hover >= 0 ? metric.Value(_seconds[_hover])
-                : _seconds.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(double.NaN).Max();
+                : metric.Worst(_seconds);
             Color color = metric.Label == resource || metric.Label == "App wake" && _incident.Stall ? DarkUi.Accent : DarkUi.Muted;
             DarkUi.Write(g, metric.Label, Font, new Rectangle(0, y, plot.Left - Scale(8), (int)rowHeight), DarkUi.Muted);
             DarkUi.Write(g, double.IsFinite(value) ? metric.Format(value) : "n/a", Font,

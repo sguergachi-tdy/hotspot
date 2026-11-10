@@ -78,6 +78,26 @@ internal static class TrayTests
         var oldSample = ServiceConnection.Parse("{\"type\":\"sample\"}");
         Check(oldSample is not null && double.IsNaN(SignalMetric.Gpu.Value(oldSample)) && double.IsNaN(SignalMetric.CpuClock.Value(oldSample)) &&
             oldSample.TopGpu.Count == 0 && oldSample.GpuEngine == "", "older timelines without GPU or clock data show them as not measured");
+        Check(oldSample is not null && double.IsNaN(SignalMetric.CoreCpu.Value(oldSample)) &&
+            double.IsNaN(SignalMetric.CpuLimit.Value(oldSample)) && double.IsNaN(SignalMetric.CpuQueue.Value(oldSample)) &&
+            double.IsNaN(SignalMetric.PageTraffic.Value(oldSample)) && oldSample.CpuLimitFlags == -1,
+            "older captures keep CPU limits, per-core usage, queues and page traffic unavailable");
+        var contention = ServiceConnection.Parse("""
+            {"type":"sample","maxCoreCpu":99,"cpuPerformanceLimit":70,"cpuLimitFlags":2,
+             "processorQueue":24,"logicalProcessors":8,"pagesInput":1000,"pagesOutput":500}
+            """)!;
+        Check(SignalMetric.CoreCpu.Value(contention) == 99 && SignalMetric.CpuLimit.Value(contention) == 70 &&
+            SignalMetric.CpuQueue.Value(contention) == 24 && SignalMetric.PageTraffic.Value(contention) == 1500 &&
+            contention.CpuLimitFlags == 2 && contention.LogicalProcessors == 8,
+            "new counters round-trip through the tray protocol and retain their units");
+        Check(double.IsNaN(SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 10 })) &&
+            SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 0, PagesOutput = 0 }) == 0,
+            "partial paging data stays unavailable rather than showing a misleading combined total");
+        Check(SignalMetric.CpuLimit.Worst([new ServiceMessage(), new ServiceMessage { CpuPerformanceLimit = 100 },
+            new ServiceMessage { CpuPerformanceLimit = 70 }]) == 70 &&
+            double.IsNaN(SignalMetric.CpuLimit.Worst([new ServiceMessage()])) &&
+            SignalMetric.CoreCpu.Worst([new ServiceMessage { MaxCoreCpu = 20 }, new ServiceMessage { MaxCoreCpu = 99 }]) == 99,
+            "saved peaks show the lowest CPU guarantee, highest core load, and never turn missing data into zero");
         var gpuSample = ServiceConnection.Parse("{\"type\":\"sample\",\"gpu\":97.5,\"gpuEngine\":\"3D\",\"cpuPerformance\":42," +
             "\"topGpu\":[{\"pid\":1234,\"name\":\"game.exe\",\"gpu\":96}]}");
         Check(gpuSample is not null && SignalMetric.Gpu.Value(gpuSample) == 97.5 && SignalMetric.CpuClock.Value(gpuSample) == 42 &&
@@ -517,6 +537,8 @@ internal static class TrayTests
                 NormalLateMs = i is >= 30 and <= 45 ? 65 + i % 7 * 12 : 2 + i % 4, RtLateMs = i is >= 32 and <= 44 ? 8 + i % 5 : 0.4,
                 MemoryLoad = 65 + i % 5, HardFaults = i == 0 ? -1 : i is >= 30 and <= 38 ? 550 + i % 5 * 90 : 12,
                 DiskLatencyMs = i is >= 18 and <= 21 ? -1 : 2 + i % 4, Dpc = 0.4, Isr = 0.1, MaxCoreInterrupt = 3 + i % 5,
+                MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
+                ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500,
                 Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
         using var viewer = new TimelineForm(incident);
@@ -563,7 +585,32 @@ internal static class TrayTests
         CheckCopiedReport(viewer, "Suspected findings, not proof", "copy report preserves diagnostic qualification");
         Key(reportChart, Keys.Home);
         CheckCopiedReport(viewer, "paging not measured", "copied reports identify an unavailable paging rate");
+        CheckCopiedReport(viewer, "CPU limit 70% of nominal", "copied seconds include measured CPU limits");
+        CheckCopiedReport(viewer, "24 ready threads", "copied seconds include the instantaneous CPU queue");
+        CheckCopiedReport(viewer, "pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
         viewer.Close();
+        foreach (var (category, metric) in new[] {
+            ("cpu-limit", SignalMetric.CpuLimit), ("cpu-core", SignalMetric.CoreCpu),
+            ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic) })
+        {
+            var extra = new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End,
+                Timeline = timeline, Findings = [new FindingRow { Category = category, Culprit = "system", Detail = "measured pressure" }] };
+            using var extraViewer = new TimelineForm(extra);
+            extraViewer.Show();
+            Application.DoEvents();
+            var extraChart = (TimelineChart)Get(extraViewer, "_chart")!;
+            var metrics = (SignalMetric[])Get(extraChart, "_metrics")!;
+            Check(metrics.Length == lanes && metrics.Contains(metric) && IncidentPresentation.Resource(extra) == metric,
+                $"{category} chooses the relevant graph without adding overlapping lanes");
+            Check(!extra.Findings[0].BlamesProcess && !ProcessKiller.CanTarget(extra.Findings[0]),
+                $"{category} cannot offer KILL for an unattributed system mechanism");
+            extraViewer.Size = extraViewer.MinimumSize;
+            Application.DoEvents();
+            Rectangle bounds = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(extraChart, null)!;
+            Check(bounds.Bottom + 4 * grid <= extraChart.Height, $"{category} fits at minimum size");
+            SaveScreenshot(extraViewer, screenshots, $"incident-{category}.png");
+            extraViewer.Close();
+        }
         RunInvestigateChecks(incident, screenshots);
         using var unknown = new TimelineForm(new ServiceMessage
         {
@@ -641,6 +688,12 @@ internal static class TrayTests
         Check(gapped.Contains("GAP 20.0 s with no samples between t+0 and t+20") && gapped.Contains("Driver trace: off") &&
             gapped.Contains("hard faults not measured") && gapped.Contains("hard faults 2/s"),
             "the prompt distinguishes missing seconds, untraced drivers and unavailable paging from measured values");
+        string contention = CopilotInvestigator.Prompt(incident, [new ServiceMessage {
+            Time = incident.Start, MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
+            ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500 }]);
+        Check(contention.Contains("busiest cpu 99% cpu limit 70% limit flags 2") &&
+            contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s"),
+            "Copilot receives the measured limit, busiest core, normalized queue context and separate page traffic");
         using var viewer = new TimelineForm(incident, Fake);
         viewer.Show();
         Application.DoEvents();
