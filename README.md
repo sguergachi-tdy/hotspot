@@ -99,7 +99,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
-* **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, max reasoning) to explain the
+* **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, high reasoning) to explain the
   incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
   ranked findings, peaks, and one line per saved second (system signals plus the top processes and
   drivers). The session has no tools, so the model cannot read files, run commands, or change the
@@ -111,9 +111,11 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   behind a block cursor as a short plain-text report: SUMMARY, then "- " bullets under LIKELY CAUSES (with confidence),
   EVIDENCE, BLIND SPOTS and NEXT STEPS. The prompt explains what each signal means and what Hotspot cannot see, marks
   missing seconds as GAP lines and says when the driver trace was off, so a quiet timeline still gets ranked suspects;
-  it is a suggestion to verify, not a diagnosis. Max reasoning can take a few minutes; the button
+  it is a suggestion to verify, not a diagnosis. High reasoning reduces the waiting and token use compared
+  with max effort, but may give less depth. An investigation still has a ten-minute time limit; the button
   becomes **Stop** while it runs, and closing the report cancels it. Errors (for example, not signed in
-  to Copilot) show in red on the status line and in `tray.log`. You must be signed in to GitHub Copilot.
+  to Copilot) show in red on the status line and in `tray.log`. Copying a report keeps the failure reason
+  visible until you retry; timeouts explicitly offer a retry. You must be signed in to GitHub Copilot.
   The bundled runtime adds about 125 MB to `bin`.
 
 Findings are suspected, not proof of cause. High usage alone does not implicate a process.

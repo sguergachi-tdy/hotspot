@@ -18,11 +18,11 @@ internal static class CopilotInvestigator
 {
     /// <summary>The model the user chose for investigations.</summary>
     public const string Model = "claude-sonnet-5.5";
-    /// <summary>Highest reasoning effort; an investigation is rare and worth the wait.</summary>
-    public const string ReasoningEffort = "max";
+    /// <summary>High reasoning keeps diagnostic depth without max effort's excessive waits and token use.</summary>
+    public const string ReasoningEffort = "high";
     /// <summary>The model and effort as shown in the report.</summary>
-    public const string DisplayName = "Claude Sonnet 5.5 / max";
-    /// <summary>Upper bound for one answer; max reasoning over a full timeline took about four minutes in practice.</summary>
+    public const string DisplayName = "Claude Sonnet 5.5 / high";
+    /// <summary>Upper bound for one answer, including reasoning over the saved timeline.</summary>
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromMinutes(10);
     /// <summary>Process rows per ranked list in each second's digest line; deeper ranks rarely change the answer.</summary>
     private const int TopRows = 3;

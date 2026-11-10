@@ -25,6 +25,8 @@ internal sealed class TimelineForm : DarkWindow
     private readonly ScanIndicator _progress = new() { Dock = DockStyle.Top };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private CancellationTokenSource? _running;
+    /// <summary>Retains the last investigation failure across clipboard actions until the user retries.</summary>
+    private string? _investigationError;
     private const int TypeFrameMs = 16;
     /// <summary>Slowest typing, in characters per frame: about 120 per second, readable as typing rather than a paste.</summary>
     private const int MinCharsPerFrame = 2;
@@ -106,6 +108,7 @@ internal sealed class TimelineForm : DarkWindow
         _answer.Text = "";
         _answer.ForeColor = DarkUi.Text;
         _progress.Start();
+        _investigationError = null;
         SetStatus($"Investigating with {CopilotInvestigator.DisplayName}: this can take a few minutes", DarkUi.Muted);
         try
         {
@@ -131,7 +134,10 @@ internal sealed class TimelineForm : DarkWindow
             TrayLog.Write($"investigate failed: {e.GetType().Name}: {e.Message}");
             if (IsDisposed) return;
             _progress.Finish(ScanPhase.Fault);
-            SetStatus($"investigate: {FirstLine(e.Message)}", DarkUi.Danger);
+            _investigationError = e is TimeoutException
+                ? "Investigation timed out / select Investigate to retry"
+                : $"investigate: {FirstLine(e.Message)}";
+            SetStatus(_investigationError, DarkUi.Danger);
         }
         finally
         {
@@ -217,11 +223,12 @@ internal sealed class TimelineForm : DarkWindow
         _answer.SelectionStart = _answer.TextLength;
         _answer.ScrollToCaret();
     }
-    /// <summary>Shows one status line in the given color.</summary>
+    /// <summary>Shows an action's status without hiding an investigation failure before the user retries.</summary>
     private void SetStatus(string text, Color color)
     {
-        _status.ForeColor = color;
-        _status.Text = text;
+        _status.ForeColor = _investigationError is null ? color : DarkUi.Danger;
+        _status.Text = _investigationError is not null && text != _investigationError
+            ? $"{text} / {_investigationError}" : text;
     }
 
     /// <summary>Marshals SDK-thread updates to the UI, dropping them once the report is closed.</summary>

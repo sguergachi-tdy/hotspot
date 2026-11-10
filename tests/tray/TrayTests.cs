@@ -591,7 +591,7 @@ internal static class TrayTests
             typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
             try
             {
-                if (((Label)Get(viewer, "_status")!).Text == "Report copied")
+                if (((Label)Get(viewer, "_status")!).Text.StartsWith("Report copied", StringComparison.Ordinal))
                 {
                     string text = Clipboard.GetText();
                     lastError = null;
@@ -609,6 +609,8 @@ internal static class TrayTests
     /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
     private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)
     {
+        Check(CopilotInvestigator.ReasoningEffort == "high" && CopilotInvestigator.DisplayName.EndsWith("/ high"),
+            "investigations request high reasoning and label it consistently");
         TaskCompletionSource<string> gate = new();
         Action<InvestigationProgress>? stream = null;
         string prompt = "";
@@ -714,7 +716,20 @@ internal static class TrayTests
         Until(() => status.Text.StartsWith("investigate:"));
         Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
             "a failure shows its first line in the status color for errors");
+        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation failure");
+        Check(status.Text.Contains("Not signed in to Copilot") && status.ForeColor == DarkUi.Danger,
+            "copy confirmation does not hide the investigation failure");
         SaveScreenshot(viewer, screenshots, "investigate-fault.png");
+        Click(button);
+        Check(status.Text.StartsWith("Investigating") && !status.Text.Contains("Not signed in") && status.ForeColor == DarkUi.Muted,
+            "retry clears the previous failure");
+        gate.SetException(new TimeoutException("SendAndWaitAsync timed out after 00:10:00"));
+        Until(() => progress.Phase == ScanPhase.Fault);
+        Check(status.Text == "Investigation timed out / select Investigate to retry",
+            "a timeout explains what happened and how to retry");
+        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation timeout");
+        Check(status.Text.Contains("Investigation timed out") && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
+            "copy confirmation retains the timeout reason and fault state");
         Click(button);
         viewer.Close();
         Check(token.IsCancellationRequested, "closing the report cancels its investigation");
