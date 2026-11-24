@@ -55,4 +55,19 @@ internal static class Autostart
             TrayLog.Write($"autostart setup failed: {e.Message}");
         }
     }
+
+    /// <summary>Removes this installation's sign-in command on uninstall, leaving another copy's registration untouched.</summary>
+    public static void RemoveIfOwned()
+    {
+        try
+        {
+            using RegistryKey? run = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            if (run is not null && string.Equals(run.GetValue(ValueName) as string, Command, StringComparison.OrdinalIgnoreCase))
+                run.DeleteValue(ValueName, throwOnMissingValue: false);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            TrayLog.Write($"autostart uninstall cleanup failed: {e.Message}");
+        }
+    }
 }

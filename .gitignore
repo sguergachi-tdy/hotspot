@@ -4,3 +4,4 @@ tray/bin/
 tray/obj/
 *.etl
 obj_build.cmd
+Releases/

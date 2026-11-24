@@ -31,6 +31,7 @@ internal static class TrayTests
                 "test runs log to a private folder, not the user's tray.log");
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
+            RunInstallerChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
             Check(File.Exists(TrayLog.FilePath), "handler log lines land in the private test log");
@@ -652,6 +653,39 @@ internal static class TrayTests
         if (lastError is not null) throw new InvalidOperationException("The shared clipboard remained busy during the copy-report check.", lastError);
         Check(false, description);
     }
+
+    /// <summary>Exercises uninstall cleanup with a private HKCU view in this test process, never changing the user's startup entry.</summary>
+    private static void RunInstallerChecks()
+    {
+        string path = $@"Software\HotspotInstallerTests\{Guid.NewGuid():N}";
+        using Microsoft.Win32.RegistryKey hive = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path);
+        nint currentUser = unchecked((nint)(int)0x80000001);
+        int error = RegOverridePredefKey(currentUser, hive.Handle.DangerousGetHandle());
+        if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+        try
+        {
+            Autostart.Enabled = true;
+            Autostart.RemoveIfOwned();
+            Check(!Autostart.Enabled, "uninstall removes its own sign-in command");
+            Autostart.RemoveIfOwned();
+            Check(!Autostart.Enabled, "uninstall tolerates a missing sign-in command");
+            const string OtherCopy = "\"C:\\Another Hotspot\\HotspotTray.exe\"";
+            using Microsoft.Win32.RegistryKey run = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run");
+            run.SetValue("Hotspot", OtherCopy);
+            Autostart.RemoveIfOwned();
+            Check((string?)run.GetValue("Hotspot") == OtherCopy, "uninstall leaves a different copy's sign-in command untouched");
+        }
+        finally
+        {
+            int restored = RegOverridePredefKey(currentUser, nint.Zero);
+            if (restored != 0) throw new System.ComponentModel.Win32Exception(restored);
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(path);
+        }
+    }
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegOverridePredefKey(nint key, nint replacement);
 
     /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
     private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)

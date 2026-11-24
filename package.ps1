@@ -1,0 +1,41 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
+    [string] $Version
+)
+
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+
+# Never publish over the running app or include stale files from an earlier package.
+$staging = Join-Path $PSScriptRoot 'obj\installer-build'
+$publish = Join-Path $PSScriptRoot 'obj\installer-publish'
+$releases = Join-Path $PSScriptRoot 'Releases'
+$previousOutput = $env:HOTSPOT_BIN
+try {
+    $env:HOTSPOT_BIN = $staging
+    & .\build.cmd
+    if ($LASTEXITCODE -ne 0) { throw 'Build or tests failed; installer was not packaged.' }
+
+    & dotnet tool restore
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to restore the pinned Velopack packaging tool.' }
+
+    if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+    & dotnet publish tray\HotspotTray.csproj -c Release -p:Platform=x64 -p:Version=$Version `
+        -r win-x64 --self-contained true -o $publish --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Self-contained tray publish failed.' }
+    Copy-Item -LiteralPath (Join-Path $staging 'hotspotd.exe') -Destination $publish
+
+    & dotnet tool run vpk -- pack --skip-updates --yes --packId Hotspot.Desktop --packTitle Hotspot --packAuthors Hotspot `
+        --packVersion $Version --packDir $publish --mainExe HotspotTray.exe --runtime win-x64 `
+        --icon (Join-Path $PSScriptRoot 'assets\hotspot.ico') --outputDir $releases
+    if ($LASTEXITCODE -ne 0) { throw 'Velopack installer packaging failed.' }
+
+    $installer = Join-Path $releases 'Hotspot.Desktop-win-Setup.exe'
+    if (-not (Test-Path -LiteralPath $installer)) { throw "Installer not found: $installer" }
+    & (Join-Path $PSScriptRoot 'tests\installer-smoke.ps1') `
+        -Package (Join-Path $releases "Hotspot.Desktop-$Version-full.nupkg") -Payload $publish
+    Write-Output "Installer ready: $installer"
+} finally {
+    $env:HOTSPOT_BIN = $previousOutput
+}

@@ -11,6 +11,9 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
+        Velopack.VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ => Autostart.RemoveIfOwned())
+            .Run();
         using var mutex = new Mutex(true, SingleInstanceMutex, out bool owned);
         if (!owned) return ExitUserClosed;
         TrayLog.Write($"tray started (pid {Environment.ProcessId})");

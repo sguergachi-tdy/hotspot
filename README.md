@@ -177,6 +177,32 @@ runs, and that mismatched tray outputs are repaired.
 
 ## Run (no admin needed)
 
+### One-click installer
+
+Run `Hotspot.Desktop-win-Setup.exe`. It installs Hotspot for the current user without admin, adds
+Desktop and Start-menu shortcuts, and starts the tray. The .NET runtime, collector and Copilot runtime
+are bundled; no separate .NET installation is needed. Uninstall through Windows **Installed apps**.
+Captures and logs stay in `%LOCALAPPDATA%\Hotspot` after uninstall. The application itself is installed
+separately in `%LOCALAPPDATA%\Hotspot.Desktop` so uninstall cannot erase incident history.
+
+To produce an installer from source (same build prerequisites as above):
+
+```
+package.cmd -Version 1.0.0
+```
+
+This builds and tests in `obj\installer-build`, publishes a clean self-contained Windows x64 payload,
+then runs the pinned Velopack tool (Squirrel's successor). Distribute `Releases\Hotspot.Desktop-win-Setup.exe`;
+the other generated packages are for future updates and portable use. Increment the three-part version
+for each release. Packaging checks verify the archive's bundled runtime and required binaries, matching
+tray/collector hashes, excluded test/debug files, and fast-exit install/update/uninstall hooks without installing.
+No update server or automatic update checks are configured.
+The installer is unsigned, so Windows may show an unknown-publisher/SmartScreen warning.
+Exit a previously running portable/development copy before installing or launching the installed copy:
+Hotspot permits only one tray per session, and an existing collector is reused rather than replaced.
+
+### Portable/development build
+
 Run `bin\HotspotTray.exe`. That's it:
 
 * The tray starts the per-user collector (`hotspotd.exe user`) and restarts it if it dies.
