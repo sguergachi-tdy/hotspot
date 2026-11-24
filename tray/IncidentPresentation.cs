@@ -104,7 +104,7 @@ internal static class IncidentPresentation
 }
 
 /// <summary>A labeled signal with a stable minimum scale; unavailable values are NaN, never zero.</summary>
-internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format, bool LowerIsWorse = false)
+internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format, string Help, bool LowerIsWorse = false)
 {
     /// <summary>The worst finite saved value; a reduced performance guarantee is worse, not a higher one.</summary>
     public double Worst(IEnumerable<ServiceMessage> samples)
@@ -113,22 +113,37 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
         return LowerIsWorse ? values.Min() : values.Max();
     }
 
-    public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms");
-    public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms");
-    public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%");
-    public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%");
-    public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%", LowerIsWorse: true);
-    public static readonly SignalMetric CoreCpu = new("Busiest CPU", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%");
-    public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}");
+    public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms",
+        "How late a normal-priority timer woke up. Longer delays can make apps feel laggy.");
+    public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms",
+        "How late a high-priority timer woke up. Delays can point to drivers or power management, not a specific cause.");
+    public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%",
+        "Total processor use across all cores. Heavy use can leave apps waiting for CPU time.");
+    public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%",
+        "Average CPU speed relative to its rated speed. Low speed can slow work; it does not prove overheating.");
+    public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%",
+        "Windows-reported CPU performance limit relative to rated speed. A low limit can slow work; heat is not proven.", LowerIsWorse: true);
+    public static readonly SignalMetric CoreCpu = new("Busiest CPU", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
+        "Use of the busiest logical CPU. A saturated core can delay work even when total CPU use is low.");
+    public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}",
+        "Threads ready to run but waiting for a CPU. A sustained queue can delay apps.");
     public static readonly SignalMetric PageTraffic = new("Page traffic",
-        s => s.PagesInput < 0 || s.PagesOutput < 0 ? double.NaN : s.PagesInput + s.PagesOutput, 1000, v => $"{v:0}/s");
-    public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%");
-    public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%");
-    public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%");
-    public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%");
-    public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults < 0 ? double.NaN : s.HardFaults, 1000, v => $"{v:0}/s");
-    public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%");
-    public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms");
+        s => s.PagesInput < 0 || s.PagesOutput < 0 ? double.NaN : s.PagesInput + s.PagesOutput, 1000, v => $"{v:0}/s",
+        "Memory pages read from or written to disk per second. Heavy traffic can slow apps under memory pressure.");
+    public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%",
+        "Use of the busiest GPU engine. Heavy use can delay graphics and make the display feel sluggish.");
+    public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%",
+        "CPU time spent handling device interrupts and deferred driver work. High use can delay apps.");
+    public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%",
+        "Physical RAM in use. When RAM is tight, apps may wait for data from disk.");
+    public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%",
+        "Reserved memory backed by RAM or the page file, as a share of the limit. Near the limit, apps may struggle to allocate memory.");
+    public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults < 0 ? double.NaN : s.HardFaults, 1000, v => $"{v:0}/s",
+        "Hard page faults per second: requested memory data had to be read from disk. Frequent reads can delay apps.");
+    public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%",
+        "Interrupt and deferred driver work on the busiest logical CPU. High use can delay work on that core.");
+    public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms",
+        "Highest average disk operation time across drives. Long waits can slow apps that need storage.");
 }
 
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.

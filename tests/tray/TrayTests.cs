@@ -554,8 +554,21 @@ internal static class TrayTests
         int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
         Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
             "graph labels, plot origin, and every row share the eight-point spacing grid");
+        var helpTip = (ToolTip)Get(reportChart, "_tip")!;
+        var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
+        for (int i = 0; i < lanes; i++)
+        {
+            Mouse(reportChart, "OnMouseMove", new Point(2, plot.Top + (i * plot.Height / lanes) + 1));
+            Check(helpTip.GetToolTip(reportChart) == reportMetrics[i].Help && reportMetrics[i].Help.Length > 0,
+                $"{reportMetrics[i].Label} shows its own explanation on the info icon");
+            Check(TextRenderer.MeasureText(reportMetrics[i].Label, reportChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= plot.Left - 26 * reportChart.DeviceDpi / 96,
+                $"{reportMetrics[i].Label} fits beside its info icon");
+        }
+        Check(reportChart.AccessibleDescription!.Contains(SignalMetric.AppWake.Help),
+            "screen readers receive the signal explanations");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
         Mouse(reportChart, "OnMouseMove", hover);
+        Check(string.IsNullOrEmpty(helpTip.GetToolTip(reportChart)), "moving to the plot clears signal help");
         Check(reportChart.SelectedSample is not null && ((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains(IncidentPresentation.Who(reportChart.SelectedSample)),
             "hover updates the selected sample and diagnosis synchronously in the input handler");
         SaveScreenshot(viewer, screenshots, "incident-details-hover.png");
@@ -609,6 +622,10 @@ internal static class TrayTests
             Application.DoEvents();
             Rectangle bounds = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(extraChart, null)!;
             Check(bounds.Bottom + 4 * grid <= extraChart.Height, $"{category} fits at minimum size");
+            int row = Array.IndexOf(metrics, metric);
+            Mouse(extraChart, "OnMouseMove", new Point(2, bounds.Top + row * bounds.Height / metrics.Length + 1));
+            Check(((ToolTip)Get(extraChart, "_tip")!).GetToolTip(extraChart) == metric.Help,
+                $"{category} replacement lane shows its own explanation");
             SaveScreenshot(extraViewer, screenshots, $"incident-{category}.png");
             extraViewer.Close();
         }

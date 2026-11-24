@@ -11,6 +11,9 @@ internal sealed class TimelineChart : Control
     private readonly SignalMetric[] _metrics;
     private readonly int _worst;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private const int HelpDurationMs = 12000;
+    private readonly ToolTip _tip = new() { ShowAlways = true };
+    private int _helpRow = -1;
     /// <summary>The age counts whole seconds, so it is rechecked once a second.</summary>
     private const int AgeRefreshMs = 1_000;
     private readonly System.Windows.Forms.Timer _ageTimer = new() { Interval = AgeRefreshMs };
@@ -56,7 +59,7 @@ internal sealed class TimelineChart : Control
         TabStop = true;
         AccessibleName = "Incident timeline";
         AccessibleRole = AccessibleRole.Chart;
-        AccessibleDescription = "Saved peaks. Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks.";
+        AccessibleDescription = "Saved peaks. Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks. " + MetricHelp();
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         _ageTimer.Tick += (_, _) => RefreshAge();
         _ageTimer.Start();
@@ -118,7 +121,12 @@ internal sealed class TimelineChart : Control
             double value = _hover >= 0 ? metric.Value(_seconds[_hover])
                 : metric.Worst(_seconds);
             Color color = metric.Label == resource || metric.Label == "App wake" && _incident.Stall ? DarkUi.Accent : DarkUi.Muted;
-            DarkUi.Write(g, metric.Label, Font, new Rectangle(0, y, plot.Left - Scale(8), (int)rowHeight), DarkUi.Muted);
+            int iconSize = Scale(12);
+            int iconY = y + ((int)rowHeight - iconSize) / 2;
+            using (var icon = new Pen(DarkUi.Muted))
+                g.DrawEllipse(icon, 0, iconY, iconSize, iconSize);
+            DarkUi.Write(g, "i", Font, new Rectangle(0, y, iconSize, (int)rowHeight), DarkUi.Muted, TextFormatFlags.HorizontalCenter);
+            DarkUi.Write(g, metric.Label, Font, new Rectangle(Scale(18), y, plot.Left - Scale(26), (int)rowHeight), DarkUi.Muted);
             DarkUi.Write(g, double.IsFinite(value) ? metric.Format(value) : "n/a", Font,
                 new Rectangle(plot.Right + Scale(8), y, Scale(72), (int)rowHeight), _hover >= 0 ? DarkUi.Accent : double.IsFinite(value) ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
             SignalPlot.Draw(g, _seconds, metric, row, top, color, _hover);
@@ -157,6 +165,18 @@ internal sealed class TimelineChart : Control
         return new Rectangle(Scale(144), header, Width - Scale(328), row * _metrics.Length);
     }
 
+    /// <summary>Finds the label under the pointer using the same row geometry as the chart.</summary>
+    private int HelpRowAt(Point point)
+    {
+        Rectangle plot = PlotBounds();
+        if (_error is not null || plot.Width <= 0 || plot.Height <= 0 ||
+            point.X < 0 || point.X >= plot.Left || point.Y < plot.Top || point.Y >= plot.Bottom) return -1;
+        return (int)((point.Y - plot.Top) / (plot.Height / (float)_metrics.Length));
+    }
+
+    /// <summary>Provides the same signal explanations to screen readers.</summary>
+    private string MetricHelp() => string.Join(" ", _metrics.Select(m => $"{m.Label}: {m.Help}"));
+
     /// <summary>Finds the nearest real sample, but never invents a second inside a recording gap.</summary>
     private int IndexAt(Point p)
     {
@@ -191,10 +211,23 @@ internal sealed class TimelineChart : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        int row = HelpRowAt(e.Location);
+        if (row != _helpRow)
+        {
+            _helpRow = row;
+            _tip.Hide(this);
+            if (row >= 0) _tip.Show(_metrics[row].Help, this, new Point(Scale(18), e.Y + Scale(16)), HelpDurationMs);
+        }
         if (!_pinned) SelectSecond(IndexAt(e.Location), false);
     }
     /// <summary>Unpinned inspection returns to the incident overview on leaving the chart.</summary>
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (!_pinned) ShowPeaks(); }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _helpRow = -1;
+        _tip.Hide(this);
+        if (!_pinned) ShowPeaks();
+    }
     /// <summary>Click pins a real sample so the report can be read or copied without losing focus.</summary>
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -218,6 +251,7 @@ internal sealed class TimelineChart : Control
             ? $"{IncidentPresentation.When(sample.Time)}. {IncidentPresentation.Evidence(sample)}. " +
               string.Join(". ", _metrics.Select(m => $"{m.Label}: {(double.IsFinite(m.Value(sample)) ? m.Format(m.Value(sample)) : "not measured")}"))
             : "Independent saved peaks, including lead-in. Each row has its own labeled scale. Gaps are not measured.";
+        AccessibleDescription += " " + MetricHelp();
         AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
         SelectionChanged?.Invoke();
         Invalidate();
@@ -225,7 +259,7 @@ internal sealed class TimelineChart : Control
     }
 
     /// <summary>Releases the chart's metadata typeface.</summary>
-    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) { _ageTimer.Dispose(); _meta.Dispose(); } }
+    protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) { _tip.Dispose(); _ageTimer.Dispose(); _meta.Dispose(); } }
 
     /// <summary>Resizes all aligned rows together.</summary>
     protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }

@@ -102,6 +102,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   second again, press Escape, or (when unpinned) move off the chart to return to the incident overview.
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
+  Hover a graph's info icon or label to see what the signal means and how it can affect responsiveness.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 * **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, high reasoning) to explain the
   incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
