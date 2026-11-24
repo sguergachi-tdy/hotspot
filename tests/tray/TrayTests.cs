@@ -555,15 +555,53 @@ internal static class TrayTests
         Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
             "graph labels, plot origin, and every row share the eight-point spacing grid");
         var helpTip = (ToolTip)Get(reportChart, "_tip")!;
+        Check(helpTip.OwnerDraw, "signal help uses the custom dark tooltip renderer");
         var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
+        bool darkHelpPainted = false;
+        int helpDraws = 0;
+        bool helpFits = true;
+        helpTip.Draw += (_, e) =>
+        {
+            helpDraws++;
+            int padding = DarkUi.Scale(DarkUi.ItemGap * 2, reportChart.DeviceDpi);
+            int heading = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
+            Size measured = TextRenderer.MeasureText(e.ToolTipText, reportChart.Font,
+                new Size(e.Bounds.Width - 2 * padding, int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            helpFits &= measured.Height <= e.Bounds.Height - 2 * padding - heading;
+            nint dc = e.Graphics.GetHdc();
+            try
+            {
+                int pixel = GetPixel(dc, 2, 2);
+                darkHelpPainted |= pixel == (DarkUi.Background.R | DarkUi.Background.G << 8 | DarkUi.Background.B << 16);
+                if (screenshots is not null && helpDraws == 1)
+                {
+                    Directory.CreateDirectory(screenshots);
+                    using var image = new Bitmap(e.Bounds.Width, e.Bounds.Height);
+                    using var graphics = Graphics.FromImage(image);
+                    nint target = graphics.GetHdc();
+                    try
+                    {
+                        if (!BitBlt(target, 0, 0, image.Width, image.Height, dc, 0, 0, 0x00CC0020))
+                            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                    }
+                    finally { graphics.ReleaseHdc(target); }
+                    image.Save(Path.Combine(screenshots, "signal-tooltip.png"));
+                }
+            }
+            finally { e.Graphics.ReleaseHdc(dc); }
+        };
         for (int i = 0; i < lanes; i++)
         {
             Mouse(reportChart, "OnMouseMove", new Point(2, plot.Top + (i * plot.Height / lanes) + 1));
+            Application.DoEvents();
             Check(helpTip.GetToolTip(reportChart) == reportMetrics[i].Help && reportMetrics[i].Help.Length > 0,
                 $"{reportMetrics[i].Label} shows its own explanation on the info icon");
             Check(TextRenderer.MeasureText(reportMetrics[i].Label, reportChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= plot.Left - 26 * reportChart.DeviceDpi / 96,
                 $"{reportMetrics[i].Label} fits beside its info icon");
         }
+        Check(darkHelpPainted, "the displayed tooltip is painted with Hotspot's dark background");
+        Check(helpDraws >= lanes && helpFits, "every signal tooltip draws with room for its full explanation");
         Check(reportChart.AccessibleDescription!.Contains(SignalMetric.AppWake.Help),
             "screen readers receive the signal explanations");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
@@ -703,6 +741,12 @@ internal static class TrayTests
 
     [DllImport("advapi32.dll")]
     private static extern int RegOverridePredefKey(nint key, nint replacement);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetPixel(nint dc, int x, int y);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool BitBlt(nint destination, int x, int y, int width, int height, nint source, int sourceX, int sourceY, int operation);
 
     /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
     private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)
