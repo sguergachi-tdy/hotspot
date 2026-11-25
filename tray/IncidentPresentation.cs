@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Hotspot.Tray;
 
@@ -50,26 +51,44 @@ internal static class IncidentPresentation
     }
 
     /// <summary>Shows the actual measured evidence; the qualification stays short and adjacent to the claim.</summary>
-    public static string Evidence(ServiceMessage message) => Cause(message)?.Detail
-        ?? (message.Stall ? "Lag measured; cause unidentified." : "No measured pressure.");
+    public static string Evidence(ServiceMessage message)
+    {
+        if (Cause(message) is not { } cause)
+            return message.Stall ? "Lag measured. Cause unidentified." : "No measured pressure.";
+
+        string detail = Regex.Replace(cause.Detail.Trim(), " {2,}", " ");
+        if (cause.Category == "memory")
+        {
+            // Saved captures carry the old, padded RAM sentence rather than structured evidence.
+            Match saved = Regex.Match(detail, @"^RAM ([0-9]+)% used \( ?([0-9]+) MB free\); largest user (?:not identified|([0-9]+ MB))$");
+            if (saved.Success)
+            {
+                detail = $"RAM is {saved.Groups[1].Value}% full ({saved.Groups[2].Value} MB free).";
+                if (saved.Groups[3].Success)
+                    detail += $" Process private memory: {saved.Groups[3].Value}.";
+            }
+            detail = detail.Replace(". Process private memory: ", ".\nProcess private memory: ", StringComparison.Ordinal);
+        }
+        return detail.Replace(';', ',');
+    }
 
     /// <summary>Offers a reversible next step, never a suggestion to terminate system or driver processes.</summary>
     public static string NextStep(ServiceMessage message) => Cause(message)?.Category switch
     {
         "cpu" => "Check its workload or priority.",
-        "memory" => "Reduce memory use; check paging.",
-        "disk" => "Pause heavy I/O; check the drive.",
+        "memory" => "Close apps you don't need.",
+        "disk" => "Pause heavy disk activity and check the drive.",
         "gpu" => "Check the GPU-heavy app or display driver.",
-        "power" => "Use a faster power mode; check cooling.",
-        "cpu-limit" => "Check power policy and cooling; heat is unconfirmed.",
+        "power" => "Try a faster power mode and check cooling.",
+        "cpu-limit" => "Check power settings and cooling.",
         "cpu-core" or "cpu-queue" => "Check busy threads and background work.",
-        "paging" => "Reduce memory use; check storage activity.",
+        "paging" => "Free up RAM and check disk activity.",
         "power-mode" => "Set Windows power mode to Best performance.",
-        "core-type" => "Bring the slow app to the front; check power mode.",
+        "core-type" => "Bring the slow app to the front and check power mode.",
         "gpu-memory" => "Close a GPU-heavy app or lower texture quality.",
         "kernel-ram" => "Check drivers if this RAM use keeps growing.",
         "thread-switches" => "Pause CPU-heavy background work.",
-        "pending-writes" => "Pause large writes; check storage.",
+        "pending-writes" => "Pause large writes and check disk activity.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -305,7 +324,8 @@ internal sealed class DiagnosisView : UserControl
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         _tip.SetToolTip(_clues, _clues.Text);
-        AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}{(_clues.Text.Length > 0 ? $". {_clues.Text}" : "")}";
+        AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text, _clues.Text }
+            .Where(text => text.Length > 0).Select(text => text.TrimEnd('.')));
         Arrange();
     }
 
@@ -316,7 +336,10 @@ internal sealed class DiagnosisView : UserControl
     private void Arrange()
     {
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
-        int reserved = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) + MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi);
+        int actionGap = DarkUi.Scale(DarkUi.Grid / 2, DeviceDpi);
+        int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
+        int reserved = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
+            Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
         if (Height != reserved) Height = reserved;
         int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
@@ -324,9 +347,11 @@ internal sealed class DiagnosisView : UserControl
             bool shown = label.Text.Length > 0;
             if (label.Visible != shown) label.Visible = shown;
             if (!shown) continue;
-            bool wraps = label == _evidence && width > 0 && TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
-                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width > width;
-            int height = (wraps ? MaxEvidenceLines : 1) * DarkUi.LineHeight(label.Font, DeviceDpi);
+            if (label == _next && _evidence.Text.Length > 0) y += actionGap;
+            bool wraps = label == _evidence && (label.Text.Contains('\n') || width > 0 &&
+                TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > width);
+            int height = wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);
             int labelWidth = width;
             if (label == _who && _kill.Button.Visible)
             {

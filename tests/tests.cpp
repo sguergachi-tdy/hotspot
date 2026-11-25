@@ -148,33 +148,28 @@ void testAnalyzer() {
   Sample unknownDisk;  // -1 = not measured: must not raise a disk finding
   CHECK(assess(unknownDisk).health == Health::Good);
 
-  // Evidence keeps its length as digit counts change, so the monospaced UI never shifts or rewraps it.
   const auto detail = [](const Sample& s, const std::string& category) {
     for (const Finding& f : assess(s).findings)
       if (f.category == category) return f.detail;
     return std::string();
   };
-  Sample fewDigits = busy, moreDigits = busy;
-  fewDigits.cpuPercent = 97;
-  fewDigits.topCpu[0].cpuPercent = 8;
-  fewDigits.rtLatenessMs = 7.8;
-  moreDigits.cpuPercent = 100;
-  moreDigits.topCpu[0].cpuPercent = 80;
-  moreDigits.rtLatenessMs = 123.4;
-  CHECK(!detail(fewDigits, "cpu").empty() && detail(fewDigits, "cpu").size() == detail(moreDigits, "cpu").size());
-  CHECK(!detail(fewDigits, "latency").empty() && detail(fewDigits, "latency").size() == detail(moreDigits, "latency").size());
-  CHECK(detail(fewDigits, "cpu") == "CPU  97% total, top process   8%");
-  CHECK(detail(unranked, "cpu").find("top process not identified") != std::string::npos);
-  Sample unrankedMemory = calm;
-  unrankedMemory.memoryLoadPercent = 99;
-  CHECK(detail(unrankedMemory, "memory").find("largest user not identified") != std::string::npos);
+  busy.topCpu[0].cpuPercent = 8;
+  CHECK(detail(busy, "cpu") == "CPU is 97% busy. This process uses 8%.");
+  CHECK(detail(unranked, "cpu").find("Top process not identified.") != std::string::npos);
+  Sample memory = calm;
+  memory.memoryLoadPercent = 92;
+  memory.availableMb = 2505;
+  CHECK(detail(memory, "memory") == "RAM is 92% full (2505 MB free).");
+  constexpr uint64_t bytesPerMb = 1024 * 1024;
+  memory.topMemory.push_back({42, "hog.exe", 0, 0, 0, 2000 * bytesPerMb});
+  CHECK(detail(memory, "memory") == "RAM is 92% full (2505 MB free). Process private memory: 2000 MB.");
   Sample unrankedDisk = calm;
   unrankedDisk.diskLatencyMs = 100;
-  CHECK(detail(unrankedDisk, "disk").find("top I/O not identified") != std::string::npos);
+  CHECK(detail(unrankedDisk, "disk").find("Top I/O process not identified.") != std::string::npos);
   Sample paged = calm;
   paged.hardFaultsPerSec = 2300;
   paged.topHardFaults.push_back({42, "hog.exe", 0, 1000});
-  CHECK(detail(paged, "memory").find("hard page faults  2300/s") != std::string::npos);
+  CHECK(detail(paged, "memory").find("Hard page faults: 2300/s.") != std::string::npos);
 }
 
 void testEpisodes() {
@@ -377,7 +372,7 @@ void testGpuAndClockFindings() {
   CHECK(has(a, "gpu") && has(a, "power") && !has(a, "stall"));
   const auto gpu = std::find_if(a.findings.begin(), a.findings.end(), [](const Finding& f) { return f.category == "gpu"; });
   CHECK(gpu->culprit == "game.exe" && gpu->pid == 7 && gpu->severity == Health::Warn);
-  CHECK(gpu->detail == "GPU  99% busy (3d engine), top process  97%");
+  CHECK(gpu->detail == "GPU is 99% busy (3d engine). This process uses 97%.");
   Sample unmeasured;
   unmeasured.normalLatenessMs = 150;  // -1 GPU and clock: the stall stays unexplained
   CHECK(has(assess(unmeasured), "stall") && !has(assess(unmeasured), "gpu") && !has(assess(unmeasured), "power"));
@@ -408,7 +403,7 @@ void testContentionFindings() {
   for (const Finding& f : restricted.findings) CHECK(f.pid == 0 && f.createTime == 0);
   const auto restriction = std::find_if(restricted.findings.begin(), restricted.findings.end(),
                                       [](const Finding& f) { return f.category == "cpu-limit"; });
-  CHECK(restriction != restricted.findings.end() && restriction->detail.find("thermal cause unconfirmed") != std::string::npos);
+  CHECK(restriction != restricted.findings.end() && restriction->detail.find("Heat is not confirmed.") != std::string::npos);
   CHECK(sampleToJson(s, restricted, {}).find("\"cpuPerformanceLimit\":60.00") != std::string::npos);
   CHECK(sampleToJson(s, restricted, {}).find("\"processorQueue\":9.00") != std::string::npos);
   CHECK(sampleToJson(s, restricted, {}).find("\"maxCoreCpu\":95.00") != std::string::npos);
@@ -467,7 +462,7 @@ void testPowerClues() {
   const auto mode = find(s, "power-mode");
   CHECK(mode && mode->severity == Health::Warn && mode->detail.find("Best power efficiency") != std::string::npos);
   const auto cores = find(s, "core-type");
-  CHECK(cores && cores->detail == "efficiency cores  90% busy while performance cores are  20% busy");
+  CHECK(cores && cores->detail == "Efficiency cores: 90% busy. Performance cores: 20% busy.");
   const std::string json = sampleToJson(s, assess(s), {});
   CHECK(json.find("\"powerMode\":\"best-efficiency\"") != std::string::npos &&
         json.find("\"efficiencyCoreBusy\":90.00") != std::string::npos);

@@ -78,13 +78,16 @@ internal static class DarkUi
     /// <summary>Scales a logical length to a control's monitor DPI.</summary>
     public static int Scale(int logical, int dpi) => (int)Math.Round(logical * dpi / 96.0);
 
+    /// <summary>Measures a rendered line before grid spacing is added.</summary>
+    public static int TextHeight(Font font) =>
+        TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
+
     /// <summary>One text line's box: the font's measured rendered height plus half a grid step of leading, rounded up to the DPI-scaled grid,
     /// so no line is ever shorter than its glyphs whatever the font, fallback face, or monitor.</summary>
     public static int LineHeight(Font font, int dpi)
     {
         int step = Math.Max(1, Scale(Grid, dpi));
-        int rendered = TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
-        return (rendered + Scale(Grid / 2, dpi) + step - 1) / step * step;
+        return (TextHeight(font) + Scale(Grid / 2, dpi) + step - 1) / step * step;
     }
 
     /// <summary>Repaints synchronously so pointer feedback never waits for the next idle paint.</summary>

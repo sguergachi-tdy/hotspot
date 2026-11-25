@@ -60,13 +60,14 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   apart, items add 8 px, sections add 16 px, the Last incident group adds 32 px so it doesn't read as part of the live graphs,
   and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
-  collapse upward rather than leaving gaps between lines. Line heights come from each font's measured rendered height
+  collapse upward rather than leaving gaps between lines. RAM pressure puts system RAM and process private memory on
+  separate lines when both are measured. A small gap separates the evidence from the next step.
+  Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The popup's height is fixed:
   it reserves the full diagnosis (two evidence lines), the last incident and a status line, so live updates only
   change text. The window never resizes, which would show unpainted area for a frame, and the graphs never move.
-  All text is monospaced and every live number sits in a fixed-width slot (evidence such as
-  "CPU  97% total" pads its digits), so changing values never shift neighbouring words or rewrap a line.
+  All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.
   **`[ kill ]`**, right-aligned on the character grid with the value column, sits at the right of the suspect's name when the live diagnosis blames one specific user

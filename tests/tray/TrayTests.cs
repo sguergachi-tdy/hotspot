@@ -139,6 +139,14 @@ internal static class TrayTests
         Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "power", Culprit = "CPU clock" }] }) == SignalMetric.CpuClock,
             "a power finding graphs CPU clock");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
+        const string savedRam = "RAM  92% used (  2505 MB free); largest user   2000 MB";
+        const string newRam = "RAM is 92% full (2505 MB free). Process private memory: 2000 MB.";
+        ServiceMessage Memory(string detail) => new() { Findings = [new FindingRow { Category = "memory", Detail = detail }] };
+        Check(IncidentPresentation.Evidence(Memory(savedRam)) == "RAM is 92% full (2505 MB free).\nProcess private memory: 2000 MB." &&
+            IncidentPresentation.Evidence(Memory(savedRam)) == IncidentPresentation.Evidence(Memory(newRam)),
+            "saved and new RAM findings separate system use from process private memory, without padding or a semicolon");
+        Check(IncidentPresentation.Evidence(Memory("RAM  99% used (    64 MB free); largest user not identified")) ==
+            "RAM is 99% full (64 MB free).", "unattributed RAM evidence does not show a process value or an empty line");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
@@ -1123,8 +1131,14 @@ internal static class TrayTests
             var command = (KillCommand)Get(view, "_kill")!;
             TerminalButton kill = command.Button;
             var who = (Label)Get(view, "_who")!;
+            var evidence = (Label)Get(view, "_evidence")!;
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
+            Check(evidence.Text == "RAM is 92% full (1203 MB free).\nProcess private memory: 2741 MB." &&
+                evidence.Height >= 2 * DarkUi.TextHeight(evidence.Font) &&
+                evidence.Height < 2 * DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
+                next.Top == evidence.Bottom + DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
+                "RAM evidence fits two lines, with a small gap before the action and no semicolons");
             Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
                 "a live suspect attributed to one process offers a named, accessible kill command");
             Check(kill.Right == view.ClientSize.Width && kill.Top == who.Top && kill.Height == who.Height &&

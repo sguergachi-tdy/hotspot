@@ -108,7 +108,7 @@ internal sealed class KillCommand : IDisposable
         {
             Button.AccessibleName = _armed is not null ? $"Confirm kill {_target.Culprit} PID {_target.Pid}" : $"Kill {_target.Culprit} PID {_target.Pid}";
             Button.AccessibleDescription = _target.Detail.Trim();
-            _tip.SetToolTip(Button, _armed is not null ? "Activate again to end it; Esc cancels" : $"End {_target.Culprit} (PID {_target.Pid}); asks first");
+            _tip.SetToolTip(Button, _armed is not null ? "Activate again to end it. Esc cancels." : $"End {_target.Culprit} (PID {_target.Pid}) after confirmation.");
         }
         Changed?.Invoke();
     }

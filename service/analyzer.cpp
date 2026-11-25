@@ -25,20 +25,6 @@ constexpr double kPowerModeMagnitude = 25;
 constexpr double kResourceClueMagnitude = 20;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
 
-// Fixed slot widths for numbers inside evidence text. The UI font is monospaced, so a space is one digit wide:
-// padded numbers act as tabular figures and a sentence keeps its length and wrapping as values change.
-constexpr int kPercentWidth = 3;   // 100
-constexpr int kMsWidth = 4;        // 9999 ms
-constexpr int kTenthMsWidth = 5;   // 999.9 ms
-constexpr int kHundredthMsWidth = 6;  // 999.99 ms
-constexpr int kCountWidth = 5;     // 99999 calls or faults/s
-constexpr int kMbWidth = 6;        // 999999 MB
-constexpr int kMbpsWidth = 6;      // 9999.9 MB/s
-constexpr int kQueueWidth = 3;     // 999 requests
-
-/// Right-aligns `value` in a slot of `width` characters with `decimals` places; wider values grow the slot rather than truncate.
-std::string fixed(double value, int width, int decimals = 0) { return std::format("{:>{}.{}f}", value, width, decimals); }
-
 /// Returns Bad/Warn/Good by comparing `value` with two ascending thresholds.
 Health grade(double value, double warn, double bad) {
   if (value >= bad) return Health::Bad;
@@ -73,35 +59,34 @@ void checkDrivers(const Sample& s, std::vector<Finding>& out) {
     const Health h = std::max(grade(d.maxMs, limits::kDriverWarnMs, limits::kDriverBadMs),
                               grade(total, limits::kDriverTotalWarnMs, limits::kDriverTotalBadMs));
     add(out, h, "driver", d.name,
-        std::format("longest DPC/ISR {} ms, {} ms/s total ({} calls)", fixed(d.maxMs, kHundredthMsWidth, 2), fixed(total, kMsWidth),
-                    fixed(d.count, kCountWidth)), d.maxMs * 10);
+        std::format("Longest DPC/ISR: {:.2f} ms. Total: {:.0f} ms/s ({} calls).", d.maxMs, total, d.count), d.maxMs * 10);
   }
   const Health core = grade(s.maxCoreInterruptPercent, limits::kCoreInterruptWarnPercent, limits::kCoreInterruptBadPercent);
   add(out, core, "interrupts", s.topDrivers.empty() ? "kernel drivers" : s.topDrivers.front().name,
-      std::format("one CPU core spends {}% in DPC/ISR", fixed(s.maxCoreInterruptPercent, kPercentWidth)), s.maxCoreInterruptPercent);
+      std::format("One CPU core spends {:.0f}% in DPC/ISR.", s.maxCoreInterruptPercent), s.maxCoreInterruptPercent);
 }
 
 void checkCpu(const Sample& s, std::vector<Finding>& out) {
   const Health h = grade(s.cpuPercent, limits::kCpuWarnPercent, limits::kCpuBadPercent);
   const double top = s.topCpu.empty() ? 0 : s.topCpu.front().cpuPercent;
   addProcess(out, h, "cpu", s.topCpu,
-      std::format("CPU {}% total, top process {}", fixed(s.cpuPercent, kPercentWidth),
-                  s.topCpu.empty() ? "not identified" : fixed(top, kPercentWidth) + "%"), top);
+      std::format("CPU is {:.0f}% busy. {}", s.cpuPercent,
+                  s.topCpu.empty() ? "Top process not identified." : std::format("This process uses {:.0f}%.", top)), top);
 }
 
 void checkMemory(const Sample& s, std::vector<Finding>& out) {
   const double hogMb = s.topMemory.empty() ? 0 : s.topMemory.front().privateBytes / kBytesPerMb;
   addProcess(out, grade(s.memoryLoadPercent, limits::kMemoryWarnPercent, limits::kMemoryBadPercent), "memory", s.topMemory,
-      std::format("RAM {}% used ({} MB free); largest user {}", fixed(s.memoryLoadPercent, kPercentWidth),
-                  fixed(static_cast<double>(s.availableMb), kMbWidth),
-                  s.topMemory.empty() ? "not identified" : fixed(hogMb, kMbWidth) + " MB"),
+      std::format("RAM is {}% full ({} MB free).{}", s.memoryLoadPercent, s.availableMb,
+                  s.topMemory.empty() ? "" : std::format(" Process private memory: {:.0f} MB.", hogMb)),
       s.memoryLoadPercent);
   addProcess(out, grade(s.commitPercent, limits::kCommitWarnPercent, limits::kCommitBadPercent), "memory", s.topMemory,
-      std::format("commit charge at {}% of limit", fixed(s.commitPercent, kPercentWidth)), s.commitPercent);
+      std::format("Commit charge is {:.0f}% of its limit.", s.commitPercent), s.commitPercent);
   if (s.hardFaultsPerSec >= 0) {
     const double topFaults = s.topHardFaults.empty() ? 0 : s.topHardFaults.front().hardFaultsPerSec;
     addProcess(out, grade(s.hardFaultsPerSec, limits::kHardFaultsWarnPerSec, limits::kHardFaultsBadPerSec), "memory", s.topHardFaults,
-        std::format("hard page faults {}/s (top process {}/s)", fixed(s.hardFaultsPerSec, kCountWidth), fixed(topFaults, kCountWidth)),
+        std::format("Hard page faults: {:.0f}/s. {}", s.hardFaultsPerSec,
+                    s.topHardFaults.empty() ? "Top process not identified." : std::format("This process: {:.0f}/s.", topFaults)),
         s.hardFaultsPerSec / 100);
   }
 }
@@ -111,8 +96,8 @@ void checkDisk(const Sample& s, std::vector<Finding>& out) {
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
   const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
   addProcess(out, h, "disk", s.topIo,
-      std::format("disk latency {} ms, queue {}; top I/O {}", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
-                  s.topIo.empty() ? "not identified" : fixed(topMbps, kMbpsWidth, 1) + " MB/s"),
+      std::format("Disk latency: {:.0f} ms. Queue: {:.0f}. {}", s.diskLatencyMs, s.diskQueueDepth,
+                  s.topIo.empty() ? "Top I/O process not identified." : std::format("This process: {:.1f} MB/s.", topMbps)),
       s.diskLatencyMs / 2);
 }
 
@@ -125,23 +110,22 @@ void checkGpu(const Sample& s, std::vector<Finding>& out) {
   if (!lagging(s) || s.gpuPercent < limits::kGpuWarnPercent) return;
   const double top = s.topGpu.empty() ? 0 : s.topGpu.front().gpuPercent;
   addProcess(out, Health::Warn, "gpu", s.topGpu,
-      std::format("GPU {}% busy ({} engine), top process {}", fixed(s.gpuPercent, kPercentWidth),
+      std::format("GPU is {:.0f}% busy ({} engine). {}", s.gpuPercent,
                   s.gpuEngine.empty() ? "unknown" : s.gpuEngine,
-                  s.topGpu.empty() ? "not identified" : fixed(top, kPercentWidth) + "%"), s.gpuPercent);
+                  s.topGpu.empty() ? "Top process not identified." : std::format("This process uses {:.0f}%.", top)), s.gpuPercent);
 }
 
 void checkClock(const Sample& s, std::vector<Finding>& out) {
   if (lagging(s) && s.cpuPerformanceLimitPercent >= 0 &&
       s.cpuPerformanceLimitPercent < limits::kCpuUnrestrictedPercent) {
     add(out, Health::Warn, "cpu-limit", "CPU performance limit",
-        std::format("Windows guarantees {}% of nominal CPU performance (policy or hardware limit; thermal cause unconfirmed)",
-                    fixed(s.cpuPerformanceLimitPercent, kPercentWidth)),
+        std::format("Windows guarantees {:.0f}% of normal CPU performance. Heat is not confirmed.", s.cpuPerformanceLimitPercent),
         limits::kCpuUnrestrictedPercent - s.cpuPerformanceLimitPercent);
     return;
   }
   if (!lagging(s) || s.cpuPerformancePercent < 0 || s.cpuPerformancePercent >= limits::kCpuClockWarnPercent) return;
   add(out, Health::Warn, "power", "CPU clock",
-      std::format("CPU at {}% of base speed (power saving or thermal throttling)", fixed(s.cpuPerformancePercent, kPercentWidth)),
+      std::format("CPU at {:.0f}% of base speed. Power saving or heat may be a factor.", s.cpuPerformancePercent),
       limits::kCpuClockWarnPercent - s.cpuPerformancePercent);
 }
 
@@ -150,21 +134,21 @@ void checkContention(const Sample& s, std::vector<Finding>& out) {
   if (!lagging(s)) return;
   if (s.maxCoreCpuPercent >= limits::kCoreBusyWarnPercent && s.cpuPercent < limits::kCpuWarnPercent) {
     add(out, Health::Warn, "cpu-core", "Busy logical CPU",
-        std::format("busiest logical CPU {}% busy while total CPU is {}% (process not identified)",
-                    fixed(s.maxCoreCpuPercent, kPercentWidth), fixed(s.cpuPercent, kPercentWidth)), s.maxCoreCpuPercent);
+        std::format("Busiest logical CPU: {:.0f}%. Total CPU: {:.0f}%. Process not identified.",
+                    s.maxCoreCpuPercent, s.cpuPercent), s.maxCoreCpuPercent);
   }
   if (s.logicalProcessors > 0 &&
       s.processorQueueLength > s.logicalProcessors * limits::kQueuePerCpuWarn) {
     add(out, Health::Warn, "cpu-queue", "CPU scheduler",
-        std::format("{} ready threads waiting across {} logical CPUs (instantaneous queue)",
-                    fixed(s.processorQueueLength, kCountWidth), s.logicalProcessors),
+        std::format("{:.0f} ready threads were waiting across {} logical CPUs at the time of this sample.",
+                    s.processorQueueLength, s.logicalProcessors),
         s.processorQueueLength / s.logicalProcessors);
   }
   if ((s.memoryLoadPercent >= limits::kMemoryWarnPercent || s.commitPercent >= limits::kCommitWarnPercent) &&
       std::max(s.pagesInputPerSec, s.pagesOutputPerSec) >= limits::kPagingTrafficWarnPerSec) {
-    const auto pages = [](double value) { return value < 0 ? std::string("not measured") : fixed(value, kCountWidth) + "/s"; };
+    const auto pages = [](double value) { return value < 0 ? std::string("not measured") : std::format("{:.0f}/s", value); };
     add(out, Health::Warn, "paging", "Memory paging",
-        std::format("pages read {}, written {} during memory pressure (reads include mapped files)",
+        std::format("Pages read: {}. Written: {}. Reads include mapped files.",
                     pages(s.pagesInputPerSec), pages(s.pagesOutputPerSec)),
         std::max(s.pagesInputPerSec, s.pagesOutputPerSec) / limits::kPagingTrafficWarnPerSec);
   }
@@ -176,13 +160,13 @@ void checkPower(const Sample& s, std::vector<Finding>& out) {
   const char* mode = s.powerMode == "battery-saver" ? "Energy saver" : s.powerMode == "best-efficiency" ? "Best power efficiency" : nullptr;
   if (mode) {
     add(out, Health::Warn, "power-mode", "Power mode",
-        std::format("Windows power mode is {}; it can slow the CPU to save power", mode), kPowerModeMagnitude);
+        std::format("Windows is using {}. This can slow the CPU to save power.", mode), kPowerModeMagnitude);
   }
   if (s.efficiencyCoreBusyPercent >= limits::kEfficiencyCoresBusyWarnPercent && s.performanceCoreBusyPercent >= 0 &&
       s.performanceCoreBusyPercent < limits::kPerformanceCoresIdlePercent) {
     add(out, Health::Warn, "core-type", "Efficiency cores",
-        std::format("efficiency cores {}% busy while performance cores are {}% busy",
-                    fixed(s.efficiencyCoreBusyPercent, kPercentWidth), fixed(s.performanceCoreBusyPercent, kPercentWidth)),
+        std::format("Efficiency cores: {:.0f}% busy. Performance cores: {:.0f}% busy.",
+                    s.efficiencyCoreBusyPercent, s.performanceCoreBusyPercent),
         s.efficiencyCoreBusyPercent - s.performanceCoreBusyPercent);
   }
 }
@@ -194,27 +178,27 @@ void checkResourceClues(const Sample& s, std::vector<Finding>& out) {
       100 * s.gpuMemoryUsedMb / s.gpuMemoryCapacityMb >= limits::kGpuMemoryWarnPercent &&
       s.gpuMemoryEngineBusy >= limits::kGpuMemoryEngineActivePercent) {
     add(out, Health::Warn, "gpu-memory", "Graphics memory",
-        std::format("{:.0f} of {:.0f} MB used; an engine on that GPU is {:.0f}% busy",
+        std::format("{:.0f} of {:.0f} MB used. An engine on that GPU is {:.0f}% busy.",
                     s.gpuMemoryUsedMb, s.gpuMemoryCapacityMb, s.gpuMemoryEngineBusy), kResourceClueMagnitude);
   }
   if (s.normalLatenessMs >= limits::kNormalLateWarnMs && s.logicalProcessors > 0 &&
       s.processorQueueLength > s.logicalProcessors * limits::kQueuePerCpuWarn &&
       s.contextSwitchesPerSec >= s.logicalProcessors * limits::kContextSwitchesPerCpuWarn) {
     add(out, Health::Warn, "thread-switches", "CPU thread switching",
-        std::format("{:.0f} switches/s across {} logical CPUs; {:.0f} threads ready but waiting",
+        std::format("{:.0f} switches/s across {} logical CPUs. {:.0f} threads ready but waiting.",
                     s.contextSwitchesPerSec, s.logicalProcessors, s.processorQueueLength), kResourceClueMagnitude);
   }
   if (s.totalMemoryMb == 0) return;
   if (s.memoryLoadPercent >= limits::kMemoryWarnPercent &&
       s.nonpagedPoolMb >= std::max(limits::kNonpagedPoolWarnMb, s.totalMemoryMb * limits::kNonpagedPoolWarnShare)) {
     add(out, Health::Warn, "kernel-ram", "Windows and drivers",
-        std::format("{:.0f} MB cannot be moved out of RAM; RAM is {}% used",
+        std::format("{:.0f} MB cannot be moved out of RAM. RAM is {}% full.",
                     s.nonpagedPoolMb, s.memoryLoadPercent), kResourceClueMagnitude);
   }
   if (s.diskWriteLatencyMs >= limits::kDiskLatencyWarnMs &&
       s.modifiedPagesMb >= std::max(limits::kModifiedPagesWarnMb, s.totalMemoryMb * limits::kModifiedPagesWarnShare)) {
     add(out, Health::Warn, "pending-writes", "Slow disk writes",
-        std::format("{:.0f} MB waiting to be written; disk writes average {:.0f} ms",
+        std::format("{:.0f} MB waiting to be written. Disk writes average {:.0f} ms.",
                     s.modifiedPagesMb, s.diskWriteLatencyMs), kResourceClueMagnitude);
   }
 }
@@ -222,9 +206,9 @@ void checkResourceClues(const Sample& s, std::vector<Finding>& out) {
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
   // Zero magnitude so measured causes of equal severity rank above the symptom.
   add(out, grade(s.rtLatenessMs, limits::kRtLateWarnMs, limits::kRtLateStallMs), "latency", "system",
-      std::format("high-priority thread woke {} ms late (drivers / power state)", fixed(s.rtLatenessMs, kTenthMsWidth, 1)), 0);
+      std::format("Critical test thread woke {:.1f} ms late. Drivers or power saving may be involved.", s.rtLatenessMs), 0);
   add(out, grade(s.normalLatenessMs, limits::kNormalLateWarnMs, limits::kNormalLateStallMs), "latency", "system",
-      std::format("normal thread woke {} ms late (CPU contention)", fixed(s.normalLatenessMs, kMsWidth)), 0);
+      std::format("App test thread woke {:.0f} ms late. It may have been waiting for CPU time.", s.normalLatenessMs), 0);
 }
 
 }  // namespace
@@ -247,7 +231,7 @@ Assessment assess(const Sample& sample) {
                                      [](const Finding& f) { return f.category != "latency"; });
   if (a.stall && !explained) {
     add(a.findings, Health::Bad, "stall", "unknown",
-        "system stalled with no measured cause (untraced driver, firmware, or power state)", kUnexplainedStallMagnitude);
+        "The system stalled. Hotspot did not measure what caused it.", kUnexplainedStallMagnitude);
   }
 
   std::stable_sort(a.findings.begin(), a.findings.end(),
