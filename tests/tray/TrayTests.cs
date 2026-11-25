@@ -1172,6 +1172,13 @@ internal static class TrayTests
         Hover(memory, 54);
         Check(memory.AccessibleDescription!.Contains("Memory: 51%") && flyout.ActiveControl == focus,
             "hovering RAM previews a recorded second without stealing focus");
+        foreach (Sparkline graph in new[] { memory, resource })
+            for (int y = 0; y < graph.Height; y++)
+            {
+                Move(graph, new Point(SignalPlot.X(start + 54000, samples, Plot(graph)), y));
+                Check(memory.AccessibleDescription.Contains("Memory: 51%"),
+                    $"hovering {graph.AccessibleName} at row {y} previews the same second, including blank space between traces");
+            }
         Hover(resource, 3);
         Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Cpu.Label &&
             diagnosis.AccessibleDescription!.Contains("Disk requests: 70 ms") &&

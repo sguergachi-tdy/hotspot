@@ -454,8 +454,7 @@ internal sealed class Sparkline : Control
         Rectangle plot = PlotBounds();
         double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
-        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height / 2), DarkUi.Muted);
-        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, y + height / 2, plot.Left, height / 2), DarkUi.Muted);
+        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height), DarkUi.Muted);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (plot.Width > 0 && _selected >= 0)
         {
@@ -504,13 +503,13 @@ internal sealed class Sparkline : Control
         return Math.Abs(point.X - SignalPlot.X(closest, _samples, plot)) <= hitRadius ? closest : null;
     }
 
-    /// <summary>Previews the measured second on the shared time axis without taking keyboard focus.</summary>
+    /// <summary>The full height of both graph rows, including their spacing, shares the same hover time axis.</summary>
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         long? marker = MarkerAt(e.Location);
         Rectangle plot = PlotBounds();
-        long? sample = marker ?? (e.Y >= plot.Top && e.Y <= plot.Bottom ? SignalPlot.SampleTimeAt(e.X, _samples, plot) : null);
+        long? sample = marker ?? SignalPlot.SampleTimeAt(e.X, _samples, plot);
         Cursor = marker.HasValue ? Cursors.Hand : sample.HasValue ? Cursors.Cross : Cursors.Default;
         PreviewRequested?.Invoke(sample);
     }
