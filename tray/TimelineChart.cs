@@ -411,6 +411,7 @@ internal static class SignalPlot
 internal sealed class Sparkline : Control
 {
     private const double HighUsagePercent = 80;
+    private const double FullUsagePercent = 100;
     private IReadOnlyList<ServiceMessage> _samples = [];
     private IReadOnlyList<long> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
@@ -456,9 +457,13 @@ internal sealed class Sparkline : Control
         base.OnPaint(e);
         double value = Reading();
         Rectangle plot = PlotBounds();
-        double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
         DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height), DarkUi.Muted);
+        if (plot.Width > 0)
+        {
+            using var band = new SolidBrush(DarkUi.Surface);
+            e.Graphics.FillRectangle(band, plot);
+        }
         if (plot.Width > 0 && _samples.Count > 0)
         {
             bool reviewing = _selected >= 0;
@@ -467,7 +472,7 @@ internal sealed class Sparkline : Control
             e.Graphics.FillRectangle(cursor, x, 0, 1, ClientSize.Height);
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent, _selected, outlineFocus: false);
+        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, FullUsagePercent, DarkUi.Accent, _selected, outlineFocus: false);
         if (plot.Width > 0 && _bottlenecks.Count > 0)
         {
             int radius = DarkUi.Scale(2, DeviceDpi);

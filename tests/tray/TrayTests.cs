@@ -1221,11 +1221,26 @@ internal static class TrayTests
             using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
             flyout.DrawToBitmap(frame, flyout.ClientRectangle);
             Color guide = second.HasValue ? DarkUi.Muted : DarkUi.Border;
+            int background = DarkUi.Background.ToArgb(), bandColor = DarkUi.Surface.ToArgb();
             Check(x == cpuRow.Left + PlayheadX(resource) &&
                 frame.GetPixel(x, cpuRow.Top).ToArgb() == guide.ToArgb() &&
-                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() != DarkUi.Background.ToArgb()) &&
-                (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == DarkUi.Background.ToArgb()),
+                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y =>
+                {
+                    int pixel = frame.GetPixel(x, y).ToArgb();
+                    return pixel != background && pixel != bandColor;
+                }) &&
+                (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == background),
                 $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead spans Memory and CPU at {flyout.DeviceDpi} DPI");
+            foreach ((Sparkline graph, Rectangle row) in new[] { (memory, ramRow), (resource, cpuRow) })
+            {
+                Rectangle band = Plot(graph);
+                band.Offset(row.Location);
+                int gapX = band.Left + band.Width / 2;
+                Check(frame.GetPixel(gapX, band.Top - 1).ToArgb() == background &&
+                    Enumerable.Range(band.Top, band.Height).All(y => frame.GetPixel(gapX, y).ToArgb() == bandColor) &&
+                    frame.GetPixel(gapX, band.Bottom).ToArgb() == background,
+                    $"{graph.AccessibleName} shades the full plot, not its padding, even across a recording gap");
+            }
             if (!second.HasValue)
             {
                 int left = Plot(memory).Left;
