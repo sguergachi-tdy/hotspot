@@ -42,15 +42,22 @@ struct Sample {
   double cpuLimitFlags = -1;           // opaque Windows reason flags; -1 = unavailable
   double processorQueueLength = -1;    // threads ready to run, excluding those already running
   uint32_t logicalProcessors = 0;      // denominator for interpreting the system-wide queue
+  double contextSwitchesPerSec = -1;   // system-wide thread switches per second
   double performanceCoreBusyPercent = -1;  // hybrid CPUs: average use of performance cores, -1 = not hybrid/unknown
   double efficiencyCoreBusyPercent = -1;   // hybrid CPUs: average use of efficiency cores, -1 = not hybrid/unknown
   std::string powerMode;               // Windows effective power mode (powerModeName), "" = unknown
 
   double gpuPercent = -1;  // busiest GPU engine, -1 = unknown
   std::string gpuEngine;   // that engine's type, e.g. "3d"
+  double gpuMemoryUsedMb = -1;        // dedicated memory on the adapter closest to capacity
+  double gpuMemoryCapacityMb = -1;    // physical capacity of that same adapter
+  double gpuMemoryEngineBusy = -1;    // busiest engine on that adapter, not necessarily the system-wide busiest
 
   uint32_t memoryLoadPercent = 0;
   uint64_t availableMb = 0;
+  uint64_t totalMemoryMb = 0;     // zero when physical memory size is unknown
+  double nonpagedPoolMb = -1;    // kernel and driver allocations that must stay in RAM
+  double modifiedPagesMb = -1;   // changed memory waiting to be written before Windows can reuse it
   double commitPercent = 0;
   double hardFaultsPerSec = -1;  // -1 = no usable process-rate sample
   double pagesInputPerSec = -1;   // pages read to resolve hard faults, including mapped files (not only pagefile)
@@ -58,6 +65,7 @@ struct Sample {
 
   double diskLatencyMs = -1;  // worst disk average latency, -1 = unknown
   double diskQueueDepth = -1; // worst disk queue depth, -1 = unknown
+  double diskWriteLatencyMs = -1;  // system-wide average write latency
 
   double rtLatenessMs = 0;      // worst wake-up delay of a time-critical thread
   double normalLatenessMs = 0;  // worst wake-up delay of a normal-priority thread

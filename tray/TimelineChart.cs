@@ -8,7 +8,8 @@ internal sealed class TimelineChart : Control
     private readonly ServiceMessage _incident;
     private readonly List<ServiceMessage> _seconds;
     private readonly string? _error;
-    private readonly SignalMetric[] _metrics;
+    private readonly SignalMetric[] _mainMetrics;
+    private SignalMetric[] _metrics;
     private readonly int _worst;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private const int HelpDurationMs = 12000;
@@ -25,11 +26,16 @@ internal sealed class TimelineChart : Control
     private int _hover = -1;
     private bool _pinned;
 
-    /// <summary>Ten resource lanes; findings select the relevant CPU, clock or paging variant without mixed-unit overlays.</summary>
+    /// <summary>Ten main lanes; a finding can substitute a more relevant metric without mixing units.</summary>
     private static readonly SignalMetric[] AllMetrics =
     [
         SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.Cpu, SignalMetric.CpuClock, SignalMetric.Gpu, SignalMetric.DpcIsr,
         SignalMetric.Memory, SignalMetric.Paging, SignalMetric.CoreInterrupts, SignalMetric.Disk
+    ];
+    private static readonly SignalMetric[] MoreMetrics =
+    [
+        SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory, SignalMetric.KernelRam,
+        SignalMetric.ThreadSwitches, SignalMetric.PendingWrites
     ];
 
     /// <summary>Raised when evidence and the selected second must change together.</summary>
@@ -40,6 +46,9 @@ internal sealed class TimelineChart : Control
     public string? Error => _error;
     /// <summary>Every saved second in time order, as loaded once from the timeline file.</summary>
     public IReadOnlyList<ServiceMessage> Seconds => _seconds;
+    /// <summary>Older captures without any of the expanded metrics have nothing to switch to.</summary>
+    public bool HasMoreSignals => _seconds.Any(s => double.IsFinite(SignalMetric.GpuMemory.Value(s)) || s.NonpagedPoolMb >= 0 ||
+        s.ContextSwitchesPerSec >= 0 || s.ModifiedPagesMb >= 0);
 
     /// <summary>Loads once, orders actual timestamps, and highlights the finding's signal without hiding other evidence.</summary>
     public TimelineChart(ServiceMessage incident)
@@ -47,10 +56,13 @@ internal sealed class TimelineChart : Control
         _incident = incident;
         _seconds = ReadTimeline(incident.Timeline, out _error);
         SignalMetric resource = IncidentPresentation.Resource(incident);
-        _metrics = AllMetrics.Select(m =>
-            m == SignalMetric.Memory && resource == SignalMetric.Commit ||
-            m == SignalMetric.Cpu && (resource == SignalMetric.CoreCpu || resource == SignalMetric.CpuQueue || resource == SignalMetric.EfficiencyCores) ||
+        _metrics = _mainMetrics = AllMetrics.Select(m =>
+            m == SignalMetric.Memory && (resource == SignalMetric.Commit || resource == SignalMetric.KernelRam) ||
+            m == SignalMetric.Cpu && (resource == SignalMetric.CoreCpu || resource == SignalMetric.CpuQueue ||
+                resource == SignalMetric.EfficiencyCores || resource == SignalMetric.ThreadSwitches) ||
             m == SignalMetric.CpuClock && resource == SignalMetric.CpuLimit ||
+            m == SignalMetric.Gpu && resource == SignalMetric.GpuMemory ||
+            m == SignalMetric.Disk && resource == SignalMetric.PendingWrites ||
             m == SignalMetric.Paging && resource == SignalMetric.PageTraffic ? resource : m).ToArray();
         _worst = Enumerable.Range(0, _seconds.Count)
             .Where(i => _seconds[i].Time >= incident.Start && _seconds[i].Time <= incident.End)
@@ -89,6 +101,17 @@ internal sealed class TimelineChart : Control
         };
         _ageTimer.Tick += (_, _) => RefreshAge();
         _ageTimer.Start();
+    }
+
+    /// <summary>Switches graph sets without losing the inspected second or pinned selection.</summary>
+    public bool ToggleSignalGroup()
+    {
+        _metrics = _metrics == MoreMetrics ? _mainMetrics : MoreMetrics;
+        _tip.Hide(this);
+        _helpRow = -1;
+        UpdateAccessibleDescription();
+        Invalidate();
+        return _metrics == MoreMetrics;
     }
 
     /// <summary>Measures the same bounds for the popup and its mixed-weight text.</summary>
@@ -289,15 +312,21 @@ internal sealed class TimelineChart : Control
         if (_hover == index && _pinned == pinned) return;
         _hover = index;
         _pinned = pinned;
+        UpdateAccessibleDescription();
+        SelectionChanged?.Invoke();
+        Invalidate();
+        Update();
+    }
+
+    /// <summary>Describes the visible graph set and the current inspection to assistive technology.</summary>
+    private void UpdateAccessibleDescription()
+    {
         AccessibleDescription = SelectedSample is { } sample
             ? $"{IncidentPresentation.When(sample.Time)}. {IncidentPresentation.Evidence(sample)}. " +
               string.Join(". ", _metrics.Select(m => $"{m.Label}: {(double.IsFinite(m.Value(sample)) ? m.Format(m.Value(sample)) : "not measured")}"))
             : "Independent saved peaks, including lead-in. Each row has its own labeled scale. Gaps are not measured.";
         AccessibleDescription += " " + MetricHelp();
         AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
-        SelectionChanged?.Invoke();
-        Invalidate();
-        Update();
     }
 
     /// <summary>Releases the chart's metadata typeface.</summary>

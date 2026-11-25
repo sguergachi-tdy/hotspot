@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Hotspot.Tray;
 
 /// <summary>Short answers grounded in collector findings, never inferred from top usage alone.</summary>
@@ -25,18 +27,24 @@ internal static class IncidentPresentation
         "gpu" => "GPU load", "power" => "Slow CPU clock",
         "cpu-limit" => "CPU restricted", "cpu-core" => "Busy CPU core", "cpu-queue" => "CPU work waiting", "paging" => "Paging pressure",
         "power-mode" => "Power saving mode", "core-type" => "Efficiency cores busy",
+        "gpu-memory" => "GPU memory near full", "kernel-ram" => "Kernel RAM pressure",
+        "thread-switches" => "Frequent thread switches", "pending-writes" => "Memory waiting on disk",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
         "latency" => "Wake delay", "stall" => "Unidentified stall", _ => null
     };
 
-    /// <summary>The other measured reasons behind the same lag, so a power or core-type clue is not hidden behind the top cause.</summary>
+    /// <summary>Only a known cause, not a bare symptom, is displayed as suspected.</summary>
+    public static bool IsSuspected(ServiceMessage message) =>
+        Cause(message) is { Category: not ("latency" or "stall") } cause && Mechanism(cause.Category) is not null;
+
+    /// <summary>Other measured clues for the same lag, without repeating the headline.</summary>
     public static string Clues(ServiceMessage message)
     {
-        FindingRow? cause = Cause(message);
+        string? headline = Mechanism(Cause(message)?.Category);
         IEnumerable<string> others = message.Findings
-            .Where(f => f != cause && f.Category is not ("latency" or "stall"))
+            .Where(f => f.Category is not ("latency" or "stall"))
             .Select(f => Mechanism(f.Category)).OfType<string>()
-            .Where(name => name != Mechanism(cause?.Category)).Distinct();
+            .Where(name => name != headline).Distinct();
         string list = string.Join(", ", others);
         return list.Length == 0 ? "" : $"Also: {list}";
     }
@@ -58,6 +66,10 @@ internal static class IncidentPresentation
         "paging" => "Reduce memory use; check storage activity.",
         "power-mode" => "Set Windows power mode to Best performance.",
         "core-type" => "Bring the slow app to the front; check power mode.",
+        "gpu-memory" => "Close a GPU-heavy app or lower texture quality.",
+        "kernel-ram" => "Check drivers if this RAM use keeps growing.",
+        "thread-switches" => "Pause CPU-heavy background work.",
+        "pending-writes" => "Pause large writes; check storage.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -119,9 +131,27 @@ internal static class IncidentPresentation
         "paging" => SignalMetric.PageTraffic,
         "power-mode" => SignalMetric.CpuClock,
         "core-type" => SignalMetric.EfficiencyCores,
+        "gpu-memory" => SignalMetric.GpuMemory,
+        "kernel-ram" => SignalMetric.KernelRam,
+        "thread-switches" => SignalMetric.ThreadSwitches,
+        "pending-writes" => SignalMetric.PendingWrites,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
         _ => SignalMetric.Cpu
     };
+
+    /// <summary>Recorded resource clues with their supporting measurements, without turning missing data into zero.</summary>
+    public static string ResourceReadings(ServiceMessage sample)
+    {
+        static string Read(double value, string unit) =>
+            value >= 0 ? value.ToString("0", CultureInfo.InvariantCulture) + unit : "not measured";
+        string gpuMemory = sample.GpuMemoryUsedMb >= 0 && sample.GpuMemoryCapacityMb > 0
+            ? $"{Read(sample.GpuMemoryUsedMb, "")} of {Read(sample.GpuMemoryCapacityMb, " MB")}"
+            : "not measured";
+        string ram = sample.TotalMemoryMb > 0 ? $" / {Read(sample.TotalMemoryMb, " MB total")}" : "";
+        return $"GPU memory {gpuMemory} (same GPU engine busy: {Read(sample.GpuMemoryEngineBusy, "%")}); " +
+            $"kernel RAM {Read(sample.NonpagedPoolMb, " MB")}{ram}; thread switches {Read(sample.ContextSwitchesPerSec, "/s")}; " +
+            $"pending writes {Read(sample.ModifiedPagesMb, " MB")} (average write delay: {Read(sample.DiskWriteLatencyMs, " ms")})";
+    }
 }
 
 /// <summary>A labeled signal with a stable minimum scale; unavailable values are NaN, never zero.</summary>
@@ -170,6 +200,21 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%",
         "Use of the busiest part of the GPU, such as the part that draws graphics or plays video.",
         "Graphics may stutter.");
+    public static readonly SignalMetric GpuMemory = new("GPU memory",
+        s => s.GpuMemoryUsedMb < 0 || s.GpuMemoryCapacityMb <= 0 ? double.NaN : 100 * s.GpuMemoryUsedMb / s.GpuMemoryCapacityMb,
+        100, v => $"{v:0}%",
+        "How full the GPU's own memory is, shown for the GPU closest to full.",
+        "Graphics may stutter when a busy GPU runs short of its own memory.");
+    public static readonly SignalMetric KernelRam = new("Kernel RAM", s => s.NonpagedPoolMb < 0 ? double.NaN : s.NonpagedPoolMb,
+        512, v => $"{v:0} MB", "RAM held by Windows and drivers that cannot be moved to disk.",
+        "Apps may run short of RAM if Windows and drivers hold too much.");
+    public static readonly SignalMetric ThreadSwitches = new("Thread switches",
+        s => s.ContextSwitchesPerSec < 0 ? double.NaN : s.ContextSwitchesPerSec, 10000, v => $"{v:0}/s",
+        "How often the CPU switches from one thread to another, across all cores.",
+        "Apps may wait longer for CPU time if many threads are already waiting.");
+    public static readonly SignalMetric PendingWrites = new("Pending writes", s => s.ModifiedPagesMb < 0 ? double.NaN : s.ModifiedPagesMb,
+        256, v => $"{v:0} MB", "Changed data in RAM that Windows must save to disk before reusing that memory.",
+        "Slow writes may hold up apps or delay freeing RAM.");
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%",
         "Share of CPU time spent responding to devices and doing follow-up work for drivers.",
         "Driver work can delay apps; a low average can hide heavy driver work on one CPU core.");
@@ -248,8 +293,7 @@ internal sealed class DiagnosisView : UserControl
     private void Render()
     {
         ServiceMessage? message = _message;
-        bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "gpu" or "power" or "driver" or "interrupts"
-            or "cpu-limit" or "cpu-core" or "cpu-queue" or "paging" or "power-mode" or "core-type";
+        bool suspected = message is not null && IncidentPresentation.IsSuspected(message);
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");

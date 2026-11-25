@@ -14,6 +14,7 @@ internal sealed class TimelineForm : DarkWindow
     private const string InvestigateText = "&Investigate", StopText = "&Stop";
     private readonly Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>> _investigate;
     private readonly Button _investigateButton;
+    private readonly Button _signalsButton;
     private readonly Panel _answerPanel = new() { Dock = DockStyle.Bottom, Visible = false, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private readonly Label _answerHeading = new DarkLabel { Dock = DockStyle.Top, ForeColor = DarkUi.Accent, Text = $"copilot / {CopilotInvestigator.DisplayName}" };
     private readonly TextBox _answer = new()
@@ -66,6 +67,9 @@ internal sealed class TimelineForm : DarkWindow
         _investigateButton = DarkUi.Action(InvestigateText, Investigate);
         _investigateButton.AccessibleDescription = $"Asks {CopilotInvestigator.DisplayName} to explain this incident from its saved measurements";
         actions.Controls.Add(_investigateButton);
+        _signalsButton = DarkUi.Action("&More signals", ToggleSignals);
+        _signalsButton.Visible = _chart.HasMoreSignals;
+        actions.Controls.Add(_signalsButton);
         _answer.Font = Font;
         _answer.HandleCreated += (_, _) =>
         {
@@ -87,6 +91,9 @@ internal sealed class TimelineForm : DarkWindow
         if (_chart.Error is not null) _status.Text = "Summary retained / open Files for saved captures";
         ResumeLayout(performLayout: true);
     }
+
+    /// <summary>Toggles the expanded resource graphs in the current report.</summary>
+    private void ToggleSignals() => _signalsButton.Text = _chart.ToggleSignalGroup() ? "&Main signals" : "&More signals";
 
     /// <summary>The diagnosis follows the selected second instead of pairing a current actor with unrelated peaks.</summary>
     private void UpdateEvidence()
@@ -288,7 +295,8 @@ internal sealed class TimelineForm : DarkWindow
                 $"written {(current.PagesOutput < 0 ? "not measured" : $"{current.PagesOutput:0}/s")}; thermal cause unconfirmed" +
                 $"\r\nPerformance cores {(current.PerformanceCoreBusy < 0 ? "not measured" : $"{current.PerformanceCoreBusy:0}%")}; " +
                 $"efficiency cores {(current.EfficiencyCoreBusy < 0 ? "not measured" : $"{current.EfficiencyCoreBusy:0}%")}; " +
-                $"power mode {(current.PowerMode.Length > 0 ? current.PowerMode : "unknown")}";
+                $"power mode {(current.PowerMode.Length > 0 ? current.PowerMode : "unknown")}\r\n" +
+                IncidentPresentation.ResourceReadings(current);
         try
         {
             Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +

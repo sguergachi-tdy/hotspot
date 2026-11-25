@@ -76,6 +76,8 @@ internal sealed class ServiceMessage
     /// <summary>Instantaneous count of ready threads waiting, excluding running threads.</summary>
     public double ProcessorQueue { get; init; } = -1;
     public int LogicalProcessors { get; init; }
+    /// <summary>System-wide switches from one running thread to another per second.</summary>
+    public double ContextSwitchesPerSec { get; init; } = -1;
     /// <summary>Hybrid CPUs only: average use of performance cores; -1 when not hybrid or not measured.</summary>
     public double PerformanceCoreBusy { get; init; } = -1;
     /// <summary>Hybrid CPUs only: average use of efficiency cores; -1 when not hybrid or not measured.</summary>
@@ -85,8 +87,18 @@ internal sealed class ServiceMessage
     /// <summary>Busiest GPU engine's load; -1 when not measured, including older timelines.</summary>
     public double Gpu { get; init; } = -1;
     public string GpuEngine { get; init; } = "";
+    /// <summary>Dedicated memory use, physical capacity and engine use of the GPU closest to capacity.</summary>
+    public double GpuMemoryUsedMb { get; init; } = -1;
+    public double GpuMemoryCapacityMb { get; init; } = -1;
+    public double GpuMemoryEngineBusy { get; init; } = -1;
     public double MemoryLoad { get; init; }
     public double AvailableMb { get; init; }
+    /// <summary>Total physical RAM, or zero when not measured.</summary>
+    public double TotalMemoryMb { get; init; }
+    /// <summary>RAM held by Windows and drivers that cannot be moved to disk.</summary>
+    public double NonpagedPoolMb { get; init; } = -1;
+    /// <summary>Changed memory Windows must write to disk before reusing it.</summary>
+    public double ModifiedPagesMb { get; init; } = -1;
     public double Commit { get; init; }
     public double HardFaults { get; init; } = -1;
     /// <summary>Pages read to resolve hard faults, including mapped-file reads, not only pagefile.</summary>
@@ -94,6 +106,8 @@ internal sealed class ServiceMessage
     /// <summary>Pages written to free physical memory, or -1 when unavailable.</summary>
     public double PagesOutput { get; init; } = -1;
     public double DiskLatencyMs { get; init; }
+    /// <summary>System-wide average completion time of disk writes, or -1 when unavailable.</summary>
+    public double DiskWriteLatencyMs { get; init; } = -1;
     public double DiskQueue { get; init; }
     public double RtLateMs { get; init; }
     public double NormalLateMs { get; init; }

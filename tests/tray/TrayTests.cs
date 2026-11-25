@@ -97,6 +97,16 @@ internal static class TrayTests
         var hybrid = ServiceConnection.Parse("""{"type":"sample","performanceCoreBusy":20,"efficiencyCoreBusy":95,"powerMode":"best-efficiency"}""")!;
         Check(SignalMetric.EfficiencyCores.Value(hybrid) == 95 && hybrid.PerformanceCoreBusy == 20 && hybrid.PowerMode == "best-efficiency",
             "core-type use and power mode round-trip through the tray protocol");
+        SignalMetric[] pressureMetrics = [SignalMetric.GpuMemory, SignalMetric.KernelRam, SignalMetric.ThreadSwitches, SignalMetric.PendingWrites];
+        Check(oldSample is not null && pressureMetrics.All(m => double.IsNaN(m.Value(oldSample))),
+            "older samples do not plot a healthy zero for new resource counters");
+        var pressure = ServiceConnection.Parse("""
+            {"type":"sample","gpuMemoryUsedMb":3600,"gpuMemoryCapacityMb":4000,"gpuMemoryEngineBusy":28,
+             "nonpagedPoolMb":1600,"modifiedPagesMb":800,"contextSwitchesPerSec":40000,"totalMemoryMb":16000,"diskWriteLatencyMs":25}
+            """)!;
+        Check(pressureMetrics.Select(m => m.Value(pressure)).SequenceEqual([90, 1600, 40000, 800]) &&
+            pressure.GpuMemoryEngineBusy == 28 && pressure.TotalMemoryMb == 16000 && pressure.DiskWriteLatencyMs == 25,
+            "saved values retain per-adapter GPU capacity and the corroborating RAM and write readings");
         var clues = new ServiceMessage { Findings = [
             new FindingRow { Category = "cpu", Culprit = "app.exe" },
             new FindingRow { Category = "power-mode", Culprit = "Power mode" },
@@ -442,6 +452,21 @@ internal static class TrayTests
             diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Max(l => l.Bottom) <= diagnosisView.Height - diagnosisView.Padding.Bottom,
             "diagnosis stacks its non-empty lines at the top of its reserved block, ending at least one section gap above the graphs");
         SaveScreenshot(flyout, screenshots, "live-status.png");
+        var graphicsDelay = new ServiceMessage
+        {
+            Type = "sample", Time = start + 1000, Health = "warn", NormalLateMs = 45, GpuMemoryUsedMb = 3680, GpuMemoryCapacityMb = 4000,
+            Findings = [new FindingRow { Category = "gpu-memory", Culprit = "Graphics memory",
+                Detail = "3680 of 4000 MB used; an engine on that GPU is 28% busy", Severity = "warn" }]
+        };
+        flyout.RecordSample(graphicsDelay);
+        flyout.UpdateContent(true, graphicsDelay, [incident], []);
+        Check(diagnosisView.AccessibleDescription!.Contains("GPU memory near full / suspected") &&
+            diagnosisView.AccessibleDescription.Contains("3680 of 4000 MB used") &&
+            ((Sparkline)Get(flyout, "_resource")!).AccessibleDescription!.Contains("GPU memory: 92%"),
+            "Live shows the suspected GPU memory bottleneck and its measured value");
+        SaveScreenshot(flyout, screenshots, "live-gpu-memory-clue.png");
+        flyout.RecordSample(new ServiceMessage { Time = start + 2000, Cpu = first.Cpu, NormalLateMs = first.NormalLateMs });
+        flyout.UpdateContent(true, first, [incident], []);
         var pin = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Keep on top");
         var closeAction = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Close");
         Check(pin.Text == DarkUi.PinIcon && pin.Top == closeAction.Top && pin.Size == closeAction.Size &&
@@ -559,6 +584,10 @@ internal static class TrayTests
                 DiskLatencyMs = i is >= 18 and <= 21 ? -1 : 2 + i % 4, Dpc = 0.4, Isr = 0.1, MaxCoreInterrupt = 3 + i % 5,
                 MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
                 ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500,
+                GpuMemoryUsedMb = i < 30 ? 512 + i * 5 : 3700 + i % 10, GpuMemoryCapacityMb = 4096,
+                GpuMemoryEngineBusy = i < 30 ? 4 : 45, TotalMemoryMb = 16000, NonpagedPoolMb = 1650 + i,
+                ContextSwitchesPerSec = i < 30 ? 6000 + i * 700 : 40000 + i * 200,
+                ModifiedPagesMb = i < 30 ? 200 : 900 + i, DiskWriteLatencyMs = i < 30 ? 4 : 29,
                 Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
         using var viewer = new TimelineForm(incident);
@@ -671,11 +700,30 @@ internal static class TrayTests
         CheckCopiedReport(viewer, "Busiest CPU core (logical) 99%", "copied seconds identify the busiest logical CPU core");
         CheckCopiedReport(viewer, "24 ready threads", "copied seconds include the instantaneous CPU queue");
         CheckCopiedReport(viewer, "pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
+        CheckCopiedReport(viewer, "GPU memory 512 of 4096 MB (same GPU engine busy: 4%); kernel RAM 1650 MB / 16000 MB total; " +
+            "thread switches 6000/s; pending writes 200 MB (average write delay: 4 ms)", "copied seconds include all four added readings");
+        var signalsButton = (Button)Get(viewer, "_signalsButton")!;
+        ServiceMessage? inspected = reportChart.SelectedSample;
+        signalsButton.PerformClick();
+        Application.DoEvents();
+        var expandedMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
+        Check(signalsButton.Text == "&Main signals" && ReferenceEquals(inspected, reportChart.SelectedSample) &&
+            expandedMetrics.SequenceEqual([SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory,
+                SignalMetric.KernelRam, SignalMetric.ThreadSwitches, SignalMetric.PendingWrites]),
+            "More signals shows all four measurements against wake delay without changing the inspected second");
+        CheckNoClippedText(viewer, "More signals at minimum size");
+        SaveScreenshot(viewer, screenshots, "incident-more-signals-small.png");
+        signalsButton.PerformClick();
+        Check(signalsButton.Text == "&More signals" && ReferenceEquals(inspected, reportChart.SelectedSample) &&
+            ((SignalMetric[])Get(reportChart, "_metrics")!).SequenceEqual(reportMetrics),
+            "Main signals restores the original graphs and keeps the selected time");
         viewer.Close();
         foreach (var (category, metric) in new[] {
             ("cpu-limit", SignalMetric.CpuLimit), ("cpu-core", SignalMetric.CoreCpu),
             ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic),
-            ("power-mode", SignalMetric.CpuClock), ("core-type", SignalMetric.EfficiencyCores) })
+            ("power-mode", SignalMetric.CpuClock), ("core-type", SignalMetric.EfficiencyCores),
+            ("gpu-memory", SignalMetric.GpuMemory), ("kernel-ram", SignalMetric.KernelRam),
+            ("thread-switches", SignalMetric.ThreadSwitches), ("pending-writes", SignalMetric.PendingWrites) })
         {
             var extra = new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End,
                 Timeline = timeline, Findings = [new FindingRow { Category = category, Culprit = "system", Detail = "measured pressure" }] };

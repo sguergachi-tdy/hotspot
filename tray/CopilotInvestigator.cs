@@ -46,6 +46,7 @@ internal static class CopilotInvestigator
         - cpu limit = Windows' guaranteed performance as % of nominal, not actual speed. Below 100 indicates a policy/platform restriction that may involve power budget or cooling, NOT proof of thermal throttling. limit flags are raw opaque Windows values: do not decode them or invent a thermal cause. CPU temperature is not measured.
         - busiest cpu = busiest logical CPU; near 100 with lower total CPU suggests local saturation, not which process caused it. cpu queue = instantaneous ready threads waiting, excluding running threads; compare with logical CPUs. One queue spike does not prove sustained contention.
         - pages in/out = pages read to resolve hard faults / written to free physical RAM per second. Reads include mapped files and executables, not only pagefile. Correlate with low RAM, high commit, disk latency and wakes before blaming memory pressure; page counts are not fault counts.
+        - For GPU memory, compare dedicated use with capacity and engine activity on the same GPU. Thread switches are system-wide; high rates alone are normal. Kernel RAM is nonpageable Windows and driver memory, not proof of a leak. Pending writes are changed RAM awaiting storage; check write delay before blaming storage.
         - High wake with low cpu, normal dpc/isr, calm disk, moderate gpu and a normal clock means the cause is outside what Hotspot measures: an untraced driver, firmware (SMI), CPU idle-state exits, or a storage or file-system stall (antivirus/EDR filter drivers, Group Policy, a slow disk). Rank these by the evidence instead of saying nothing was found.
         - Disk latency counts only completed I/O, so an I/O that hangs for seconds may not show at all.
         - A GAP line means Hotspot itself could not sample or save for that long. That usually means a system-wide storage or file-system stall, a near-total freeze, or sleep. Treat it as strong evidence.
@@ -153,7 +154,7 @@ internal static class CopilotInvestigator
             $"cpu queue {s.ProcessorQueue:0}/{s.LogicalProcessors} logical CPUs pages in/out {s.PagesInput:0}/{s.PagesOutput:0}/s " +
             $"p-cores/e-cores {s.PerformanceCoreBusy:0}/{s.EfficiencyCoreBusy:0}% power mode {(s.PowerMode.Length > 0 ? s.PowerMode : "unknown")} " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
-            $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
+            $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0} | {IncidentPresentation.ResourceReadings(s)}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");
         Append(line, "gpu", s.TopGpu, p => $"{p.Gpu:0.0}%");
         Append(line, "faults", s.TopHardFaults, p => $"{p.HardFaults:0}/s");

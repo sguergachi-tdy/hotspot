@@ -22,6 +22,7 @@ constexpr double kMaxMagnitude = 99;
 constexpr double kUnexplainedStallMagnitude = 1;
 // A power-saving mode ranks with a moderately slow clock: a likely reason, below strong measured pressure.
 constexpr double kPowerModeMagnitude = 25;
+constexpr double kResourceClueMagnitude = 20;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
 
 // Fixed slot widths for numbers inside evidence text. The UI font is monospaced, so a space is one digit wide:
@@ -186,6 +187,38 @@ void checkPower(const Sample& s, std::vector<Finding>& out) {
   }
 }
 
+/// Adds low-ranked explanations only when the matching pressure and measured lag agree.
+void checkResourceClues(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s)) return;
+  if (s.gpuMemoryUsedMb >= 0 && s.gpuMemoryCapacityMb > 0 &&
+      100 * s.gpuMemoryUsedMb / s.gpuMemoryCapacityMb >= limits::kGpuMemoryWarnPercent &&
+      s.gpuMemoryEngineBusy >= limits::kGpuMemoryEngineActivePercent) {
+    add(out, Health::Warn, "gpu-memory", "Graphics memory",
+        std::format("{:.0f} of {:.0f} MB used; an engine on that GPU is {:.0f}% busy",
+                    s.gpuMemoryUsedMb, s.gpuMemoryCapacityMb, s.gpuMemoryEngineBusy), kResourceClueMagnitude);
+  }
+  if (s.normalLatenessMs >= limits::kNormalLateWarnMs && s.logicalProcessors > 0 &&
+      s.processorQueueLength > s.logicalProcessors * limits::kQueuePerCpuWarn &&
+      s.contextSwitchesPerSec >= s.logicalProcessors * limits::kContextSwitchesPerCpuWarn) {
+    add(out, Health::Warn, "thread-switches", "CPU thread switching",
+        std::format("{:.0f} switches/s across {} logical CPUs; {:.0f} threads ready but waiting",
+                    s.contextSwitchesPerSec, s.logicalProcessors, s.processorQueueLength), kResourceClueMagnitude);
+  }
+  if (s.totalMemoryMb == 0) return;
+  if (s.memoryLoadPercent >= limits::kMemoryWarnPercent &&
+      s.nonpagedPoolMb >= std::max(limits::kNonpagedPoolWarnMb, s.totalMemoryMb * limits::kNonpagedPoolWarnShare)) {
+    add(out, Health::Warn, "kernel-ram", "Windows and drivers",
+        std::format("{:.0f} MB cannot be moved out of RAM; RAM is {}% used",
+                    s.nonpagedPoolMb, s.memoryLoadPercent), kResourceClueMagnitude);
+  }
+  if (s.diskWriteLatencyMs >= limits::kDiskLatencyWarnMs &&
+      s.modifiedPagesMb >= std::max(limits::kModifiedPagesWarnMb, s.totalMemoryMb * limits::kModifiedPagesWarnShare)) {
+    add(out, Health::Warn, "pending-writes", "Slow disk writes",
+        std::format("{:.0f} MB waiting to be written; disk writes average {:.0f} ms",
+                    s.modifiedPagesMb, s.diskWriteLatencyMs), kResourceClueMagnitude);
+  }
+}
+
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
   // Zero magnitude so measured causes of equal severity rank above the symptom.
   add(out, grade(s.rtLatenessMs, limits::kRtLateWarnMs, limits::kRtLateStallMs), "latency", "system",
@@ -206,6 +239,7 @@ Assessment assess(const Sample& sample) {
   checkClock(sample, a.findings);
   checkContention(sample, a.findings);
   checkPower(sample, a.findings);
+  checkResourceClues(sample, a.findings);
   checkLatency(sample, a.findings);
 
   a.stall = sample.rtLatenessMs >= limits::kRtLateStallMs || sample.normalLatenessMs >= limits::kNormalLateStallMs;

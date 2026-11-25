@@ -347,8 +347,17 @@ void testGpuCounters() {
   CHECK(gpu.topProcesses.size() == 2);
   CHECK((gpu.topProcesses[0] == std::pair<uint32_t, double>(11, 80)));
   CHECK((gpu.topProcesses[1] == std::pair<uint32_t, double>(10, 70)));
-  const GpuSummary idle = summarizeGpu({{10, L"luid_a_eng_0", L"3D", 0}}, 5);
-  CHECK(idle.busiestPercent == 0 && idle.busiestType.empty() && idle.topProcesses.empty());
+  const GpuSummary idle = summarizeGpu({{10, L"luid_a_eng_0", L"3D", 0}}, 5, L"luid_a");
+  CHECK(idle.busiestPercent == 0 && idle.busiestType.empty() && idle.topProcesses.empty() && idle.memoryAdapterBusy == 0);
+
+  const std::vector<GpuEngineUse> multipleAdapters = {
+      {10, L"luid_a_eng_0", L"3D", 95},
+      {20, L"luid_B_eng_0", L"3D", 18}, {21, L"luid_B_eng_0", L"3D", 12},
+      {20, L"luid_B_eng_1", L"Copy", 10},
+  };
+  const GpuSummary memory = summarizeGpu(multipleAdapters, 2, L"luid_b");
+  CHECK(memory.busiestPercent == 95 && memory.memoryAdapterBusy == 30);
+  CHECK(summarizeGpu(multipleAdapters, 2, L"luid_c").memoryAdapterBusy == -1);
 }
 
 void testGpuAndClockFindings() {
@@ -473,6 +482,61 @@ void testPowerClues() {
   CHECK(!find(s, "core-type"));  // Not a hybrid CPU.
 }
 
+/// A large reading alone is not a bottleneck; each clue needs its own corroborating measurement.
+void testResourceClues() {
+  const auto find = [](const Sample& s, const char* category) -> std::optional<Finding> {
+    const Assessment a = assess(s);
+    const auto f = std::find_if(a.findings.begin(), a.findings.end(), [&](const Finding& x) { return x.category == category; });
+    return f == a.findings.end() ? std::nullopt : std::optional<Finding>(*f);
+  };
+  Sample s;
+  s.gpuMemoryUsedMb = 3600;
+  s.gpuMemoryCapacityMb = 4000;
+  s.gpuMemoryEngineBusy = 28;
+  s.cpuPercent = 80;
+  s.logicalProcessors = 8;
+  s.processorQueueLength = 12;
+  s.contextSwitchesPerSec = 40000;
+  s.totalMemoryMb = 16000;
+  s.memoryLoadPercent = 91;
+  s.nonpagedPoolMb = 1600;
+  s.modifiedPagesMb = 800;
+  s.diskWriteLatencyMs = 25;
+  const char* categories[] = {"gpu-memory", "thread-switches", "kernel-ram", "pending-writes"};
+  for (const char* category : categories) CHECK(!find(s, category));
+
+  s.normalLatenessMs = 45;
+  for (const char* category : categories) {
+    const auto clue = find(s, category);
+    CHECK(clue && clue->severity == Health::Warn && clue->pid == 0);
+  }
+  const std::string json = sampleToJson(s, assess(s), {});
+  CHECK(json.find("\"gpuMemoryUsedMb\":3600.00") != std::string::npos &&
+        json.find("\"gpuMemoryCapacityMb\":4000.00") != std::string::npos &&
+        json.find("\"gpuMemoryEngineBusy\":28.00") != std::string::npos);
+  CHECK(json.find("\"contextSwitchesPerSec\":40000.00") != std::string::npos &&
+        json.find("\"nonpagedPoolMb\":1600.00") != std::string::npos &&
+        json.find("\"modifiedPagesMb\":800.00") != std::string::npos &&
+        json.find("\"diskWriteLatencyMs\":25.00") != std::string::npos &&
+        json.find("\"totalMemoryMb\":16000") != std::string::npos);
+
+  s.gpuMemoryEngineBusy = -1;
+  s.gpuPercent = 99;  // A different GPU's busy engine does not explain the memory reading.
+  s.processorQueueLength = 8;
+  s.memoryLoadPercent = 75;
+  s.diskWriteLatencyMs = 24;
+  for (const char* category : categories) CHECK(!find(s, category));
+
+  s.gpuMemoryEngineBusy = 99;
+  s.gpuMemoryCapacityMb = -1;
+  s.memoryLoadPercent = 91;
+  s.diskWriteLatencyMs = 25;
+  s.totalMemoryMb = 64000;  // The same byte counts are small on a larger machine.
+  s.logicalProcessors = 16;  // The same switch rate is modest across more logical CPUs.
+  s.processorQueueLength = 17;
+  for (const char* category : categories) CHECK(!find(s, category));
+}
+
 }  // namespace
 
 int main() {
@@ -490,6 +554,7 @@ int main() {
   testGpuAndClockFindings();
   testContentionFindings();
   testPowerClues();
+  testResourceClues();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

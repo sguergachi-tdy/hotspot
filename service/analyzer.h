@@ -49,6 +49,14 @@ constexpr double kPagingTrafficWarnPerSec = 1000;
 // Hybrid CPUs: work held on efficiency cores while performance cores sit mostly idle.
 constexpr double kEfficiencyCoresBusyWarnPercent = 90;
 constexpr double kPerformanceCoresIdlePercent = 50;
+// Supporting clues pair resource pressure with activity; none is a hardware fault or leak detector.
+constexpr double kGpuMemoryWarnPercent = 90;
+constexpr double kGpuMemoryEngineActivePercent = 25;
+constexpr double kContextSwitchesPerCpuWarn = 5000;
+constexpr double kNonpagedPoolWarnShare = 0.10;
+constexpr double kNonpagedPoolWarnMb = 512;
+constexpr double kModifiedPagesWarnShare = 0.05;
+constexpr double kModifiedPagesWarnMb = 256;
 constexpr size_t kMaxFindings = 6;
 // An incident ends after this many consecutive healthy seconds...
 constexpr int kIncidentQuietSeconds = 3;

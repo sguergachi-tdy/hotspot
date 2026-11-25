@@ -362,6 +362,7 @@ void SystemSampler::collectMemory(Sample& sample) {
   if (!GlobalMemoryStatusEx(&memory)) return;
   sample.memoryLoadPercent = memory.dwMemoryLoad;
   sample.availableMb = memory.ullAvailPhys / kBytesPerMb;
+  sample.totalMemoryMb = memory.ullTotalPhys / kBytesPerMb;
   sample.commitPercent = percentOf(static_cast<double>(memory.ullTotalPageFile - memory.ullAvailPageFile),
                                    static_cast<double>(memory.ullTotalPageFile));
 }

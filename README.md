@@ -14,11 +14,15 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Driver DPC/ISR time | Private ETW kernel session (needs SYSTEM) | The specific `.sys` driver |
 | Per-process CPU, hard faults, I/O, private memory | `NtQuerySystemInformation` (each snapshot used for one second only; a late query shows "not measured" rather than repeating old numbers) | The specific process |
 | GPU engine load, per process | PDH `\GPU Engine(*)\Utilization Percentage` (no admin) | A GPU-heavy app or the display driver |
+| GPU memory | PDH `\GPU Adapter Memory(*)\Dedicated Usage`, matched to the same adapter's DXGI capacity (no admin) | A busy GPU running out of its own memory; not available on shared-memory-only GPUs |
 | CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Reduced speed; not proof of thermal throttling |
 | CPU performance limit | PDH `% Performance Limit` and raw `Performance Limit Flags` (no admin) | Windows policy or platform restrictions; not proof of overheating |
 | Busiest CPU core (logical) | Existing per-processor CPU time deltas (no extra OS query) | A busy logical core hidden by low total CPU use |
 | CPU queue | PDH `\System\Processor Queue Length`, alongside logical CPU count (no admin) | Ready threads waiting for CPU time; an instantaneous snapshot, not an interval average |
+| Thread switches | PDH `\System\Context Switches/sec` (no admin) | CPU scheduling pressure when many threads are also waiting |
 | Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
+| Kernel RAM | PDH `\Memory\Pool Nonpaged Bytes` (no admin) | RAM that Windows and drivers cannot give back by paging; high use is not proof of a leak |
+| Pending writes | PDH `\Memory\Modified Page List Bytes` with `\PhysicalDisk(_Total)\Avg. Disk sec/Write` (no admin) | Data waiting in RAM while disk writes take longer |
 | Power mode | `PowerRegisterForEffectivePowerModeNotifications` (Windows 10 1809+, no admin) | Energy saver or Best power efficiency slowing the CPU; a clue only while lag is measured |
 | Performance / efficiency core use | `GetSystemCpuSetInformation` core classes plus per-core CPU time (hybrid CPUs only, no admin) | Busy efficiency cores while performance cores sit idle; a clue, not per-app core placement |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
@@ -105,6 +109,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   Hover a graph's info icon or label to see what it measures and what a high reading (**If High:**) can mean.
+  **More signals** shows GPU memory, kernel RAM, thread switches, and pending writes alongside wake delay.
+  **Main signals** returns to the original graphs without moving the selected second.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 * **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, high reasoning) to explain the
   incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
@@ -129,6 +135,17 @@ Additional CPU-limit, busiest-core, ready-queue and paging-traffic findings requ
 paging traffic also requires high RAM use or commit. They name the system mechanism, not an unrelated top process.
 The ten graph lanes stay compact: a leading CPU-limit finding uses the clock lane, busiest-core or queue
 uses the CPU lane, and paging traffic uses the paging lane, each with its own label and units.
+The four extra resource counters are sampled every second, even without lag. Live flags them only as
+supporting clues during measured wake delay:
+
+* **GPU memory:** at least 90% of dedicated capacity and an engine on that GPU at least 25% busy.
+  The chart tracks whichever dedicated GPU is closest to full; it does not measure a per-app memory budget.
+* **Thread switches:** at least 5,000 switches per second per logical CPU, more waiting threads than logical CPUs,
+  and delayed normal-priority work.
+* **Kernel RAM:** at least 512 MB and 10% of all RAM, with overall RAM at least 90% used.
+* **Pending writes:** at least 256 MB and 5% of all RAM waiting to be written, with disk writes averaging at least 25 ms.
+
+These are clues, not proof of a graphics stall, driver leak, or a specific app or drive causing lag.
 Select a second and **Copy report** for all added values; Copilot also receives them for every saved second.
 Older captures and unsupported counters show not measured, never a healthy zero.
 Hotspot does not collect CPU temperature or decode the platform-specific limit flags.
