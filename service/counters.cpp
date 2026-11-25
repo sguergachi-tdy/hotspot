@@ -99,6 +99,13 @@ GpuSummary summarizeGpu(const std::vector<GpuEngineUse>& uses, size_t top, std::
 }
 
 PerfCounters::PerfCounters() {
+  wchar_t directory[MAX_PATH]{};
+  const UINT length = GetSystemWindowsDirectoryW(directory, MAX_PATH);
+  if (length >= 3 && length < MAX_PATH && directory[1] == L':' && directory[2] == L'\\') {
+    windowsDriveRoot_.assign(directory, 3);
+  } else {
+    logger::warn("Windows drive not identified; free space and volume latency not measured");
+  }
   if (PDH_STATUS status = PdhOpenQueryW(nullptr, 0, &query_); status != ERROR_SUCCESS) {
     logger::warn("performance counters unavailable (PdhOpenQuery 0x{:08X}); optional responsiveness counters not measured", static_cast<uint32_t>(status));
     query_ = nullptr;
@@ -117,6 +124,10 @@ PerfCounters::PerfCounters() {
   addCounter(L"\\Memory\\Pool Nonpaged Bytes", nonpagedPool_);
   addCounter(L"\\Memory\\Modified Page List Bytes", modifiedPages_);
   addCounter(L"\\PhysicalDisk(_Total)\\Avg. Disk sec/Write", diskWriteLatency_);
+  if (!windowsDriveRoot_.empty()) {
+    const auto path = std::format(L"\\LogicalDisk({})\\Avg. Disk sec/Transfer", windowsDriveRoot_.substr(0, 2));
+    addCounter(path.c_str(), windowsDriveLatency_);
+  }
 }
 
 void PerfCounters::readGpuCapacities() {
@@ -160,6 +171,25 @@ void PerfCounters::readCounter(PDH_HCOUNTER counter, double& result, double scal
       validValue(value)) {
     result = value.doubleValue * scale;
   }
+}
+
+void PerfCounters::readWindowsDriveSpace(Sample& sample) {
+  if (windowsDriveRoot_.empty()) return;
+  sample.windowsDrive = toUtf8(std::wstring_view(windowsDriveRoot_).substr(0, 2));
+  ULARGE_INTEGER available{}, capacity{};
+  if (!GetDiskFreeSpaceExW(windowsDriveRoot_.c_str(), &available, &capacity, nullptr)) {
+    if (!warnedDriveSpace_) logger::warn("Windows drive free space unavailable (error {}); not measured", GetLastError());
+    warnedDriveSpace_ = true;
+    return;
+  }
+  if (capacity.QuadPart == 0) {
+    if (!warnedDriveSpace_) logger::warn("Windows drive reports zero capacity; free space not measured");
+    warnedDriveSpace_ = true;
+    return;
+  }
+  warnedDriveSpace_ = false;
+  sample.windowsDriveFreeMb = available.QuadPart * kMbPerByte;
+  sample.windowsDriveFreePercent = kMaxPercent * static_cast<double>(available.QuadPart) / static_cast<double>(capacity.QuadPart);
 }
 
 std::optional<std::span<const PDH_FMT_COUNTERVALUE_ITEM_W>> PerfCounters::readArray(PDH_HCOUNTER counter) {
@@ -206,6 +236,7 @@ PerfCounters::~PerfCounters() {
 
 std::vector<std::pair<uint32_t, double>> PerfCounters::collect(Sample& sample, size_t top) {
   sample.logicalProcessors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+  readWindowsDriveSpace(sample);
   if (!query_) return {};
   if (PDH_STATUS status = PdhCollectQueryData(query_); status != ERROR_SUCCESS) {
     if (!warnedCollect_) logger::warn("PdhCollectQueryData failed: 0x{:08X}", static_cast<uint32_t>(status));
@@ -224,6 +255,7 @@ std::vector<std::pair<uint32_t, double>> PerfCounters::collect(Sample& sample, s
   readCounter(nonpagedPool_, sample.nonpagedPoolMb, kMbPerByte);
   readCounter(modifiedPages_, sample.modifiedPagesMb, kMbPerByte);
   readCounter(diskWriteLatency_, sample.diskWriteLatencyMs, kMsPerSecond);
+  readCounter(windowsDriveLatency_, sample.windowsDriveLatencyMs, kMsPerSecond);
 
   // Rates need two collections, so the first call (and any call after a counter reset) reports nothing.
   const std::wstring_view memoryAdapter = readGpuMemory(sample);

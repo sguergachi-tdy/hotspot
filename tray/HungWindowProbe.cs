@@ -1,10 +1,9 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Hotspot.Tray;
 
 /// <summary>A window that has stopped pumping messages, and for how long.</summary>
-internal sealed record HungWindow(string Process, string Title, TimeSpan Duration);
+internal sealed record HungWindow(string Process, string Title, TimeSpan Duration, FindingRow? Target = null);
 
 /// <summary>
 /// Finds "Not Responding" top-level windows in this session. The service runs in session 0 and
@@ -51,7 +50,11 @@ internal sealed class HungWindowProbe : IDisposable
             {
                 if (!_hungSince.TryGetValue(hwnd, out DateTime since)) _hungSince[hwnd] = since = now;
                 TimeSpan duration = now - since;
-                if (duration >= ReportAfter) report.Add(new HungWindow(ProcessName(hwnd), Title(hwnd), duration));
+                if (duration < ReportAfter) continue;
+                Native.GetWindowThreadProcessId(hwnd, out uint pid);
+                FindingRow? target = ProcessKiller.IdentifyWindowOwner((int)pid);
+                if (Native.GetWindowThreadProcessId(hwnd, out uint owner) != 0 && owner == pid && Native.IsHungAppWindow(hwnd))
+                    report.Add(new HungWindow(target?.Culprit ?? "Unknown app", Title(hwnd), duration, target));
             }
             _current = report.OrderByDescending(h => h.Duration).ToList();
         }
@@ -62,21 +65,6 @@ internal sealed class HungWindowProbe : IDisposable
         finally
         {
             Volatile.Write(ref _running, 0);
-        }
-    }
-
-    /// <summary>Owning process name, or "?" if it exited or is inaccessible.</summary>
-    private static string ProcessName(IntPtr hwnd)
-    {
-        Native.GetWindowThreadProcessId(hwnd, out uint pid);
-        try
-        {
-            using var process = Process.GetProcessById((int)pid);
-            return process.ProcessName;
-        }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return "?";
         }
     }
 

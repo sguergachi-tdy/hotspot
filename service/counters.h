@@ -66,11 +66,16 @@ class PerfCounters {
   PDH_HCOUNTER nonpagedPool_ = nullptr;
   PDH_HCOUNTER modifiedPages_ = nullptr;
   PDH_HCOUNTER diskWriteLatency_ = nullptr;
+  PDH_HCOUNTER windowsDriveLatency_ = nullptr;
+  std::wstring windowsDriveRoot_;
+  bool warnedDriveSpace_ = false;
   std::vector<std::pair<std::wstring, double>> gpuMemoryCapacities_;
   /// Adds an optional counter, logging once on failure; unavailable counters keep their fields at -1.
   void addCounter(const wchar_t* path, PDH_HCOUNTER& counter);
   /// Reads a nonnegative finite value, or leaves the field unavailable on failure or counter warm-up.
   static void readCounter(PDH_HCOUNTER counter, double& value, double scale = 1);
+  /// Samples space available to the collector on the Windows volume, without a PDH dependency.
+  void readWindowsDriveSpace(Sample& sample);
   /// Reads a wildcard counter; the returned items are valid until the next array read.
   std::optional<std::span<const PDH_FMT_COUNTERVALUE_ITEM_W>> readArray(PDH_HCOUNTER counter);
   /// Caches dedicated capacities by adapter LUID; software and shared-only adapters are omitted.

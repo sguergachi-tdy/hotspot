@@ -36,6 +36,20 @@ internal static class ProcessKiller
         && finding.Pid != Environment.ProcessId
         && !IsHotspot(finding.Culprit);
 
+    /// <summary>Reads the image and creation time from the same process handle for a window's owner.</summary>
+    public static FindingRow? IdentifyWindowOwner(int pid)
+    {
+        if (pid <= MaxSystemPid) return null;
+        using SafeProcessHandle handle = Native.OpenProcess(ProcessQueryLimitedInformation, false, (uint)pid);
+        if (handle.IsInvalid || !Native.GetProcessTimes(handle, out long created, out _, out _, out _)) return null;
+        string image = ImageName(handle);
+        return image.Length == 0 ? null : new FindingRow
+        {
+            Category = "hung-window", Culprit = image, Pid = pid, Created = created,
+            Detail = "Windows reports this app is not responding."
+        };
+    }
+
     /// <summary>Whether the finding's exact process instance (PID, creation time and image) is still running; never throws.</summary>
     public static bool IsRunning(FindingRow finding)
     {

@@ -9,30 +9,39 @@ internal sealed class FlyoutForm : DarkWindow
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
-    private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
-    private readonly Sparkline _wake = new() { Dock = DockStyle.Top };
-    private readonly Sparkline _resource = new() { Dock = DockStyle.Top, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new() { Dock = DockStyle.Fill };
+    private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
+    private readonly Sparkline _memory = new() { Dock = DockStyle.Bottom, TabIndex = 4 };
+    private readonly Sparkline _resource = new() { Dock = DockStyle.Bottom, TabIndex = 5, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly Label _graphHint = new DarkLabel
+    {
+        Dock = DockStyle.Bottom, ForeColor = DarkUi.Muted, Padding = new Padding(0, DarkUi.SectionGap, 0, 0)
+    };
+    private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
-    /// <summary>Space above Last incident: twice a section gap, so the past incident reads as its own group rather than a caption of the live graphs above it.</summary>
-    private const int RecentGap = 2 * DarkUi.SectionGap;
     private readonly Label _recentHeading = new DarkLabel
     {
-        Dock = DockStyle.Top, Padding = new Padding(0, RecentGap, 0, 0),
+        TabIndex = 2,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
     private const string RecentText = "Last incident";
     /// <summary>Kills the last incident's suspect from its heading line while that exact instance is still running.</summary>
     private readonly KillCommand _recentKill = new();
+    private readonly KillCommand _hungKill = new();
     private readonly Label _status = new DarkLabel
     {
-        Dock = DockStyle.Bottom, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0),
+        TabIndex = 1, Padding = new Padding(0, 0, 0, DarkUi.SectionGap),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
+    private ServiceMessage? _liveSample;
+    private string? _liveState;
+    private HungWindow? _unresponsive;
+    private string _captureStatus = "";
+    private long? _reviewTime;
     private readonly TableLayoutPanel _navigation;
     private readonly Button _capture;
     private readonly Button _pin;
     private readonly List<ServiceMessage> _samples = [];
+    private readonly List<long> _bottlenecks = [];
     private readonly Panel _live = new() { Dock = DockStyle.Fill };
     private readonly IncidentHistoryView _history;
     private readonly TopCausesView _causes = new() { Visible = false };
@@ -92,16 +101,33 @@ internal sealed class FlyoutForm : DarkWindow
         _navigation.Controls.Add(_capture, 1, 0);
         _recentHeading.Font = _meta;
         _recentKill.Button.Font = _meta;
+        void RenderRecentHeading() => RenderCommandLine(_recentHeading, _recentKill, RecentText, DarkUi.Muted);
         _recentKill.Changed += RenderRecentHeading;
         _recentHeading.Controls.Add(_recentKill.Button);
         _recentHeading.SizeChanged += (_, _) => RenderRecentHeading();
-        VisibleChanged += (_, _) => { if (!Visible) _recentKill.Disarm(); };
+        _recentHeading.VisibleChanged += (_, _) => RenderRecentHeading();
+        _status.Font = _meta;
+        _hungKill.Button.Font = _meta;
+        _hungKill.Changed += RenderStatus;
+        _status.Controls.Add(_hungKill.Button);
+        _status.SizeChanged += (_, _) => RenderStatus();
+        _status.VisibleChanged += (_, _) => { if (_status.Visible) RenderStatus(); };
+        _graphHint.Font = _meta;
+        foreach (Sparkline graph in new[] { _memory, _resource })
+        {
+            graph.StepRequested += StepThroughSamples;
+            graph.ReviewRequested += ReviewSample;
+            graph.MouseWheel += (_, e) => ScrollGraph(graph, e);
+        }
+        VisibleChanged += (_, _) => { if (!Visible) LeaveLive(); };
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
-        _live.Controls.Add(_resource);
-        _live.Controls.Add(_wake);
-        _live.Controls.Add(_diagnosis);
         _live.Controls.Add(_status);
+        _live.Controls.Add(_diagnosis);
+        _live.Controls.Add(_graphHint);
+        _live.Controls.Add(_memory);
+        _live.Controls.Add(_resource);
+        _live.Layout += (_, _) => ArrangeLiveDetails();
         Controls.Add(_causes);
         Controls.Add(_history);
         Controls.Add(_live);
@@ -110,7 +136,7 @@ internal sealed class FlyoutForm : DarkWindow
         Deactivate += (_, _) => { if (!TopMost) Hide(); };
         ShowPage(_live);
         ResumeLayout(performLayout: true);
-        // The diagnosis block's reserved height changes only when DPI remeasures its lines.
+        // Fit using the reserved height, not the diagnosis's changing visible content.
         _diagnosis.SizeChanged += (_, _) => FitToContent();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
@@ -162,18 +188,16 @@ internal sealed class FlyoutForm : DarkWindow
         bool ready = connected && sample is not null && !stale;
         _capture.Enabled = connected && sample is not null && !capturePending;
         _capture.Text = capturePending ? "Saving..." : "&Capture now";
-        _diagnosis.ShowDiagnosis(ready ? sample : null, !connected ? "Disconnected / reconnecting" : stale ? "Measurements delayed" : sample is null ? "Loading..." : null, live: ready);
-        if (ready && hung.Count > 0)
-            _status.Text = $"Not responding: {hung[0].Process} / {hung[0].Duration.TotalSeconds:0}s";
-        else _status.Text = captureStatus;
-        if (_status.Visible != _status.Text.Length > 0) _status.Visible = _status.Text.Length > 0;
-        if (ready && sample is not null) RecordSample(sample);
-        IReadOnlyList<ServiceMessage> visible = ready ? _samples : [];
-        _wake.UpdateSignal(visible, SignalMetric.AppWake);
-        _resource.UpdateSignal(visible, sample is null ? SignalMetric.Cpu : IncidentPresentation.Resource(sample));
+        _liveSample = ready ? sample : null;
+        _liveState = !connected ? "Disconnected / reconnecting" : stale ? "Measurements delayed" : sample is null ? "Loading..." : null;
+        _unresponsive = ready ? hung.FirstOrDefault() : null;
+        _captureStatus = captureStatus;
+        if (_liveSample is not null) RecordSample(_liveSample);
+        RenderLive();
         _recent.SetItems(incidents.Take(1));
         bool hasRecent = _recent.Items.Count > 0;
-        if (_recentHeading.Visible != hasRecent) _recentHeading.Visible = hasRecent;
+        _recentHeading.Visible = hasRecent;
+        _recent.Visible = hasRecent;
         FindingRow? recentCause = hasRecent ? IncidentPresentation.Cause((ServiceMessage)_recent.Items[0]) : null;
         // A past incident's suspect may have exited or its PID been reused, so only a still-running exact instance is offered.
         _recentKill.SetTarget(recentCause is not null && ProcessKiller.CanTarget(recentCause) && ProcessKiller.IsRunning(recentCause) ? recentCause : null);
@@ -183,15 +207,93 @@ internal sealed class FlyoutForm : DarkWindow
         FitToContent();
     }
 
+    /// <summary>Keeps both graphs and the diagnosis on the same recorded second, without making past processes actionable.</summary>
+    private void RenderLive()
+    {
+        int selected = _liveSample is not null && _reviewTime is long time ? _samples.FindIndex(s => s.Time == time) : -1;
+        if (selected < 0) _reviewTime = null;
+        ServiceMessage? shown = selected < 0 ? _liveSample : _samples[selected];
+        FindingRow? hungTarget = selected < 0 ? _unresponsive?.Target : null;
+        FindingRow? cause = shown is null ? null : IncidentPresentation.Cause(shown);
+        bool sameProcess = hungTarget is not null && cause is not null && hungTarget.Pid == cause.Pid && hungTarget.Created == cause.Created;
+        _diagnosis.ShowDiagnosis(shown, _liveState, live: _liveSample is not null && selected < 0 && !sameProcess, reviewing: selected >= 0);
+        _hungKill.SetTarget(hungTarget);
+        _graphHint.Text = selected >= 0 ? "Reviewing / Esc for live"
+            : _liveSample is null ? "Past minute / waiting for samples"
+            : _bottlenecks.Count == 0 ? "Past minute / scroll to review" : "Past minute / scroll or select a dot";
+        _graphHint.ForeColor = selected < 0 ? DarkUi.Muted : DarkUi.Accent;
+        IReadOnlyList<ServiceMessage> visible = _liveSample is null ? [] : _samples;
+        SignalMetric resource = shown is null ? SignalMetric.Cpu : IncidentPresentation.Resource(shown);
+        _memory.UpdateSignal(visible, SignalMetric.Memory, selected);
+        _resource.UpdateSignal(visible, resource == SignalMetric.Memory ? SignalMetric.Cpu : resource, selected, _liveSample is null ? [] : _bottlenecks);
+    }
+
+    /// <summary>Intercepts wheel input over the graphs even when focus is on another Live control.</summary>
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        Point screen = PointToScreen(e.Location);
+        if (_memory.RectangleToScreen(_memory.ClientRectangle).Contains(screen)) ScrollGraph(_memory, e);
+        else if (_resource.RectangleToScreen(_resource.ClientRectangle).Contains(screen)) ScrollGraph(_resource, e);
+        base.OnMouseWheel(e);
+    }
+
+    /// <summary>Scroll up towards older samples and down towards Live.</summary>
+    private void ScrollGraph(Sparkline graph, MouseEventArgs e)
+    {
+        if (!graph.Visible || _liveSample is null || e.Delta == 0 || e is HandledMouseEventArgs { Handled: true }) return;
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        graph.Focus();
+        int steps = Math.Max(1, Math.Abs(e.Delta) / SystemInformation.MouseWheelScrollDelta);
+        StepThroughSamples(-Math.Sign(e.Delta) * steps);
+    }
+
+    /// <summary>Moves by real samples, not imaginary data in recording gaps. The newest sample resumes Live.</summary>
+    private void StepThroughSamples(int delta)
+    {
+        if (_liveSample is null || _samples.Count == 0) return;
+        int current = _reviewTime is long time ? _samples.FindIndex(s => s.Time == time) : _samples.Count - 1;
+        int next = Math.Clamp(current + delta, 0, _samples.Count - 1);
+        ReviewSample(next == _samples.Count - 1 ? null : _samples[next].Time);
+    }
+
+    /// <summary>Selects a bottleneck marker or returns to current measurements.</summary>
+    private void ReviewSample(long? time)
+    {
+        if (_reviewTime == time) return;
+        _reviewTime = time;
+        RenderLive();
+    }
+
+    /// <summary>Keeps optional rows in reading order even when their window handles are first shown out of order.</summary>
+    private void ArrangeLiveDetails()
+    {
+        int y = _diagnosis.Height;
+        Place(_status);
+        Place(_recentHeading);
+        Place(_recent);
+
+        void Place(Control row)
+        {
+            if (!row.Visible) return;
+            row.SetBounds(0, y, _live.ClientSize.Width, row.Height);
+            y += row.Height;
+        }
+    }
+
     /// <summary>Sizes the popup once to hold the Live page's largest content: the full diagnosis block, the last incident and the status line are always reserved,
     /// so live updates only change text and the window never resizes; resizing showed unpainted area for a frame. The taskbar-side edge stays put; History shares the height.</summary>
     private void FitToContent()
     {
         // The heading's text box is one measured meta line, like the diagnosis eyebrow above its title, so both headings sit equally close to their content.
-        int headingHeight = _recentHeading.Padding.Top + DarkUi.LineHeight(_meta, DeviceDpi);
+        int headingHeight = DarkUi.LineHeight(_meta, DeviceDpi);
         if (_recentHeading.Height != headingHeight) _recentHeading.Height = headingHeight;
-        int height = Padding.Vertical + _navigation.Height + _diagnosis.Height + _wake.Height + _resource.Height
-            + _recentHeading.Height + _recent.RowTextHeight + _status.Height;
+        if (_recent.Height != _recent.RowTextHeight) _recent.Height = _recent.RowTextHeight;
+        int statusHeight = _status.Padding.Vertical + headingHeight;
+        if (_status.Height != statusHeight) _status.Height = statusHeight;
+        int graphHintHeight = _graphHint.Padding.Vertical + headingHeight;
+        if (_graphHint.Height != graphHintHeight) _graphHint.Height = graphHintHeight;
+        int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
+            + _recentHeading.Height + _recent.RowTextHeight + _status.Height + _graphHint.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
@@ -207,21 +309,37 @@ internal sealed class FlyoutForm : DarkWindow
         PaintNow();
     }
 
-    /// <summary>Puts the kill control at the right of the heading's text line and prints its prompt or result in place of the heading.</summary>
-    private void RenderRecentHeading()
+    /// <summary>Shows the alert or capture status without changing the reserved height.</summary>
+    private void RenderStatus()
     {
-        TerminalButton button = _recentKill.Button;
-        int line = DarkUi.LineHeight(_meta, DeviceDpi);
+        HungWindow? unresponsive = _reviewTime is null ? _unresponsive : null;
+        string text = unresponsive is null ? _captureStatus : $"Not responding: {unresponsive.Process} / {unresponsive.Duration.TotalSeconds:0}s";
+        _status.Visible = text.Length > 0 || _hungKill.Line is not null;
+        RenderCommandLine(_status, _hungKill, text, unresponsive is null ? DarkUi.Muted : DarkUi.Accent);
+    }
+
+    /// <summary>Shares the line between its text or command result and the right-aligned action.</summary>
+    private void RenderCommandLine(Label label, KillCommand command, string text, Color color)
+    {
+        TerminalButton button = command.Button;
         int reserve = 0;
         if (button.Visible)
         {
-            button.FitTo(line);
-            button.Location = new Point(_recentHeading.Width - button.Width, _recentHeading.Padding.Top);
+            button.FitTo(DarkUi.LineHeight(_meta, DeviceDpi));
+            button.Location = new Point(label.Width - button.Width, label.Padding.Top);
             reserve = button.Width + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
         }
-        if (_recentHeading.Padding.Right != reserve) _recentHeading.Padding = _recentHeading.Padding with { Right = reserve };
-        _recentHeading.Text = _recentKill.Line ?? RecentText;
-        _recentHeading.ForeColor = _recentKill.Line is not null ? _recentKill.LineColor : DarkUi.Muted;
+        if (label.Padding.Right != reserve) label.Padding = label.Padding with { Right = reserve };
+        label.Text = command.Line ?? text;
+        label.ForeColor = command.Line is not null ? command.LineColor : color;
+    }
+
+    /// <summary>Reopening Live starts with current measurements and no pending confirmations.</summary>
+    private void LeaveLive()
+    {
+        _recentKill.Disarm();
+        _hungKill.Disarm();
+        ReviewSample(null);
     }
 
     /// <summary>Changes only the popup's content, preserving the same handle, position, and dimensions.</summary>
@@ -234,11 +352,13 @@ internal sealed class FlyoutForm : DarkWindow
     /// <summary>Keeps navigation local instead of creating another top-level window; Top causes re-reads the saved log each time it opens.</summary>
     private void ShowPage(Control page)
     {
+        if (page != _live) LeaveLive();
         SuspendLayout();
         _live.Visible = page == _live;
         _history.Visible = page == _history;
         _causes.Visible = page == _causes;
         ResumeLayout(performLayout: true);
+        if (page == _live) ArrangeLiveDetails();
         if (page == _history) _history.FocusSearch();
         if (page == _causes) { _causes.Reload(); _causes.FocusList(); }
     }
@@ -271,10 +391,22 @@ internal sealed class FlyoutForm : DarkWindow
     /// <summary>Retains the last minute while the popup is hidden, not just while the user is watching it.</summary>
     public void RecordSample(ServiceMessage sample)
     {
-        if (_samples.Count > 0 && sample.Time <= _samples[^1].Time) return;
+        ServiceMessage? previous = _samples.Count > 0 ? _samples[^1] : null;
+        if (previous is not null && sample.Time <= previous.Time) return;
+        var diagnosis = Bottleneck(sample);
+        if (diagnosis != default && (previous is null || !SignalPlot.AreAdjacent(previous, sample) || diagnosis != Bottleneck(previous)))
+            _bottlenecks.Add(sample.Time);
         _samples.Add(sample);
         _samples.RemoveAll(s => sample.Time - s.Time >= TimeSpan.FromSeconds(MaxSamples).TotalMilliseconds);
         if (_samples.Count > MaxSamples) _samples.RemoveAt(0);
+        _bottlenecks.RemoveAll(t => t < _samples[0].Time);
+    }
+
+    /// <summary>Only a detected issue marks the graph. Changes in a reading alone are not new events.</summary>
+    private static (string? Category, string? Culprit) Bottleneck(ServiceMessage sample)
+    {
+        if (IncidentPresentation.Cause(sample) is { } cause) return (cause.Category, cause.Culprit);
+        return sample.Stall ? ("stall", null) : default;
     }
 
     /// <summary>Shows the popup docked to the notification-area corner of the taskbar's screen.</summary>
@@ -298,6 +430,7 @@ internal sealed class FlyoutForm : DarkWindow
         FitToContent();
         Rectangle docked = DockedBounds(_screen);
         if (Bounds != docked) Bounds = docked;
+        ArrangeLiveDetails();
     }
 
     /// <summary>The popup's current size fitted to the work area and placed at the tray corner with one grid step of clearance.</summary>
@@ -331,6 +464,6 @@ internal sealed class FlyoutForm : DarkWindow
     {
         if (disposing) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.Dispose(disposing);
-        if (disposing) { _meta.Dispose(); _recentKill.Dispose(); }
+        if (disposing) { _meta.Dispose(); _recentKill.Dispose(); _hungKill.Dispose(); }
     }
 }

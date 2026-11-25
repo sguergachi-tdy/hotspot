@@ -35,7 +35,7 @@ internal sealed class TimelineChart : Control
     private static readonly SignalMetric[] MoreMetrics =
     [
         SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory, SignalMetric.KernelRam,
-        SignalMetric.ThreadSwitches, SignalMetric.PendingWrites
+        SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree
     ];
 
     /// <summary>Raised when evidence and the selected second must change together.</summary>
@@ -48,7 +48,7 @@ internal sealed class TimelineChart : Control
     public IReadOnlyList<ServiceMessage> Seconds => _seconds;
     /// <summary>Older captures without any of the expanded metrics have nothing to switch to.</summary>
     public bool HasMoreSignals => _seconds.Any(s => double.IsFinite(SignalMetric.GpuMemory.Value(s)) || s.NonpagedPoolMb >= 0 ||
-        s.ContextSwitchesPerSec >= 0 || s.ModifiedPagesMb >= 0);
+        s.ContextSwitchesPerSec >= 0 || s.ModifiedPagesMb >= 0 || double.IsFinite(SignalMetric.DriveFree.Value(s)));
 
     /// <summary>Loads once, orders actual timestamps, and highlights the finding's signal without hiding other evidence.</summary>
     public TimelineChart(ServiceMessage incident)
@@ -62,7 +62,7 @@ internal sealed class TimelineChart : Control
                 resource == SignalMetric.EfficiencyCores || resource == SignalMetric.ThreadSwitches) ||
             m == SignalMetric.CpuClock && resource == SignalMetric.CpuLimit ||
             m == SignalMetric.Gpu && resource == SignalMetric.GpuMemory ||
-            m == SignalMetric.Disk && resource == SignalMetric.PendingWrites ||
+            m == SignalMetric.Disk && (resource == SignalMetric.PendingWrites || resource == SignalMetric.DriveFree) ||
             m == SignalMetric.Paging && resource == SignalMetric.PageTraffic ? resource : m).ToArray();
         _worst = Enumerable.Range(0, _seconds.Count)
             .Where(i => _seconds[i].Time >= incident.Start && _seconds[i].Time <= incident.End)
@@ -343,6 +343,9 @@ internal static class SignalPlot
 {
     private const long MaxConnectedGapMs = 1500;
 
+    /// <summary>A gap breaks both the trace and a run of detected bottlenecks.</summary>
+    public static bool AreAdjacent(ServiceMessage earlier, ServiceMessage later) => later.Time - earlier.Time <= MaxConnectedGapMs;
+
     /// <summary>A real-time axis preserves gaps and never spaces missing seconds as adjacent observations.</summary>
     public static int X(long time, IReadOnlyList<ServiceMessage> samples, Rectangle plot) =>
         samples.Count <= 1 ? plot.Left + plot.Width / 2
@@ -366,8 +369,8 @@ internal static class SignalPlot
         {
             if (!double.IsFinite(values[i])) continue;
             if (peak < 0 || values[i] > values[peak]) peak = i;
-            bool before = i > 0 && double.IsFinite(values[i - 1]) && samples[i].Time - samples[i - 1].Time <= MaxConnectedGapMs;
-            bool after = i + 1 < samples.Count && double.IsFinite(values[i + 1]) && samples[i + 1].Time - samples[i].Time <= MaxConnectedGapMs;
+            bool before = i > 0 && double.IsFinite(values[i - 1]) && AreAdjacent(samples[i - 1], samples[i]);
+            bool after = i + 1 < samples.Count && double.IsFinite(values[i + 1]) && AreAdjacent(samples[i], samples[i + 1]);
             if (before) g.DrawLine(pen, Point(i - 1), Point(i));
             if (!before && !after)
             {
@@ -395,7 +398,14 @@ internal static class SignalPlot
 internal sealed class Sparkline : Control
 {
     private IReadOnlyList<ServiceMessage> _samples = [];
-    private SignalMetric _metric = SignalMetric.AppWake;
+    private IReadOnlyList<long> _bottlenecks = [];
+    private SignalMetric _metric = SignalMetric.Cpu;
+    private int _selected = -1;
+
+    /// <summary>Asks the flyout to step both graphs and the diagnosis by one sample.</summary>
+    public event Action<int>? StepRequested;
+    /// <summary>Reviews a bottleneck marker, or resumes Live when the requested time is null.</summary>
+    public event Action<long?>? ReviewRequested;
 
     /// <summary>Initializes a dark, flicker-free inline graph.</summary>
     public Sparkline()
@@ -405,33 +415,116 @@ internal sealed class Sparkline : Control
         AccessibleRole = AccessibleRole.Chart;
     }
 
-    /// <summary>Updates the same bounded live observations used by the adjacent diagnosis.</summary>
-    public void UpdateSignal(IReadOnlyList<ServiceMessage> samples, SignalMetric metric)
+    /// <summary>Shows the current reading or the same recorded second as the diagnosis.</summary>
+    public void UpdateSignal(IReadOnlyList<ServiceMessage> samples, SignalMetric metric, int selected, IReadOnlyList<long>? bottlenecks = null)
     {
         _samples = samples;
         _metric = metric;
+        _selected = selected;
+        _bottlenecks = bottlenecks ?? [];
         AccessibleName = metric.Label;
+        double value = Reading();
+        string time = selected < 0 ? "Live" : IncidentPresentation.When(samples[selected].Time);
         AccessibleDescription = samples.Count == 0 ? "Not measured"
-            : $"{metric.Label}: {(double.IsFinite(metric.Value(samples[^1])) ? metric.Format(metric.Value(samples[^1])) : "not measured")}. Last minute.";
+            : $"{time}. {metric.Label}: {(double.IsFinite(value) ? metric.Format(value) : "not measured")}. " +
+              "Scroll or use arrow keys to review the last minute. Escape returns to Live.";
         Invalidate();
     }
+
+    /// <summary>Looks up the inspected reading or the latest one without turning missing data into zero.</summary>
+    private double Reading() => _samples.Count == 0 ? double.NaN : _metric.Value(_samples[_selected < 0 ? _samples.Count - 1 : _selected]);
 
     /// <summary>Labels the latest value directly; zero, missing, and time gaps remain distinct. Padding is spacing, not plot area.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        double value = _samples.Count == 0 ? double.NaN : _metric.Value(_samples[^1]);
-        int labelWidth = (int)Math.Round(144 * DeviceDpi / 96.0);
+        double value = Reading();
+        Rectangle plot = PlotBounds();
         double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
-        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, labelWidth, height / 2), DarkUi.Muted);
-        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, y + height / 2, labelWidth, height / 2), DarkUi.Muted);
-        int valueWidth = (int)Math.Round(72 * DeviceDpi / 96.0);
-        int gap = (int)Math.Round(DarkUi.Grid * DeviceDpi / 96.0);
-        var plot = new Rectangle(labelWidth, y + gap, Width - labelWidth - valueWidth - gap, Math.Max(1, height - 2 * gap));
+        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height / 2), Focused ? DarkUi.Accent : DarkUi.Muted);
+        DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, y + height / 2, plot.Left, height / 2), DarkUi.Muted);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent);
+        if (plot.Width > 0 && _selected >= 0)
+        {
+            using var cursor = new Pen(DarkUi.Muted);
+            int x = SignalPlot.X(_samples[_selected].Time, _samples, plot);
+            e.Graphics.DrawLine(cursor, x, MarkerY(plot), x, plot.Bottom);
+        }
+        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent, _selected);
+        if (plot.Width > 0 && _bottlenecks.Count > 0)
+        {
+            int radius = DarkUi.Scale(3, DeviceDpi);
+            using var dot = new SolidBrush(DarkUi.Accent);
+            foreach (long time in _bottlenecks)
+            {
+                int x = SignalPlot.X(time, _samples, plot);
+                e.Graphics.FillEllipse(dot, x - radius, MarkerY(plot) - radius, 2 * radius, 2 * radius);
+            }
+        }
+        int valueWidth = DarkUi.Scale(72, DeviceDpi);
         DarkUi.Write(e.Graphics, double.IsFinite(value) ? _metric.Format(value) : "n/a", Font,
-            new Rectangle(Width - valueWidth, y, valueWidth, height), DarkUi.Text, TextFormatFlags.Right);
+            new Rectangle(Width - valueWidth, y, valueWidth, height), _selected >= 0 ? DarkUi.Accent : DarkUi.Text, TextFormatFlags.Right);
     }
+
+    /// <summary>Reserves the same horizontal axis for the trace, cursor, and event dots.</summary>
+    private Rectangle PlotBounds()
+    {
+        int label = DarkUi.Scale(144, DeviceDpi);
+        int gap = DarkUi.Scale(DarkUi.Grid, DeviceDpi);
+        return new Rectangle(label, Padding.Top + gap, Width - label - DarkUi.Scale(72, DeviceDpi) - gap,
+            Math.Max(1, Height - Padding.Vertical - 2 * gap));
+    }
+
+    /// <summary>Places event dots just above the values so they are not confused with samples on the trace.</summary>
+    private int MarkerY(Rectangle plot) => plot.Top - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+
+    /// <summary>Uses the drawn position and picks the closest dot when hit areas overlap.</summary>
+    private long? MarkerAt(Point point)
+    {
+        if (_bottlenecks.Count == 0) return null;
+        Rectangle plot = PlotBounds();
+        int hitRadius = DarkUi.Scale(6, DeviceDpi);
+        if (plot.Width <= 0 || Math.Abs(point.Y - MarkerY(plot)) > hitRadius) return null;
+        long closest = _bottlenecks.MinBy(t => Math.Abs(point.X - SignalPlot.X(t, _samples, plot)));
+        return Math.Abs(point.X - SignalPlot.X(closest, _samples, plot)) <= hitRadius ? closest : null;
+    }
+
+    /// <summary>Identifies clickable event dots without changing the selection on hover.</summary>
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        Cursor = MarkerAt(e.Location) is not null ? Cursors.Hand : Cursors.Default;
+    }
+
+    /// <summary>Jumps to the recorded bottleneck behind a dot.</summary>
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        Focus();
+        if (MarkerAt(e.Location) is long time) ReviewRequested?.Invoke(time);
+    }
+
+    /// <summary>Allows keyboard inspection without intercepting Tab navigation.</summary>
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.End or Keys.Escape || base.IsInputKey(keyData);
+
+    /// <summary>Steps through real samples, or returns to current readings.</summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode is Keys.Left or Keys.Right)
+            StepRequested?.Invoke(e.KeyCode == Keys.Left ? -1 : 1);
+        else if (e.KeyCode is Keys.End or Keys.Escape)
+            ReviewRequested?.Invoke(null);
+        else return;
+        e.Handled = true;
+    }
+
+    /// <inheritdoc />
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+
+    /// <inheritdoc />
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 }

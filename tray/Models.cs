@@ -36,7 +36,7 @@ internal sealed class FindingRow
     public long Created { get; init; }
 
     /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
-    public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu";
+    public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu" or "hung-window";
 }
 
 /// <summary>Deep-capture (WPR) status.</summary>
@@ -108,6 +108,11 @@ internal sealed class ServiceMessage
     public double DiskLatencyMs { get; init; }
     /// <summary>System-wide average completion time of disk writes, or -1 when unavailable.</summary>
     public double DiskWriteLatencyMs { get; init; } = -1;
+    /// <summary>Windows volume and its space and latency readings. Older or unavailable readings are -1.</summary>
+    public string WindowsDrive { get; init; } = "";
+    public double WindowsDriveFreeMb { get; init; } = -1;
+    public double WindowsDriveFreePercent { get; init; } = -1;
+    public double WindowsDriveLatencyMs { get; init; } = -1;
     public double DiskQueue { get; init; }
     public double RtLateMs { get; init; }
     public double NormalLateMs { get; init; }

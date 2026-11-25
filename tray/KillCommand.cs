@@ -99,8 +99,8 @@ internal sealed class KillCommand : IDisposable
     /// <summary>Brings the control's visibility, word, color and names in line with the state, then tells the host.</summary>
     private void Update()
     {
-        bool offer = _target is not null || _killing is not null;
-        if (Button.Visible != offer) Button.Visible = offer;
+        // Visible reads false under a hidden parent even when the button would show on reopen.
+        Button.Visible = _target is not null || _killing is not null;
         Button.Enabled = _killing is null;
         Button.Armed = _armed is not null;
         Button.Text = _armed is not null ? ConfirmText : KillText;

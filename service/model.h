@@ -66,6 +66,10 @@ struct Sample {
   double diskLatencyMs = -1;  // worst disk average latency, -1 = unknown
   double diskQueueDepth = -1; // worst disk queue depth, -1 = unknown
   double diskWriteLatencyMs = -1;  // system-wide average write latency
+  std::string windowsDrive;       // Windows volume, e.g. "C:", not a pagefile location
+  double windowsDriveFreeMb = -1;
+  double windowsDriveFreePercent = -1;
+  double windowsDriveLatencyMs = -1;  // same volume's average read/write completion time
 
   double rtLatenessMs = 0;      // worst wake-up delay of a time-critical thread
   double normalLatenessMs = 0;  // worst wake-up delay of a normal-priority thread

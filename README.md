@@ -23,6 +23,7 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
 | Kernel RAM | PDH `\Memory\Pool Nonpaged Bytes` (no admin) | RAM that Windows and drivers cannot give back by paging; high use is not proof of a leak |
 | Pending writes | PDH `\Memory\Modified Page List Bytes` with `\PhysicalDisk(_Total)\Avg. Disk sec/Write` (no admin) | Data waiting in RAM while disk writes take longer |
+| Windows drive space | `GetDiskFreeSpaceEx` and PDH `\LogicalDisk(<Windows drive>)\Avg. Disk sec/Transfer` (no admin) | Low free space alongside slow requests to the same drive |
 | Power mode | `PowerRegisterForEffectivePowerModeNotifications` (Windows 10 1809+, no admin) | Energy saver or Best power efficiency slowing the CPU; a clue only while lag is measured |
 | Performance / efficiency core use | `GetSystemCpuSetInformation` core classes plus per-core CPU time (hybrid CPUs only, no admin) | Busy efficiency cores while performance cores sit idle; a clue, not per-app core placement |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
@@ -49,24 +50,28 @@ The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Conso
 with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
 Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
 
-* **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
-  next step, last-minute sparklines, and the **Last incident** (click it to open its report). The popup always docks to the notification-area corner,
+* **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
+  then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
+  bottleneck's resource, or CPU if there is no separate resource to show. Scroll over either graph or use its arrow keys
+  to review a recorded second. Dots mark when Hotspot first detected a bottleneck or detected a different one.
+  Click a dot to see its readings and diagnosis. Press Esc or End to return to current readings.
+  The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History / Top causes** are underlined page selectors.
   The pin beside Close keeps the popup on top of other windows and open when you click elsewhere,
   including while an incident report is open; the pin fills in accent and the title reads "pinned on top". Click it again to unpin.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
-  apart, items add 8 px, sections add 16 px, the Last incident group adds 32 px so it doesn't read as part of the live graphs,
-  and a heading sits as close to its content as a line.
+  apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
   collapse upward rather than leaving gaps between lines. RAM pressure puts system RAM and process private memory on
   separate lines when both are measured. A small gap separates the evidence from the next step.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
-  glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The popup's height is fixed:
-  it reserves the full diagnosis (two evidence lines), the last incident and a status line, so live updates only
-  change text. The window never resizes, which would show unpainted area for a frame, and the graphs never move.
+  glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The warning and Last incident follow
+  the shown diagnosis without blank lines. A section gap separates Last incident from the graphs.
+  The popup reserves enough height for the longest diagnosis, Last incident, and a status line so live updates neither
+  resize the window nor move the graphs.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.
@@ -82,7 +87,9 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   users' processes are refused (the tray runs without admin). The result prints in place — `killed PID name`,
   or `kill: reason` in red — and every attempt is logged to `tray.log`. **Last incident** offers the same
   `[ kill ]` on its heading line while that incident's suspect (same PID, creation time and image) is still
-  running; its prompt and result replace the heading. Incident reports never offer kill.
+  running; its prompt and result replace the heading. A yellow **Not responding** line under the current
+  bottleneck offers the same two-step action when the window's owning process can be identified.
+  Incident reports never offer kill.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
   how long ago it happened ("5 min ago", "3 hrs ago") under its time.
@@ -111,7 +118,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   Values then show independent peaks including the lead-in, not one simultaneous moment.
   Hover a graph's info icon or label to see what it measures and what a high reading (**If High:**) can mean.
-  **More signals** shows GPU memory, kernel RAM, thread switches, and pending writes alongside wake delay.
+  **More signals** shows GPU memory, kernel RAM, thread switches, pending writes, and free space on the Windows drive alongside wake delay.
   **Main signals** returns to the original graphs without moving the selected second.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 * **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, high reasoning) to explain the
@@ -137,7 +144,7 @@ Additional CPU-limit, busiest-core, ready-queue and paging-traffic findings requ
 paging traffic also requires high RAM use or commit. They name the system mechanism, not an unrelated top process.
 The ten graph lanes stay compact: a leading CPU-limit finding uses the clock lane, busiest-core or queue
 uses the CPU lane, and paging traffic uses the paging lane, each with its own label and units.
-The four extra resource counters are sampled every second, even without lag. Live flags them only as
+The extra resource counters are sampled every second, even without lag. Live flags them only as
 supporting clues during measured wake delay:
 
 * **GPU memory:** at least 90% of dedicated capacity and an engine on that GPU at least 25% busy.
@@ -146,6 +153,9 @@ supporting clues during measured wake delay:
   and delayed normal-priority work.
 * **Kernel RAM:** at least 512 MB and 10% of all RAM, with overall RAM at least 90% used.
 * **Pending writes:** at least 256 MB and 5% of all RAM waiting to be written, with disk writes averaging at least 25 ms.
+* **Possible disk thrashing:** the Windows drive has 10 GB and 10% free or less, requests to that drive average
+  at least 25 ms, RAM use or memory commitments are high, and Windows reads and writes at least 1,000 memory pages
+  per second in each direction during lag. This does not identify the pagefile drive or prove that freeing space will fix the lag.
 
 These are clues, not proof of a graphics stall, driver leak, or a specific app or drive causing lag.
 Select a second and **Copy report** for all added values; Copilot also receives them for every saved second.

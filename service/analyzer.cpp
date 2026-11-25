@@ -24,6 +24,7 @@ constexpr double kUnexplainedStallMagnitude = 1;
 constexpr double kPowerModeMagnitude = 25;
 constexpr double kResourceClueMagnitude = 20;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
+constexpr double kMbPerGb = 1024;
 
 /// Returns Bad/Warn/Good by comparing `value` with two ascending thresholds.
 Health grade(double value, double warn, double bad) {
@@ -106,6 +107,11 @@ bool lagging(const Sample& s) {
   return s.rtLatenessMs >= limits::kRtLateWarnMs || s.normalLatenessMs >= limits::kNormalLateWarnMs;
 }
 
+/// Paging is more meaningful when RAM or Windows' memory commitments are near their limit.
+bool memoryPressured(const Sample& s) {
+  return s.memoryLoadPercent >= limits::kMemoryWarnPercent || s.commitPercent >= limits::kCommitWarnPercent;
+}
+
 void checkGpu(const Sample& s, std::vector<Finding>& out) {
   if (!lagging(s) || s.gpuPercent < limits::kGpuWarnPercent) return;
   const double top = s.topGpu.empty() ? 0 : s.topGpu.front().gpuPercent;
@@ -144,7 +150,7 @@ void checkContention(const Sample& s, std::vector<Finding>& out) {
                     s.processorQueueLength, s.logicalProcessors),
         s.processorQueueLength / s.logicalProcessors);
   }
-  if ((s.memoryLoadPercent >= limits::kMemoryWarnPercent || s.commitPercent >= limits::kCommitWarnPercent) &&
+  if (memoryPressured(s) &&
       std::max(s.pagesInputPerSec, s.pagesOutputPerSec) >= limits::kPagingTrafficWarnPerSec) {
     const auto pages = [](double value) { return value < 0 ? std::string("not measured") : std::format("{:.0f}/s", value); };
     add(out, Health::Warn, "paging", "Memory paging",
@@ -211,6 +217,18 @@ void checkLatency(const Sample& s, std::vector<Finding>& out) {
       std::format("App test thread woke {:.0f} ms late. It may have been waiting for CPU time.", s.normalLatenessMs), 0);
 }
 
+/// Low space is supporting evidence, not proof the paging counters came from the Windows volume.
+void appendDiskSpaceClue(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s) || !memoryPressured(s) || s.windowsDrive.empty() ||
+      !(s.windowsDriveFreeMb >= 0 && s.windowsDriveFreeMb <= limits::kWindowsDriveLowSpaceMb) ||
+      !(s.windowsDriveFreePercent >= 0 && s.windowsDriveFreePercent <= limits::kWindowsDriveLowSpacePercent) ||
+      s.windowsDriveLatencyMs < limits::kDiskLatencyWarnMs ||
+      std::min(s.pagesInputPerSec, s.pagesOutputPerSec) < limits::kPagingTrafficWarnPerSec) return;
+  add(out, Health::Warn, "disk-space", "Windows drive",
+      std::format("{} has {:.1f} GB free ({:.1f}%). Disk requests average {:.0f} ms.",
+                  s.windowsDrive, s.windowsDriveFreeMb / kMbPerGb, s.windowsDriveFreePercent, s.windowsDriveLatencyMs), 0);
+}
+
 }  // namespace
 
 Assessment assess(const Sample& sample) {
@@ -237,6 +255,8 @@ Assessment assess(const Sample& sample) {
   std::stable_sort(a.findings.begin(), a.findings.end(),
                    [](const Finding& x, const Finding& y) { return x.score > y.score; });
   if (a.findings.size() > limits::kMaxFindings) a.findings.resize(limits::kMaxFindings);
+  // Keep the clue visible without displacing a stronger measured finding or making it the headline.
+  appendDiskSpaceClue(sample, a.findings);
 
   for (const Finding& f : a.findings) a.health = std::max(a.health, f.severity);
   if (a.stall) a.health = Health::Bad;

@@ -532,6 +532,54 @@ void testResourceClues() {
   for (const char* category : categories) CHECK(!find(s, category));
 }
 
+/// Low space is only a supporting clue when paging, same-volume delay, and wake delay agree.
+void testDiskSpaceClue() {
+  const auto find = [](const Assessment& a) {
+    return std::find_if(a.findings.begin(), a.findings.end(), [](const Finding& f) { return f.category == "disk-space"; });
+  };
+  const auto has = [&](const Sample& s) {
+    const Assessment a = assess(s);
+    return find(a) != a.findings.end();
+  };
+  Sample s;
+  s.windowsDrive = "C:";
+  s.windowsDriveFreeMb = limits::kWindowsDriveLowSpaceMb;
+  s.windowsDriveFreePercent = limits::kWindowsDriveLowSpacePercent;
+  CHECK(assess(s).health == Health::Good);
+  s.normalLatenessMs = limits::kNormalLateWarnMs;
+  s.memoryLoadPercent = limits::kMemoryWarnPercent;
+  s.pagesInputPerSec = s.pagesOutputPerSec = limits::kPagingTrafficWarnPerSec;
+  s.diskLatencyMs = limits::kDiskLatencyBadMs;
+  CHECK(!has(s));  // A slow unrelated disk does not corroborate this clue.
+  s.windowsDriveLatencyMs = limits::kDiskLatencyWarnMs;
+  s.cpuPercent = limits::kCpuBadPercent;
+  s.commitPercent = limits::kCommitBadPercent;
+  s.hardFaultsPerSec = limits::kHardFaultsBadPerSec;
+  const Assessment a = assess(s);
+  const auto clue = find(a);
+  CHECK(clue != a.findings.end() && clue == a.findings.end() - 1 && a.findings.front().category != "disk-space");
+  CHECK(clue != a.findings.end() && clue->pid == 0 &&
+        clue->detail == "C: has 10.0 GB free (10.0%). Disk requests average 25 ms.");
+  const std::string json = sampleToJson(s, a, {});
+  CHECK(json.find("\"windowsDrive\":\"C:\"") != std::string::npos &&
+        json.find("\"windowsDriveFreeMb\":10240.00") != std::string::npos &&
+        json.find("\"windowsDriveFreePercent\":10.00") != std::string::npos &&
+        json.find("\"windowsDriveLatencyMs\":25.00") != std::string::npos);
+  s.windowsDriveFreeMb += 1;
+  CHECK(!has(s));
+  s.windowsDriveFreeMb = 512;
+  s.windowsDriveFreePercent += 1;
+  CHECK(!has(s));
+  s.windowsDriveFreePercent = -1;
+  CHECK(!has(s));
+  s.windowsDriveFreePercent = 3;
+  s.pagesOutputPerSec = -1;
+  CHECK(!has(s));
+  s.pagesOutputPerSec = limits::kPagingTrafficWarnPerSec;
+  s.normalLatenessMs = 0;
+  CHECK(!has(s));
+}
+
 }  // namespace
 
 int main() {
@@ -550,6 +598,7 @@ int main() {
   testContentionFindings();
   testPowerClues();
   testResourceClues();
+  testDiskSpaceClue();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

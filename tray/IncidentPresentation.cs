@@ -30,6 +30,7 @@ internal static class IncidentPresentation
         "power-mode" => "Power saving mode", "core-type" => "Efficiency cores busy",
         "gpu-memory" => "GPU memory near full", "kernel-ram" => "Kernel RAM pressure",
         "thread-switches" => "Frequent thread switches", "pending-writes" => "Memory waiting on disk",
+        "disk-space" => "Low drive space may add lag",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
         "latency" => "Wake delay", "stall" => "Unidentified stall", _ => null
     };
@@ -44,6 +45,7 @@ internal static class IncidentPresentation
         string? headline = Mechanism(Cause(message)?.Category);
         IEnumerable<string> others = message.Findings
             .Where(f => f.Category is not ("latency" or "stall"))
+            .OrderByDescending(f => f.Category == "disk-space")
             .Select(f => Mechanism(f.Category)).OfType<string>()
             .Where(name => name != headline).Distinct();
         string list = string.Join(", ", others);
@@ -89,6 +91,7 @@ internal static class IncidentPresentation
         "kernel-ram" => "Check drivers if this RAM use keeps growing.",
         "thread-switches" => "Pause CPU-heavy background work.",
         "pending-writes" => "Pause large writes and check disk activity.",
+        "disk-space" => "Free up space on the Windows drive.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -154,6 +157,7 @@ internal static class IncidentPresentation
         "kernel-ram" => SignalMetric.KernelRam,
         "thread-switches" => SignalMetric.ThreadSwitches,
         "pending-writes" => SignalMetric.PendingWrites,
+        "disk-space" => SignalMetric.DriveFree,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
         _ => SignalMetric.Cpu
     };
@@ -167,9 +171,12 @@ internal static class IncidentPresentation
             ? $"{Read(sample.GpuMemoryUsedMb, "")} of {Read(sample.GpuMemoryCapacityMb, " MB")}"
             : "not measured";
         string ram = sample.TotalMemoryMb > 0 ? $" / {Read(sample.TotalMemoryMb, " MB total")}" : "";
+        string drive = sample.WindowsDrive.Length == 0 ? "Windows drive" : $"Windows drive {sample.WindowsDrive}";
         return $"GPU memory {gpuMemory} (same GPU engine busy: {Read(sample.GpuMemoryEngineBusy, "%")}); " +
             $"kernel RAM {Read(sample.NonpagedPoolMb, " MB")}{ram}; thread switches {Read(sample.ContextSwitchesPerSec, "/s")}; " +
-            $"pending writes {Read(sample.ModifiedPagesMb, " MB")} (average write delay: {Read(sample.DiskWriteLatencyMs, " ms")})";
+            $"pending writes {Read(sample.ModifiedPagesMb, " MB")} (average write delay: {Read(sample.DiskWriteLatencyMs, " ms")}); " +
+            $"{drive} free: {Read(sample.WindowsDriveFreeMb, " MB")} ({Read(sample.WindowsDriveFreePercent, "%")}). " +
+            $"Drive request time: {Read(sample.WindowsDriveLatencyMs, " ms")}.";
     }
 }
 
@@ -234,6 +241,9 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric PendingWrites = new("Pending writes", s => s.ModifiedPagesMb < 0 ? double.NaN : s.ModifiedPagesMb,
         256, v => $"{v:0} MB", "Changed data in RAM that Windows must save to disk before reusing that memory.",
         "Slow writes may hold up apps or delay freeing RAM.");
+    public static readonly SignalMetric DriveFree = new("Drive free", s => s.WindowsDriveFreePercent is >= 0 and <= 100 ? s.WindowsDriveFreePercent : double.NaN,
+        100, v => $"{v:0.0}%", "Free space on the Windows drive, where Windows may store memory it moves out of RAM.",
+        "Drive space is less likely to be causing lag.", LowerIsWorse: true);
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%",
         "Share of CPU time spent responding to devices and doing follow-up work for drivers.",
         "Driver work can delay apps; a low average can hide heavy driver work on one CPU core.");
@@ -269,12 +279,18 @@ internal sealed class DiagnosisView : UserControl
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
+    private readonly bool _compact;
     private ServiceMessage? _message;
     private string? _state;
+    private bool _reviewing;
 
-    /// <summary>Builds a compact, accessible text hierarchy without paragraphs or raw telemetry tables.</summary>
-    public DiagnosisView()
+    /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
+    public int ReservedHeight { get; private set; }
+
+    /// <summary>Live can put its warning directly after the visible diagnosis while reserving window height independently.</summary>
+    public DiagnosisView(bool compact = false)
     {
+        _compact = compact;
         AutoScaleMode = AutoScaleMode.Inherit;
         Padding = new Padding(0, 0, 0, DarkUi.SectionGap);
         BackColor = DarkUi.Background;
@@ -300,10 +316,11 @@ internal sealed class DiagnosisView : UserControl
 
     /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
-    public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false)
+    public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false, bool reviewing = false)
     {
         _message = message;
         _state = state;
+        _reviewing = reviewing;
         // SetTarget re-renders through Changed.
         _kill.SetTarget(live && message is not null ? IncidentPresentation.Cause(message) : null);
     }
@@ -314,8 +331,10 @@ internal sealed class DiagnosisView : UserControl
         ServiceMessage? message = _message;
         bool suspected = message is not null && IncidentPresentation.IsSuspected(message);
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
-        _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
+        string heading = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");
+        _what.Text = _reviewing && message is not null
+            ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
         _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
@@ -329,8 +348,7 @@ internal sealed class DiagnosisView : UserControl
         Arrange();
     }
 
-    /// <summary>Stacks the non-empty lines top-down at measured line heights inside a block that always reserves every line,
-    /// with evidence wrapped to two, so a changing diagnosis never resizes the block or moves anything below it.
+    /// <summary>Stacks non-empty lines at measured heights, with evidence wrapped to two lines.
     /// The kill command shares the suspect's line at its right edge. Placement is explicit rather than docked:
     /// toggling visibility inside a dock pass leaves stale offsets that clip the last line.</summary>
     private void Arrange()
@@ -338,14 +356,13 @@ internal sealed class DiagnosisView : UserControl
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
         int actionGap = DarkUi.Scale(DarkUi.Grid / 2, DeviceDpi);
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
-        int reserved = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
+        ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
             Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
-        if (Height != reserved) Height = reserved;
         int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
         {
             bool shown = label.Text.Length > 0;
-            if (label.Visible != shown) label.Visible = shown;
+            label.Visible = shown;
             if (!shown) continue;
             if (label == _next && _evidence.Text.Length > 0) y += actionGap;
             bool wraps = label == _evidence && (label.Text.Contains('\n') || width > 0 &&
@@ -362,6 +379,8 @@ internal sealed class DiagnosisView : UserControl
             label.SetBounds(0, y, labelWidth, height);
             y += height;
         }
+        int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;
+        if (Height != heightNeeded) Height = heightNeeded;
     }
 
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>

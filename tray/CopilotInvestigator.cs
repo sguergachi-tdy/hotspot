@@ -132,6 +132,7 @@ internal static class CopilotInvestigator
             : "Driver trace: off (needs admin), so no per-driver timings were measured.");
         prompt.AppendLine(CultureInfo.InvariantCulture,
             $"Per-second samples ({seconds.Count}); t is seconds from incident start; wake = timer wake delay (app / critical); core int = busiest core's DPC+ISR share; disk -1 = not measured:");
+        prompt.AppendLine("Windows drive readings do not identify the pagefile location or prove that low space caused the lag.");
         for (int i = 0; i < seconds.Count; i++)
         {
             if (i > 0 && seconds[i].Time - seconds[i - 1].Time > MissingSampleMs)

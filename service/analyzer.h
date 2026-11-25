@@ -57,6 +57,8 @@ constexpr double kNonpagedPoolWarnShare = 0.10;
 constexpr double kNonpagedPoolWarnMb = 512;
 constexpr double kModifiedPagesWarnShare = 0.05;
 constexpr double kModifiedPagesWarnMb = 256;
+constexpr double kWindowsDriveLowSpaceMb = 10 * 1024;
+constexpr double kWindowsDriveLowSpacePercent = 10;
 constexpr size_t kMaxFindings = 6;
 // An incident ends after this many consecutive healthy seconds...
 constexpr int kIncidentQuietSeconds = 3;
