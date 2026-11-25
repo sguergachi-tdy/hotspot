@@ -114,36 +114,36 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     }
 
     public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms",
-        "How late a normal-priority timer woke up. Longer delays can make apps feel laggy.");
+        "How late a normal-priority timer woke up. High means apps may feel laggy; low means little wake delay was measured.");
     public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms",
-        "How late a high-priority timer woke up. Delays can point to drivers or power management, not a specific cause.");
+        "How late a high-priority timer woke up. High may point to drivers or power management; low means little critical wake delay was measured.");
     public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%",
-        "Total processor use across all cores. Heavy use can leave apps waiting for CPU time.");
+        "CPU use across all cores. High use may make apps wait; low overall use can still hide a busy core.");
     public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%",
-        "Average CPU speed relative to its rated speed. Low speed can slow work; it does not prove overheating.");
+        "Average CPU speed compared with its base speed. Low speed may slow work; high speed makes a slow clock less likely, but neither proves why.");
     public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%",
-        "Windows-reported CPU performance limit relative to rated speed. A low limit can slow work; heat is not proven.", LowerIsWorse: true);
+        "Windows-reported guaranteed CPU performance compared with base speed. A low guarantee may limit performance; a high one makes this less likely, not certain.", LowerIsWorse: true);
     public static readonly SignalMetric CoreCpu = new("Busy CPU core", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
-        "Usage of the busiest CPU core (logical core). A fully busy core can cause lag even when total CPU use is low.");
+        "Usage of the busiest CPU core (logical core). High use may cause lag even if total CPU use is low; low use makes a busy core less likely.");
     public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}",
-        "Threads ready to run but waiting for a CPU. A sustained queue can delay apps.");
+        "Threads ready to run but waiting for a CPU core, measured at one instant. A consistently high queue may cause delays; a low queue suggests less waiting.");
     public static readonly SignalMetric PageTraffic = new("Page traffic",
         s => s.PagesInput < 0 || s.PagesOutput < 0 ? double.NaN : s.PagesInput + s.PagesOutput, 1000, v => $"{v:0}/s",
-        "Memory pages read from or written to disk per second. Heavy traffic can slow apps under memory pressure.");
+        "Memory pages read from or written to disk per second, including mapped files. High traffic with low available memory may slow apps; low traffic makes paging pressure less likely.");
     public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%",
-        "Use of the busiest GPU engine. Heavy use can delay graphics and make the display feel sluggish.");
+        "Use of the busiest part of the graphics processor (GPU). High use may delay graphics; low use makes GPU load less likely to be the bottleneck.");
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%",
-        "CPU time spent handling device interrupts and deferred driver work. High use can delay apps.");
+        "CPU time spent handling device interrupts and deferred driver work. High use may delay apps; a low average can hide a busy core.");
     public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%",
-        "Physical RAM in use. When RAM is tight, apps may wait for data from disk.");
+        "The percentage of physical RAM in use. High use can cause disk waits when memory is tight; low use makes RAM pressure less likely.");
     public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%",
-        "Reserved memory backed by RAM or the page file, as a share of the limit. Near the limit, apps may struggle to allocate memory.");
+        "Memory backed by RAM or the page file, as a percentage of the limit. High use may prevent apps from allocating memory; low use makes this less likely.");
     public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults < 0 ? double.NaN : s.HardFaults, 1000, v => $"{v:0}/s",
-        "Hard page faults per second: requested memory data had to be read from disk. Frequent reads can delay apps.");
+        "Hard page faults per second: memory data needed from disk. High rates may delay apps; low rates make this less likely.");
     public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%",
-        "Interrupt and deferred driver work on the busiest logical CPU. High use can delay work on that core.");
+        "CPU time spent on interrupts and deferred driver work on the busiest logical core. High use may delay work on that core; low use makes this less likely.");
     public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms",
-        "Highest average disk operation time across drives. Long waits can slow apps that need storage.");
+        "The slowest drive's average time to finish a disk operation. High latency may slow apps waiting for storage; low latency makes disk waits less likely.");
 }
 
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.
