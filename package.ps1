@@ -1,11 +1,19 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string] $Version
+    [string] $Version,
+    [switch] $CopyToDesktop
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+if ($CopyToDesktop) {
+    $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    if (-not $desktop -or -not (Test-Path -LiteralPath $desktop -PathType Container)) {
+        throw 'Cannot find the current user''s Desktop.'
+    }
+}
 
 # Never publish over the running app or include stale files from an earlier package.
 $staging = Join-Path $PSScriptRoot 'obj\installer-build'
@@ -35,6 +43,21 @@ try {
     if (-not (Test-Path -LiteralPath $installer)) { throw "Installer not found: $installer" }
     & (Join-Path $PSScriptRoot 'tests\installer-smoke.ps1') `
         -Package (Join-Path $releases "Hotspot.Desktop-$Version-full.nupkg") -Payload $publish
+    if ($CopyToDesktop) {
+        $destination = Join-Path $desktop 'Hotspot Setup.exe'
+        $pending = Join-Path $desktop ([IO.Path]::GetRandomFileName())
+        try {
+            [IO.File]::Copy($installer, $pending)
+            if ([IO.File]::Exists($destination)) {
+                [IO.File]::Replace($pending, $destination, [NullString]::Value)
+            } else {
+                [IO.File]::Move($pending, $destination)
+            }
+        } finally {
+            [IO.File]::Delete($pending)
+        }
+        Write-Output "Desktop installer ready: $destination"
+    }
     Write-Output "Installer ready: $installer"
 } finally {
     $env:HOTSPOT_BIN = $previousOutput

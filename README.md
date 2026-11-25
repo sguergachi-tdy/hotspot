@@ -217,6 +217,8 @@ then runs the pinned Velopack tool (Squirrel's successor). Distribute `Releases\
 the other generated packages are for future updates and portable use. Increment the three-part version
 for each release. Packaging checks verify the archive's bundled runtime and required binaries, matching
 tray/collector hashes, excluded test/debug files, and fast-exit install/update/uninstall hooks without installing.
+Add `-CopyToDesktop` to also replace **Hotspot Setup.exe** on your Desktop after those checks pass.
+This only refreshes the installer; it does not install or restart Hotspot.
 No update server or automatic update checks are configured.
 The installer is unsigned, so Windows may show an unknown-publisher/SmartScreen warning.
 Exit a previously running portable/development copy before installing or launching the installed copy:
