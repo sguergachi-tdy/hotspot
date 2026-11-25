@@ -488,9 +488,10 @@ internal sealed class Sparkline : Control
     /// <summary>Reserves the same horizontal axis for the trace, cursor, and event dots.</summary>
     private Rectangle PlotBounds()
     {
-        int label = DarkUi.Scale(144, DeviceDpi);
         int gap = DarkUi.Scale(DarkUi.Grid, DeviceDpi);
-        return new Rectangle(label, Padding.Top + gap, Width - label - ValueWidth() - gap,
+        // Both Live rows start just after the wider Memory label.
+        int left = TextRenderer.MeasureText(SignalMetric.Memory.Label, Font, Size.Empty, TextFormatFlags.NoPadding).Width + gap;
+        return new Rectangle(left, Padding.Top + gap, Width - left - ValueWidth() - gap,
             Math.Max(1, Height - Padding.Vertical - 2 * gap));
     }
 
