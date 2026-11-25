@@ -6,3 +6,4 @@
 - Use at most one short line of evidence, such as `RAM at 92%`. Don't repeat the graphs as a list of readings or add MB totals, free space, or per-process breakdowns to that line.
 - Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
 - Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.
+- Live graphs always show Memory and CPU, regardless of the bottleneck or hovered time. Labels stay grey, including when focused. Percentage values are orange at 85% CPU or 90% RAM and grey otherwise. These match the collector's warning thresholds.

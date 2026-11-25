@@ -406,6 +406,7 @@ internal static class SignalPlot
 /// <summary>Number and recent trend in one compact row, rather than a disconnected KPI tile.</summary>
 internal sealed class Sparkline : Control
 {
+    private const double CpuHighPercent = 85, MemoryHighPercent = 90;
     private IReadOnlyList<ServiceMessage> _samples = [];
     private IReadOnlyList<long> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
@@ -453,7 +454,7 @@ internal sealed class Sparkline : Control
         Rectangle plot = PlotBounds();
         double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
-        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height / 2), Focused ? DarkUi.Accent : DarkUi.Muted);
+        DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height / 2), DarkUi.Muted);
         DarkUi.Write(e.Graphics, $"0-{_metric.Format(top)}", Font, new Rectangle(0, y + height / 2, plot.Left, height / 2), DarkUi.Muted);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (plot.Width > 0 && _selected >= 0)
@@ -474,8 +475,10 @@ internal sealed class Sparkline : Control
             }
         }
         int valueWidth = DarkUi.Scale(72, DeviceDpi);
+        bool high = _metric == SignalMetric.Cpu && value >= CpuHighPercent ||
+            _metric == SignalMetric.Memory && value >= MemoryHighPercent;
         DarkUi.Write(e.Graphics, double.IsFinite(value) ? _metric.Format(value) : "n/a", Font,
-            new Rectangle(Width - valueWidth, y, valueWidth, height), _selected >= 0 ? DarkUi.Accent : DarkUi.Text, TextFormatFlags.Right);
+            new Rectangle(Width - valueWidth, y, valueWidth, height), high ? DarkUi.Accent : DarkUi.Muted, TextFormatFlags.Right);
     }
 
     /// <summary>Reserves the same horizontal axis for the trace, cursor, and event dots.</summary>

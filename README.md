@@ -53,7 +53,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
 * **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
-  bottleneck's resource, or CPU if there is no separate resource to show. Move the pointer across either graph to
+  CPU use. These two graphs never switch resources. Labels stay grey, and percentage values turn orange at
+  85% CPU or 90% RAM use. Lower and unavailable values stay grey. Move the pointer across either graph to
   preview the readings and diagnosis at that time. Move off the graph to return to Live. Dots mark when Hotspot
   detected a new or different bottleneck. Click a dot or use the arrow keys to keep a sample selected, then press Esc or End to return to Live.
   The popup always docks to the notification-area corner,

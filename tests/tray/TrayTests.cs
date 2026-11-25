@@ -497,7 +497,7 @@ internal static class TrayTests
         Check(Descendants((Control)Get(flyout, "_diagnosis")!).OfType<Label>().All(l => l is DarkLabel && l.Left == 0),
             "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2 && memoryGraph.AccessibleName == SignalMetric.Memory.Label &&
-            resourceGraph.AccessibleName == SignalMetric.Cpu.Label, "Live graphs RAM use instead of app wake delay alongside the relevant resource");
+            resourceGraph.AccessibleName == SignalMetric.Cpu.Label, "Live always graphs RAM and CPU");
         Check(((Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!).Height == DarkUi.Scale(24, flyout.DeviceDpi),
             "one-line evidence keeps the next step directly beneath it without an empty line");
         Check(diagnosisView.Controls.OfType<Label>().All(l => l.Visible == (l.Text.Length > 0)) &&
@@ -520,8 +520,8 @@ internal static class TrayTests
         Check(diagnosisView.AccessibleDescription!.Contains("GPU memory near full / suspected") &&
             ((Label)Get(diagnosisView, "_evidence")!).Text == "GPU memory: 92%" &&
             ((Label)Get(diagnosisView, "_clues")!).Text == "Also: Power saving mode" &&
-            ((Sparkline)Get(flyout, "_resource")!).AccessibleDescription!.Contains("GPU memory: 92%"),
-            "Live shows one short GPU memory reading and only the highest-priority supporting clue");
+            ((Sparkline)Get(flyout, "_resource")!).AccessibleName == SignalMetric.Cpu.Label,
+            "Live keeps the CPU graph while showing a short GPU diagnosis and one supporting clue");
         SaveScreenshot(flyout, screenshots, "live-gpu-memory-clue.png");
         flyout.RecordSample(new ServiceMessage { Time = start + 2000, Cpu = first.Cpu, NormalLateMs = first.NormalLateMs });
         flyout.UpdateContent(true, first, [incident], []);
@@ -1173,7 +1173,7 @@ internal static class TrayTests
         Check(memory.AccessibleDescription!.Contains("Memory: 51%") && flyout.ActiveControl == focus,
             "hovering RAM previews a recorded second without stealing focus");
         Hover(resource, 3);
-        Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Disk.Label &&
+        Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Cpu.Label &&
             diagnosis.AccessibleDescription!.Contains("Disk requests: 70 ms") &&
             resource.RectangleToScreen(resource.ClientRectangle) == graphPosition,
             "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
@@ -1216,6 +1216,46 @@ internal static class TrayTests
         flyout.UpdateContent(true, Sample(60, 58), [], []);
         Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new long[] { start + 2000 }),
             "when the selected second ages out, Live resumes without moving its expired event dot to a newer sample");
+        flyout.UpdateContent(true, new ServiceMessage
+        {
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 86, MemoryLoad = 92,
+            HardFaults = 1064, Findings = [new FindingRow { Category = "memory", Culprit = "app.exe", Detail = "Hard page faults: 1064/s." }]
+        }, [], []);
+        Check(resource.AccessibleName == SignalMetric.Cpu.Label && memory.AccessibleName == SignalMetric.Memory.Label,
+            "a paging diagnosis cannot replace either Live graph");
+        SaveScreenshot(flyout, screenshots, "live-fixed-cpu-memory.png");
+
+        foreach ((Sparkline graph, SignalMetric metric, int threshold) in new[]
+            { (resource, SignalMetric.Cpu, 85), (memory, SignalMetric.Memory, 90) })
+        {
+            graph.Focus();
+            foreach (int value in new[] { threshold - 1, threshold })
+                foreach (int selected in new[] { -1, 0 })
+                {
+                    graph.UpdateSignal([new ServiceMessage { Time = start, Cpu = value, MemoryLoad = value }], metric, selected);
+                    using var frame = new Bitmap(graph.Width, graph.Height);
+                    graph.DrawToBitmap(frame, graph.ClientRectangle);
+                    int valueLeft = graph.Width - DarkUi.Scale(72, graph.DeviceDpi);
+                    int labelRight = Plot(graph).Left;
+                    bool orangeLabel = false, orangeValue = false, greyValue = false;
+                    for (int x = 0; x < frame.Width; x++)
+                        for (int y = graph.Padding.Top; y < frame.Height; y++)
+                        {
+                            Color pixel = frame.GetPixel(x, y);
+                            bool orange = Math.Abs(pixel.R - DarkUi.Accent.R) <= 3 &&
+                                Math.Abs(pixel.G - DarkUi.Accent.G) <= 3 && Math.Abs(pixel.B - DarkUi.Accent.B) <= 3;
+                            if (x < labelRight) orangeLabel |= orange;
+                            if (x >= valueLeft)
+                            {
+                                orangeValue |= orange;
+                                greyValue |= pixel.R > 80 && pixel.B > pixel.R && pixel.B - pixel.R < 40;
+                            }
+                        }
+                    Check(!orangeLabel && orangeValue == (value >= threshold) && (value >= threshold || greyValue),
+                        $"{metric.Label} labels stay grey when focused, and {value}% is coloured by its threshold in {(selected < 0 ? "Live" : "preview")} " +
+                        $"(orange label: {orangeLabel}, orange value: {orangeValue}, grey value: {greyValue})");
+                }
+        }
         flyout.Hide();
     }
 

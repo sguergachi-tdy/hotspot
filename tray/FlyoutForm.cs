@@ -218,9 +218,8 @@ internal sealed class FlyoutForm : DarkWindow
         _diagnosis.ShowDiagnosis(shown, _liveState, live: _liveSample is not null && selected < 0 && !sameProcess, reviewing: selected >= 0);
         _hungKill.SetTarget(hungTarget);
         IReadOnlyList<ServiceMessage> visible = _liveSample is null ? [] : _samples;
-        SignalMetric resource = shown is null ? SignalMetric.Cpu : IncidentPresentation.Resource(shown);
         _memory.UpdateSignal(visible, SignalMetric.Memory, selected);
-        _resource.UpdateSignal(visible, resource == SignalMetric.Memory ? SignalMetric.Cpu : resource, selected, _liveSample is null ? [] : _bottlenecks);
+        _resource.UpdateSignal(visible, SignalMetric.Cpu, selected, _liveSample is null ? [] : _bottlenecks);
     }
 
     /// <summary>Escape exits a mouse preview without dismissing the popup, even if the graph does not have focus.</summary>
