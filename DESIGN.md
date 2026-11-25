@@ -7,5 +7,5 @@
 - Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
 - Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.
 - Live graphs always show Memory and CPU, regardless of the bottleneck or hovered time. Labels stay grey, including when focused. Values turn yellow above 80% and stay grey at 80% or below. This display rule does not change bottleneck detection.
-- Avoid redundant labels. Percentage graphs need only a resource name and current value, not a 0-100% range or an instructional caption. The whole graph area, including space between traces, supports hover inspection.
+- Avoid redundant labels. Percentage graphs need only a resource name and current value, not a 0-100% range or an instructional caption. The whole graph area supports hover inspection, with one continuous playhead across both traces.
 - Keep Last incident anchored above the graphs. Changing diagnosis or warning text must not move the incident row, the graphs, or the popup.

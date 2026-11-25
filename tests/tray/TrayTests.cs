@@ -1175,6 +1175,17 @@ internal static class TrayTests
             Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
         }
         void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
+        void CheckPlayhead(int second)
+        {
+            Rectangle ramRow = flyout.RectangleToClient(memory.RectangleToScreen(memory.ClientRectangle));
+            Rectangle cpuRow = flyout.RectangleToClient(resource.RectangleToScreen(resource.ClientRectangle));
+            int x = ramRow.Left + SignalPlot.X(start + second * 1000, samples, Plot(memory));
+            using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
+            flyout.DrawToBitmap(frame, flyout.ClientRectangle);
+            Check(x == cpuRow.Left + SignalPlot.X(start + second * 1000, samples, Plot(resource)) &&
+                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() != DarkUi.Background.ToArgb()),
+                $"the playhead is unbroken from Memory through CPU at {flyout.DeviceDpi} DPI");
+        }
         Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
         Control? focus = flyout.ActiveControl;
         Hover(memory, 54);
@@ -1192,6 +1203,7 @@ internal static class TrayTests
             diagnosis.AccessibleDescription!.Contains("Disk requests: 70 ms") &&
             resource.RectangleToScreen(resource.ClientRectangle) == graphPosition,
             "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
+        CheckPlayhead(3);
         Hover(resource, 28);
         Check(memory.AccessibleDescription.StartsWith("Live."), "hovering a recording gap does not preview an invented reading");
         Hover(resource, 1);
@@ -1221,6 +1233,7 @@ internal static class TrayTests
         ChangeDpi(flyout, originalDpi * 5 / 4);
         Hover(memory, 3);
         Check(memory.AccessibleDescription.Contains("Memory: 73%"), "hover uses the scaled plot after a DPI change");
+        CheckPlayhead(3);
         SaveScreenshot(flyout, screenshots, "live-bottleneck-hover-scaled.png");
         Leave(memory);
         ChangeDpi(flyout, originalDpi);

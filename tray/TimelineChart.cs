@@ -365,7 +365,8 @@ internal static class SignalPlot
         Math.Max(metric.Floor, samples.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(0).Max());
 
     /// <summary>Draws a thin trace, one salient point, and disconnected observations without false continuity.</summary>
-    public static void Draw(Graphics g, IReadOnlyList<ServiceMessage> samples, SignalMetric metric, Rectangle plot, double top, Color color, int focus = -1)
+    public static void Draw(Graphics g, IReadOnlyList<ServiceMessage> samples, SignalMetric metric, Rectangle plot, double top, Color color,
+        int focus = -1, bool outlineFocus = true)
     {
         if (samples.Count == 0 || plot.Width <= 0 || plot.Height <= 0) return;
         using var pen = new Pen(color, Math.Max(1, g.DpiX / 96f));
@@ -393,9 +394,12 @@ internal static class SignalPlot
             PointF p = Point(highlight);
             if (focus >= 0)
             {
-                using var ring = new SolidBrush(DarkUi.Background);
+                if (outlineFocus)
+                {
+                    using var ring = new SolidBrush(DarkUi.Background);
+                    g.FillEllipse(ring, p.X - 4, p.Y - 4, 8, 8);
+                }
                 using var selected = new SolidBrush(DarkUi.Accent);
-                g.FillEllipse(ring, p.X - 4, p.Y - 4, 8, 8);
                 g.FillEllipse(selected, p.X - 2.5f, p.Y - 2.5f, 5, 5);
             }
             else g.FillEllipse(dot, p.X - 2, p.Y - 2, 4, 4);
@@ -455,14 +459,14 @@ internal sealed class Sparkline : Control
         double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
         DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height), DarkUi.Muted);
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         if (plot.Width > 0 && _selected >= 0)
         {
-            using var cursor = new Pen(DarkUi.Muted);
+            using var cursor = new SolidBrush(DarkUi.Muted);
             int x = SignalPlot.X(_samples[_selected].Time, _samples, plot);
-            e.Graphics.DrawLine(cursor, x, MarkerY(plot), x, plot.Bottom);
+            e.Graphics.FillRectangle(cursor, x, 0, 1, ClientSize.Height);
         }
-        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent, _selected);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent, _selected, outlineFocus: false);
         if (plot.Width > 0 && _bottlenecks.Count > 0)
         {
             int radius = DarkUi.Scale(3, DeviceDpi);
