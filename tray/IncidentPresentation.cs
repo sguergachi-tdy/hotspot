@@ -40,7 +40,7 @@ internal static class IncidentPresentation
         Cause(message) is { Category: not ("latency" or "stall") } cause && Mechanism(cause.Category) is not null;
 
     /// <summary>Other measured clues for the same lag, without repeating the headline.</summary>
-    public static string Clues(ServiceMessage message)
+    public static string Clues(ServiceMessage message, int maxClues = int.MaxValue)
     {
         string? headline = Mechanism(Cause(message)?.Category);
         IEnumerable<string> others = message.Findings
@@ -48,7 +48,7 @@ internal static class IncidentPresentation
             .OrderByDescending(f => f.Category == "disk-space")
             .Select(f => Mechanism(f.Category)).OfType<string>()
             .Where(name => name != headline).Distinct();
-        string list = string.Join(", ", others);
+        string list = string.Join(", ", others.Take(maxClues));
         return list.Length == 0 ? "" : $"Also: {list}";
     }
 
@@ -72,6 +72,29 @@ internal static class IncidentPresentation
             detail = detail.Replace(". Process private memory: ", ".\nProcess private memory: ", StringComparison.Ordinal);
         }
         return detail.Replace(';', ',');
+    }
+
+    /// <summary>Shows one reading for the suspected bottleneck. Detailed evidence belongs in the incident report.</summary>
+    public static string LiveEvidence(ServiceMessage message)
+    {
+        FindingRow? cause = Cause(message);
+        if (cause?.Category is "driver" or "power-mode" or "kernel-ram" or "pending-writes" ||
+            ResourceFor(cause) is not { } metric) return "";
+        double value = metric.Value(message);
+        if (!double.IsFinite(value) || value < 0) return "";
+        string reading = metric.Format(value);
+        return metric switch
+        {
+            _ when metric == SignalMetric.Memory => $"RAM at {reading}",
+            _ when metric == SignalMetric.Commit => $"Committed memory at {reading} of limit",
+            _ when metric == SignalMetric.Disk => $"Disk requests: {value:0} ms",
+            _ when metric == SignalMetric.Cpu => $"CPU at {reading}",
+            _ when metric == SignalMetric.Gpu => $"GPU at {reading}",
+            _ when metric == SignalMetric.CpuClock => $"CPU at {reading} of base speed",
+            _ when metric == SignalMetric.CpuLimit => $"CPU limited to {reading} of base speed",
+            _ when metric == SignalMetric.DriveFree => $"{reading} free on Windows drive",
+            _ => $"{metric.Label}: {reading}"
+        };
     }
 
     /// <summary>Offers a reversible next step, never a suggestion to terminate system or driver processes.</summary>
@@ -139,11 +162,14 @@ internal static class IncidentPresentation
     }
 
     /// <summary>Uses the highest-priority finding to choose the one relevant resource graph.</summary>
-    public static SignalMetric Resource(ServiceMessage message) => Cause(message)?.Category switch
+    public static SignalMetric Resource(ServiceMessage message) => ResourceFor(Cause(message)) ?? SignalMetric.Cpu;
+
+    /// <summary>Maps a finding to its recorded signal, if it has one.</summary>
+    private static SignalMetric? ResourceFor(FindingRow? cause) => cause?.Category switch
     {
         "cpu" => SignalMetric.Cpu,
-        "memory" => Cause(message)!.Detail.Contains("fault", StringComparison.OrdinalIgnoreCase)
-            ? SignalMetric.Paging : Cause(message)!.Detail.StartsWith("commit", StringComparison.OrdinalIgnoreCase) ? SignalMetric.Commit : SignalMetric.Memory,
+        "memory" => cause.Detail.Contains("fault", StringComparison.OrdinalIgnoreCase)
+            ? SignalMetric.Paging : cause.Detail.StartsWith("commit", StringComparison.OrdinalIgnoreCase) ? SignalMetric.Commit : SignalMetric.Memory,
         "disk" => SignalMetric.Disk,
         "gpu" => SignalMetric.Gpu,
         "power" => SignalMetric.CpuClock,
@@ -159,7 +185,7 @@ internal static class IncidentPresentation
         "pending-writes" => SignalMetric.PendingWrites,
         "disk-space" => SignalMetric.DriveFree,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
-        _ => SignalMetric.Cpu
+        _ => null
     };
 
     /// <summary>Recorded resource clues with their supporting measurements, without turning missing data into zero.</summary>
@@ -314,7 +340,7 @@ internal sealed class DiagnosisView : UserControl
         Controls.Add(_what);
     }
 
-    /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.
+    /// <summary>Updates one ranked diagnosis; saved incident reports keep the full evidence.
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
     public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false, bool reviewing = false)
     {
@@ -336,10 +362,10 @@ internal sealed class DiagnosisView : UserControl
         _what.Text = _reviewing && message is not null
             ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
-        _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
+        _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
         _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
-        _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message);
+        _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message, _compact ? 1 : int.MaxValue);
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         _tip.SetToolTip(_clues, _clues.Text);
@@ -365,7 +391,7 @@ internal sealed class DiagnosisView : UserControl
             label.Visible = shown;
             if (!shown) continue;
             if (label == _next && _evidence.Text.Length > 0) y += actionGap;
-            bool wraps = label == _evidence && (label.Text.Contains('\n') || width > 0 &&
+            bool wraps = !_compact && label == _evidence && (label.Text.Contains('\n') || width > 0 &&
                 TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > width);
             int height = wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);

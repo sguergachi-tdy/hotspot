@@ -49,6 +49,7 @@ Adaptive (default), Always, Off.
 The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Consolas),
 with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
 Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
+See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
 * **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
@@ -64,11 +65,12 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
   apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
-  collapse upward rather than leaving gaps between lines. RAM pressure puts system RAM and process private memory on
-  separate lines when both are measured. A small gap separates the evidence from the next step.
+  collapse upward rather than leaving gaps between lines. Live uses one short reading, such as `RAM at 92%`.
+  Full evidence, including available RAM and process private memory, stays in the incident report.
+  A small gap separates the evidence from the next step.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
-  glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The warning and Last incident follow
+  glyphs at any DPI. The warning and Last incident follow
   the shown diagnosis without blank lines. A section gap separates Last incident from the graphs.
   The popup reserves enough height for the longest diagnosis, Last incident, and a status line so live updates neither
   resize the window nor move the graphs.

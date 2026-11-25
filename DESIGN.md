@@ -1,0 +1,8 @@
+# Hotspot design
+
+## Live is glanceable
+
+- Lead with the suspected bottleneck and the app or resource involved. Say when the cause is unknown.
+- Use at most one short line of evidence, such as `RAM at 92%`. Don't repeat the graphs as a list of readings or add MB totals, free space, or per-process breakdowns to that line.
+- Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
+- Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.

@@ -507,15 +507,21 @@ internal static class TrayTests
         var graphicsDelay = new ServiceMessage
         {
             Type = "sample", Time = start + 1000, Health = "warn", NormalLateMs = 45, GpuMemoryUsedMb = 3680, GpuMemoryCapacityMb = 4000,
-            Findings = [new FindingRow { Category = "gpu-memory", Culprit = "Graphics memory",
-                Detail = "3680 of 4000 MB used; an engine on that GPU is 28% busy", Severity = "warn" }]
+            Findings =
+            [
+                new FindingRow { Category = "gpu-memory", Culprit = "Graphics memory",
+                    Detail = "3680 of 4000 MB used. An engine on that GPU is 28% busy.", Severity = "warn" },
+                new FindingRow { Category = "power-mode", Culprit = "Power mode" },
+                new FindingRow { Category = "core-type", Culprit = "Efficiency cores" }
+            ]
         };
         flyout.RecordSample(graphicsDelay);
         flyout.UpdateContent(true, graphicsDelay, [incident], []);
         Check(diagnosisView.AccessibleDescription!.Contains("GPU memory near full / suspected") &&
-            diagnosisView.AccessibleDescription.Contains("3680 of 4000 MB used") &&
+            ((Label)Get(diagnosisView, "_evidence")!).Text == "GPU memory: 92%" &&
+            ((Label)Get(diagnosisView, "_clues")!).Text == "Also: Power saving mode" &&
             ((Sparkline)Get(flyout, "_resource")!).AccessibleDescription!.Contains("GPU memory: 92%"),
-            "Live shows the suspected GPU memory bottleneck and its measured value");
+            "Live shows one short GPU memory reading and only the highest-priority supporting clue");
         SaveScreenshot(flyout, screenshots, "live-gpu-memory-clue.png");
         flyout.RecordSample(new ServiceMessage { Time = start + 2000, Cpu = first.Cpu, NormalLateMs = first.NormalLateMs });
         flyout.UpdateContent(true, first, [incident], []);
@@ -1131,7 +1137,7 @@ internal static class TrayTests
         {
             Type = "sample", Time = start + second * 1000, MemoryLoad = ram, Cpu = finding is null ? 12 : 96,
             Findings = finding is null ? [] : [finding], Health = finding is null ? "good" : "bad",
-            NormalLateMs = finding is null ? 0 : 104
+            NormalLateMs = finding is null ? 0 : 104, DiskLatencyMs = finding?.Category == "disk" ? 70 : 1
         };
         var cpu = new FindingRow { Category = "cpu", Culprit = "renderer.exe", Detail = "96% CPU", Pid = 1234, Created = 1 };
         var disk = new FindingRow { Category = "disk", Culprit = "Windows drive", Detail = "Requests averaged 70 ms." };
@@ -1168,7 +1174,7 @@ internal static class TrayTests
             "hovering RAM previews a recorded second without stealing focus");
         Hover(resource, 3);
         Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Disk.Label &&
-            diagnosis.AccessibleDescription!.Contains("Requests averaged 70 ms") &&
+            diagnosis.AccessibleDescription!.Contains("Disk requests: 70 ms") &&
             resource.RectangleToScreen(resource.ClientRectangle) == graphPosition,
             "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
         Hover(resource, 28);
@@ -1271,11 +1277,9 @@ internal static class TrayTests
             var evidence = (Label)Get(view, "_evidence")!;
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
-            Check(evidence.Text == "RAM is 92% full (1203 MB free).\nProcess private memory: 2741 MB." &&
-                evidence.Height >= 2 * DarkUi.TextHeight(evidence.Font) &&
-                evidence.Height < 2 * DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
+            Check(evidence.Text == "RAM at 92%" && evidence.Height == DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
                 next.Top == evidence.Bottom + DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
-                "RAM evidence fits two lines, with a small gap before the action and no semicolons");
+                "Live RAM evidence shows just the percentage on one line");
             Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
                 "a live suspect attributed to one process offers a named, accessible kill command");
             Check(kill.Right == view.ClientSize.Width && kill.Top == who.Top && kill.Height == who.Height &&
@@ -1359,7 +1363,9 @@ internal static class TrayTests
             using (var report = new DiagnosisView())
             {
                 report.ShowDiagnosis(Live(Suspect(victim.Id, created)));
-                Check(!((KillCommand)Get(report, "_kill")!).Button.Visible, "a historical diagnosis never offers to kill");
+                Check(!((KillCommand)Get(report, "_kill")!).Button.Visible &&
+                    ((Label)Get(report, "_evidence")!).Text == "RAM is 92% full (1203 MB free).\nProcess private memory: 2741 MB.",
+                    "a historical diagnosis keeps the detailed RAM evidence and never offers to kill");
             }
 
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
