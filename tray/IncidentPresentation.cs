@@ -104,8 +104,12 @@ internal static class IncidentPresentation
 }
 
 /// <summary>A labeled signal with a stable minimum scale; unavailable values are NaN, never zero.</summary>
-internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format, string Help, bool LowerIsWorse = false)
+internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> Value, double Floor, Func<double, string> Format,
+    string Definition, string HighReading, bool LowerIsWorse = false)
 {
+    public const string HighReadingLabel = "If High:";
+    public string Help => $"{Definition}\n{HighReadingLabel} {HighReading}";
+
     /// <summary>The worst finite saved value; a reduced performance guarantee is worse, not a higher one.</summary>
     public double Worst(IEnumerable<ServiceMessage> samples)
     {
@@ -114,36 +118,51 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     }
 
     public static readonly SignalMetric AppWake = new("App wake", s => s.NormalLateMs, 50, v => $"{v:0}ms",
-        "How late a Hotspot test thread ran when it had to take turns with regular apps. Long delays can mean apps are waiting for CPU time.");
+        "How late a Hotspot test thread ran when it had to take turns with regular apps.",
+        "Apps may be waiting for CPU time.");
     public static readonly SignalMetric CriticalWake = new("Critical wake", s => s.RtLateMs, 10, v => $"{v:0.0}ms",
-        "How late a Hotspot test thread ran even though Windows gives it a turn before regular app threads. Long delays can point to drivers or CPU power saving.");
+        "How late a Hotspot test thread ran even though Windows gives it a turn before regular app threads.",
+        "Drivers or CPU power saving may be causing delays.");
     public static readonly SignalMetric Cpu = new("CPU", s => s.Cpu, 100, v => $"{v:0}%",
-        "CPU use across all cores. High use can make apps wait for CPU time; low use can still hide one busy core.");
+        "CPU use across all cores.",
+        "Apps may wait for CPU time; low total use can still hide one busy core.");
     public static readonly SignalMetric CpuClock = new("CPU clock", s => s.CpuPerformance < 0 ? double.NaN : s.CpuPerformance, 100, v => $"{v:0}%",
-        "Average CPU speed, where 100% is the CPU's base speed. Low speed can slow apps when the CPU has work to do, but it's normal when idle.");
+        "Average CPU speed, where 100% is the CPU's base speed.",
+        "Speed is less likely to be the bottleneck; low speed can slow apps under load but is normal when idle.");
     public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%",
-        "How much CPU performance Windows says it can guarantee, where 100% is base speed. A low limit can slow apps but doesn't tell you why the limit is there.", LowerIsWorse: true);
+        "How much CPU performance Windows says it can guarantee, where 100% is base speed.",
+        "The limit is less likely to slow apps; a low limit can hold them back without telling you why.", LowerIsWorse: true);
     public static readonly SignalMetric CoreCpu = new("Busy CPU core", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
-        "Use of the busiest CPU core, measured per hardware thread (logical core). One busy core can slow apps even when total CPU use is low.");
+        "Use of the busiest CPU core, measured per hardware thread (logical core).",
+        "One busy core can slow apps even when total CPU use is low.");
     public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}",
-        "How many threads are ready to run but still waiting for CPU time. A queue that stays high can slow apps.");
+        "How many threads are ready to run but still waiting for CPU time.",
+        "Apps can slow down if threads keep waiting.");
     public static readonly SignalMetric PageTraffic = new("Page traffic",
         s => s.PagesInput < 0 || s.PagesOutput < 0 ? double.NaN : s.PagesInput + s.PagesOutput, 1000, v => $"{v:0}/s",
-        "How many chunks of memory Windows reads from or writes to storage per second. Heavy traffic when RAM is nearly full can slow apps.");
+        "How many chunks of memory Windows reads from or writes to storage per second.",
+        "Apps can slow down if RAM is also nearly full.");
     public static readonly SignalMetric Gpu = new("GPU", s => s.Gpu < 0 ? double.NaN : s.Gpu, 100, v => $"{v:0}%",
-        "Use of the busiest part of the GPU, such as the part that draws graphics or plays video. High use can make graphics stutter.");
+        "Use of the busiest part of the GPU, such as the part that draws graphics or plays video.",
+        "Graphics may stutter.");
     public static readonly SignalMetric DpcIsr = new("DPC + ISR", s => s.Dpc + s.Isr, 25, v => $"{v:0.0}%",
-        "Share of CPU time spent responding to devices and doing follow-up work for drivers. High use can delay apps; a low average can hide heavy driver work on one CPU core.");
+        "Share of CPU time spent responding to devices and doing follow-up work for drivers.",
+        "Driver work can delay apps; a low average can hide heavy driver work on one CPU core.");
     public static readonly SignalMetric Memory = new("Memory", s => s.MemoryLoad, 100, v => $"{v:0}%",
-        "How much RAM is in use. When it's nearly full, Windows may rely on slower storage.");
+        "How much RAM is in use.",
+        "Windows may rely on slower storage as RAM fills up.");
     public static readonly SignalMetric Commit = new("Commit", s => s.Commit, 100, v => $"{v:0}%",
-        "Memory Windows has promised to back with RAM or space set aside on disk, as a share of its limit. Near the limit, apps may not be able to get more memory.");
+        "Memory Windows has promised to back with RAM or space set aside on disk, as a share of its limit.",
+        "Apps may not be able to get more memory.");
     public static readonly SignalMetric Paging = new("Paging", s => s.HardFaults < 0 ? double.NaN : s.HardFaults, 1000, v => $"{v:0}/s",
-        "How many times per second a thread needs data from storage because it isn't in RAM. Frequent reads can make apps wait for data.");
+        "How many times per second a thread needs data from storage because it isn't in RAM.",
+        "Apps may spend more time waiting for data.");
     public static readonly SignalMetric CoreInterrupts = new("Core interrupts", s => s.MaxCoreInterrupt, 25, v => $"{v:0.0}%",
-        "The highest share of time any CPU core spent handling device signals and driver work, measured per hardware thread. High use can delay apps on that core.");
+        "The highest share of time any CPU core spent handling device signals and driver work, measured per hardware thread.",
+        "Apps on that core can wait longer for CPU time.");
     public static readonly SignalMetric Disk = new("Disk", s => s.DiskLatencyMs < 0 ? double.NaN : s.DiskLatencyMs, 50, v => $"{v:0}ms",
-        "Average time to finish a read or write on the slowest drive in the sample. Long waits can slow apps that need to read or save files.");
+        "Average time to finish a read or write on the slowest drive in the sample.",
+        "Apps may wait longer to read or save files.");
 }
 
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.

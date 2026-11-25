@@ -13,7 +13,9 @@ internal sealed class TimelineChart : Control
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private const int HelpDurationMs = 12000;
     private const int HelpWidth = 320;
-    private const TextFormatFlags HelpTextFlags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+    private const TextFormatFlags HelpBaseFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+    private const TextFormatFlags HelpTextFlags = HelpBaseFlags | TextFormatFlags.WordBreak;
+    private const TextFormatFlags HelpLabelFlags = HelpBaseFlags | TextFormatFlags.SingleLine;
     private readonly ToolTip _tip = new() { ShowAlways = true, OwnerDraw = true };
     private int _helpRow = -1;
     /// <summary>The age counts whole seconds, so it is rechecked once a second.</summary>
@@ -66,27 +68,43 @@ internal sealed class TimelineChart : Control
         _tip.Popup += (_, e) =>
         {
             if (_helpRow < 0) return;
-            int padding = Scale(DarkUi.ItemGap * 2);
             int width = Scale(HelpWidth);
-            int height = TextRenderer.MeasureText(_metrics[_helpRow].Help, Font, new Size(width - 2 * padding, int.MaxValue), HelpTextFlags).Height;
-            e.ToolTipSize = new Size(width, 2 * padding + DarkUi.LineHeight(Font, DeviceDpi) + height);
+            using var bold = new Font(Font, FontStyle.Bold);
+            var layout = LayoutHelp(_metrics[_helpRow], width, bold);
+            e.ToolTipSize = new Size(width, Math.Max(layout.Prefix.Bottom, layout.Reading.Bottom) + layout.Title.Top);
         };
         _tip.Draw += (_, e) =>
         {
             if (_helpRow < 0) return;
-            int padding = Scale(DarkUi.ItemGap * 2);
-            int heading = DarkUi.LineHeight(Font, DeviceDpi);
+            SignalMetric metric = _metrics[_helpRow];
+            using var bold = new Font(Font, FontStyle.Bold);
+            var layout = LayoutHelp(metric, e.Bounds.Width, bold);
             e.Graphics.Clear(DarkUi.Background);
             using var border = new Pen(DarkUi.Border);
             e.Graphics.DrawRectangle(border, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-            DarkUi.Write(e.Graphics, _metrics[_helpRow].Label, Font,
-                new Rectangle(padding, padding, e.Bounds.Width - 2 * padding, heading), DarkUi.Accent);
-            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Font,
-                new Rectangle(padding, padding + heading, e.Bounds.Width - 2 * padding, e.Bounds.Height - 2 * padding - heading),
-                DarkUi.Text, HelpTextFlags);
+            DarkUi.Write(e.Graphics, metric.Label, Font, layout.Title, DarkUi.Accent);
+            TextRenderer.DrawText(e.Graphics, metric.Definition, Font, layout.Definition, DarkUi.Text, HelpTextFlags);
+            TextRenderer.DrawText(e.Graphics, SignalMetric.HighReadingLabel, bold, layout.Prefix, DarkUi.Text, HelpLabelFlags);
+            TextRenderer.DrawText(e.Graphics, metric.HighReading, Font, layout.Reading, DarkUi.Text, HelpTextFlags);
         };
         _ageTimer.Tick += (_, _) => RefreshAge();
         _ageTimer.Start();
+    }
+
+    /// <summary>Measures the same bounds for the popup and its mixed-weight text.</summary>
+    private (Rectangle Title, Rectangle Definition, Rectangle Prefix, Rectangle Reading) LayoutHelp(SignalMetric metric, int width, Font bold)
+    {
+        int padding = Scale(DarkUi.ItemGap * 2);
+        int gap = Scale(DarkUi.ItemGap / 2);
+        int textWidth = width - 2 * padding;
+        var title = new Rectangle(padding, padding, textWidth, DarkUi.LineHeight(Font, DeviceDpi));
+        Rectangle Paragraph(string text, int x, int y, int availableWidth) => new(x, y, availableWidth,
+            TextRenderer.MeasureText(text, Font, new Size(availableWidth, int.MaxValue), HelpTextFlags).Height);
+        Rectangle definition = Paragraph(metric.Definition, padding, title.Bottom, textWidth);
+        Size prefixSize = TextRenderer.MeasureText(SignalMetric.HighReadingLabel + " ", bold, Size.Empty, HelpLabelFlags);
+        var prefix = new Rectangle(new Point(padding, definition.Bottom + gap), prefixSize);
+        Rectangle reading = Paragraph(metric.HighReading, prefix.Right, prefix.Top, textWidth - prefix.Width);
+        return (title, definition, prefix, reading);
     }
 
     /// <summary>Reads saved samples, retaining gaps and missing values instead of filling them with healthy data.</summary>

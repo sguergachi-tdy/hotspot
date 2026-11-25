@@ -559,19 +559,27 @@ internal static class TrayTests
         var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
         foreach (SignalMetric metric in reportMetrics.Concat([
             SignalMetric.CpuLimit, SignalMetric.CoreCpu, SignalMetric.CpuQueue, SignalMetric.PageTraffic, SignalMetric.Commit]))
-            Check(metric.Help.Count(c => c == '.') <= 2, $"{metric.Label} explains the reading in at most two sentences");
+            Check(metric.Help.Count(c => c == '.') <= 2 &&
+                metric.Help.Split('\n') is [_, var reading] && reading.StartsWith("If High: ", StringComparison.Ordinal),
+                $"{metric.Label} puts the high-reading explanation on its own line in at most two sentences");
         bool darkHelpPainted = false;
         int helpDraws = 0;
         bool helpFits = true;
         helpTip.Draw += (_, e) =>
         {
             helpDraws++;
+            var metric = reportMetrics[(int)Get(reportChart, "_helpRow")!];
             int padding = DarkUi.Scale(DarkUi.ItemGap * 2, reportChart.DeviceDpi);
             int heading = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
-            Size measured = TextRenderer.MeasureText(e.ToolTipText, reportChart.Font,
-                new Size(e.Bounds.Width - 2 * padding, int.MaxValue),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
-            helpFits &= measured.Height <= e.Bounds.Height - 2 * padding - heading;
+            int width = e.Bounds.Width - 2 * padding;
+            int gap = DarkUi.Scale(DarkUi.ItemGap / 2, reportChart.DeviceDpi);
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            using var bold = new Font(reportChart.Font, FontStyle.Bold);
+            Size prefix = TextRenderer.MeasureText("If High: ", bold, Size.Empty, flags | TextFormatFlags.SingleLine);
+            int WrappedHeight(string text, int availableWidth) => TextRenderer.MeasureText(text, reportChart.Font,
+                new Size(availableWidth, int.MaxValue), flags | TextFormatFlags.WordBreak).Height;
+            helpFits &= heading + WrappedHeight(metric.Definition, width) + gap +
+                Math.Max(prefix.Height, WrappedHeight(metric.HighReading, width - prefix.Width)) <= e.Bounds.Height - 2 * padding;
             nint dc = e.Graphics.GetHdc();
             try
             {
