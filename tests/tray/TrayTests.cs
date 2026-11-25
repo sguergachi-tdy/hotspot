@@ -570,15 +570,14 @@ internal static class TrayTests
             helpDraws++;
             var metric = reportMetrics[(int)Get(reportChart, "_helpRow")!];
             int padding = DarkUi.Scale(DarkUi.ItemGap * 2, reportChart.DeviceDpi);
-            int heading = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
+            int lineHeight = DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi);
             int width = e.Bounds.Width - 2 * padding;
-            int gap = DarkUi.Scale(DarkUi.ItemGap / 2, reportChart.DeviceDpi);
             const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
             using var bold = new Font(reportChart.Font, FontStyle.Bold);
             Size prefix = TextRenderer.MeasureText("If High: ", bold, Size.Empty, flags | TextFormatFlags.SingleLine);
             int WrappedHeight(string text, int availableWidth) => TextRenderer.MeasureText(text, reportChart.Font,
                 new Size(availableWidth, int.MaxValue), flags | TextFormatFlags.WordBreak).Height;
-            helpFits &= heading + WrappedHeight(metric.Definition, width) + gap +
+            helpFits &= 2 * lineHeight + WrappedHeight(metric.Definition, width) +
                 Math.Max(prefix.Height, WrappedHeight(metric.HighReading, width - prefix.Width)) <= e.Bounds.Height - 2 * padding;
             nint dc = e.Graphics.GetHdc();
             try
@@ -612,7 +611,7 @@ internal static class TrayTests
                 $"{reportMetrics[i].Label} fits beside its info icon");
         }
         Check(darkHelpPainted, "the displayed tooltip is painted with Hotspot's dark background");
-        Check(helpDraws >= lanes && helpFits, "every signal tooltip draws with room for its full explanation");
+        Check(helpDraws >= lanes && helpFits, "every signal tooltip fits its full explanation and a blank line");
         Check(reportChart.AccessibleDescription!.Contains(SignalMetric.AppWake.Help),
             "screen readers receive the signal explanations");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);

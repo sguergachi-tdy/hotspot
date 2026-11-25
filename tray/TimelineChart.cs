@@ -95,14 +95,14 @@ internal sealed class TimelineChart : Control
     private (Rectangle Title, Rectangle Definition, Rectangle Prefix, Rectangle Reading) LayoutHelp(SignalMetric metric, int width, Font bold)
     {
         int padding = Scale(DarkUi.ItemGap * 2);
-        int gap = Scale(DarkUi.ItemGap / 2);
         int textWidth = width - 2 * padding;
-        var title = new Rectangle(padding, padding, textWidth, DarkUi.LineHeight(Font, DeviceDpi));
+        int lineHeight = DarkUi.LineHeight(Font, DeviceDpi);
+        var title = new Rectangle(padding, padding, textWidth, lineHeight);
         Rectangle Paragraph(string text, int x, int y, int availableWidth) => new(x, y, availableWidth,
             TextRenderer.MeasureText(text, Font, new Size(availableWidth, int.MaxValue), HelpTextFlags).Height);
         Rectangle definition = Paragraph(metric.Definition, padding, title.Bottom, textWidth);
         Size prefixSize = TextRenderer.MeasureText(SignalMetric.HighReadingLabel + " ", bold, Size.Empty, HelpLabelFlags);
-        var prefix = new Rectangle(new Point(padding, definition.Bottom + gap), prefixSize);
+        var prefix = new Rectangle(new Point(padding, definition.Bottom + lineHeight), prefixSize);
         Rectangle reading = Paragraph(metric.HighReading, prefix.Right, prefix.Top, textWidth - prefix.Width);
         return (title, definition, prefix, reading);
     }
