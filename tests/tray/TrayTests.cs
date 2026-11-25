@@ -559,10 +559,7 @@ internal static class TrayTests
         var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
         foreach (SignalMetric metric in reportMetrics.Concat([
             SignalMetric.CpuLimit, SignalMetric.CoreCpu, SignalMetric.CpuQueue, SignalMetric.PageTraffic, SignalMetric.Commit]))
-            Check(metric.Help.Count(c => c == '.') <= 2 &&
-                metric.Help.Contains("high", StringComparison.OrdinalIgnoreCase) &&
-                metric.Help.Contains("low", StringComparison.OrdinalIgnoreCase),
-                $"{metric.Label} explains high and low readings in at most two sentences");
+            Check(metric.Help.Count(c => c == '.') <= 2, $"{metric.Label} explains the reading in at most two sentences");
         bool darkHelpPainted = false;
         int helpDraws = 0;
         bool helpFits = true;
