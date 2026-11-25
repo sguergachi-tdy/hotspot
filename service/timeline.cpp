@@ -27,6 +27,10 @@ std::string SampleHistory::linesSince(int64_t fromMs) const {
   return out;
 }
 
+std::string SampleHistory::linesForIncident(const Incident& incident, int64_t leadMs) const {
+  return linesSince(incident.startMs - (incident.marked ? 0 : leadMs));
+}
+
 Incident SampleHistory::markedIncident(int64_t nowMs, int64_t lookbackMs) const {
   Incident inc;
   inc.marked = true;

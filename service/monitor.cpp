@@ -40,7 +40,7 @@ constexpr int64_t kMarkLookbackMs = 60'000;
 constexpr size_t kMaxTimelineFiles = 50;
 static_assert(kHistorySamples * kTickMs >=
               limits::kIncidentMaxMs + kTimelineLeadMs + limits::kIncidentQuietSeconds * kTickMs);
-static_assert(kHistorySamples * kTickMs >= kMarkLookbackMs + kTimelineLeadMs);
+static_assert(kHistorySamples * kTickMs >= kMarkLookbackMs);
 
 uint64_t ownCpuTime100ns() {
   FILETIME creation, exit, kernel, user;
@@ -237,7 +237,7 @@ void Monitor::handleCommand(const std::string& command) {
 }
 
 void Monitor::recordIncident(const Incident& incident) {
-  std::string timeline = history_.linesSince(incident.startMs - kTimelineLeadMs);
+  std::string timeline = history_.linesForIncident(incident, kTimelineLeadMs);
   writer_.post("incident save", [this, incident, timeline = std::move(timeline)] { saveIncident(incident, timeline); });
 }
 

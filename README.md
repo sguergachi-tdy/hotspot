@@ -37,9 +37,10 @@ Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident
 the suspected culprit above aligned graphs of wake delay, CPU, CPU clock, GPU, DPC/ISR, memory, paging and
 disk latency. If you feel lag the detector missed, press
 **Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline,
-and the incident viewer opens automatically once it is saved. Automatic incidents and recent
-incidents replayed on reconnect do not open the viewer. If the collector is still loading or
-disconnects before completion, wait for it to reconnect and try **Capture now** again.
+without the automatic incidents' extra lead-in. The incident viewer opens automatically once it is
+saved. Automatic incidents and recent incidents replayed on reconnect do not open the viewer. If
+the collector is still loading or disconnects before completion, wait for it to reconnect and try
+**Capture now** again.
 With admin, the **adaptive deep capture** also arms WPR in memory-only circular mode and saves an
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
@@ -124,7 +125,7 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
   In Saved peaks, a dotted line marks the incident start and the shaded band shows its duration.
   Values show independent peaks including the lead-in, not one simultaneous moment.
-  Hover a graph's info icon or label to see what it measures and what a high reading (**If High:**) can mean.
+  Hover a graph's info icon or label to see its scale, what it measures, and what a high reading (**If High:**) can mean.
   **More signals** shows GPU memory, kernel RAM, thread switches, pending writes, and free space on the Windows drive alongside wake delay.
   **Main signals** returns to the original graphs without moving the selected second.
   **Copy report** includes all ranked findings. **Files** opens saved captures.

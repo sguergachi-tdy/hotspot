@@ -83,7 +83,7 @@ internal sealed class TimelineChart : Control
             int width = Scale(HelpWidth);
             using var bold = new Font(Font, FontStyle.Bold);
             var layout = LayoutHelp(_metrics[_helpRow], width, bold);
-            e.ToolTipSize = new Size(width, Math.Max(layout.Prefix.Bottom, layout.Reading.Bottom) + layout.Title.Top);
+            e.ToolTipSize = new Size(width, layout.Scale.Bottom + layout.Title.Top);
         };
         _tip.Draw += (_, e) =>
         {
@@ -98,6 +98,7 @@ internal sealed class TimelineChart : Control
             TextRenderer.DrawText(e.Graphics, metric.Definition, Font, layout.Definition, DarkUi.Text, HelpTextFlags);
             TextRenderer.DrawText(e.Graphics, SignalMetric.HighReadingLabel, bold, layout.Prefix, DarkUi.Text, HelpLabelFlags);
             TextRenderer.DrawText(e.Graphics, metric.HighReading, Font, layout.Reading, DarkUi.Text, HelpTextFlags);
+            TextRenderer.DrawText(e.Graphics, ScaleDescription(metric), Font, layout.Scale, DarkUi.Muted, HelpTextFlags);
         };
         _ageTimer.Tick += (_, _) => RefreshAge();
         _ageTimer.Start();
@@ -115,7 +116,8 @@ internal sealed class TimelineChart : Control
     }
 
     /// <summary>Measures the same bounds for the popup and its mixed-weight text.</summary>
-    private (Rectangle Title, Rectangle Definition, Rectangle Prefix, Rectangle Reading) LayoutHelp(SignalMetric metric, int width, Font bold)
+    private (Rectangle Title, Rectangle Definition, Rectangle Prefix, Rectangle Reading, Rectangle Scale) LayoutHelp(
+        SignalMetric metric, int width, Font bold)
     {
         int padding = Scale(DarkUi.ItemGap * 2);
         int textWidth = width - 2 * padding;
@@ -127,7 +129,8 @@ internal sealed class TimelineChart : Control
         Size prefixSize = TextRenderer.MeasureText(SignalMetric.HighReadingLabel + " ", bold, Size.Empty, HelpLabelFlags);
         var prefix = new Rectangle(new Point(padding, definition.Bottom + lineHeight), prefixSize);
         Rectangle reading = Paragraph(metric.HighReading, prefix.Right, prefix.Top, textWidth - prefix.Width);
-        return (title, definition, prefix, reading);
+        Rectangle scale = Paragraph(ScaleDescription(metric), padding, Math.Max(prefix.Bottom, reading.Bottom) + lineHeight, textWidth);
+        return (title, definition, prefix, reading, scale);
     }
 
     /// <summary>Reads saved samples, retaining gaps and missing values instead of filling them with healthy data.</summary>
@@ -195,7 +198,6 @@ internal sealed class TimelineChart : Control
             DarkUi.Write(g, double.IsFinite(value) ? metric.Format(value) : "n/a", Font,
                 new Rectangle(plot.Right + Scale(8), y, Scale(72), (int)rowHeight), _hover >= 0 ? DarkUi.Accent : double.IsFinite(value) ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);
             SignalPlot.Draw(g, _seconds, metric, row, top, color, _hover);
-            DarkUi.Write(g, $"0-{metric.Format(top)}", Font, new Rectangle(plot.Right + Scale(88), y, Scale(96), (int)rowHeight), DarkUi.Muted, TextFormatFlags.Right);
         }
         if (_hover >= 0)
         {
@@ -228,13 +230,14 @@ internal sealed class TimelineChart : Control
         Invalidate(new Rectangle(0, line, Width, line));
     }
 
-    /// <summary>Leaves the two measured header lines (time, then age), the time axis, and the label, value, and explicit range without any native scroll chrome.</summary>
+    /// <summary>Leaves the two measured header lines (time, then age), the time axis, labels, and reading without native scroll chrome.</summary>
     private Rectangle PlotBounds()
     {
         int step = Math.Max(1, Scale(DarkUi.Grid));
         int header = 2 * DarkUi.LineHeight(Font, DeviceDpi);
         int row = Math.Max(Scale(24), (Height - header - Scale(32)) / _metrics.Length / step * step);
-        return new Rectangle(Scale(144), header, Width - Scale(328), row * _metrics.Length);
+        int left = Scale(144);
+        return new Rectangle(left, header, Width - left - Scale(96), row * _metrics.Length);
     }
 
     /// <summary>Finds the label under the pointer using the same row geometry as the chart.</summary>
@@ -247,7 +250,10 @@ internal sealed class TimelineChart : Control
     }
 
     /// <summary>Provides the same signal explanations to screen readers.</summary>
-    private string MetricHelp() => string.Join(" ", _metrics.Select(m => $"{m.Label}: {m.Help}"));
+    private string ScaleDescription(SignalMetric metric) => $"Scale: 0-{metric.Format(SignalPlot.ScaleTop(_seconds, metric))}";
+
+    /// <summary>Includes each graph's actual plotted scale in its hover and screen-reader help.</summary>
+    private string MetricHelp() => string.Join(" ", _metrics.Select(m => $"{m.Label}: {m.Help}\n{ScaleDescription(m)}"));
 
     /// <summary>Finds the nearest real sample, but never invents a second inside a recording gap.</summary>
     private int IndexAt(Point p)
@@ -288,7 +294,8 @@ internal sealed class TimelineChart : Control
         {
             _tip.Hide(this);
             _helpRow = row;
-            if (row >= 0) _tip.Show(_metrics[row].Help, this, new Point(Scale(18), e.Y + Scale(16)), HelpDurationMs);
+            if (row >= 0) _tip.Show($"{_metrics[row].Help}\n{ScaleDescription(_metrics[row])}", this,
+                new Point(Scale(18), e.Y + Scale(16)), HelpDurationMs);
         }
         if (!_pinned) SelectSecond(IndexAt(e.Location), false);
     }
@@ -331,7 +338,7 @@ internal sealed class TimelineChart : Control
         AccessibleDescription = SelectedSample is { } sample
             ? $"{IncidentPresentation.When(sample.Time)}. {IncidentPresentation.Evidence(sample)}. " +
               string.Join(". ", _metrics.Select(m => $"{m.Label}: {(double.IsFinite(m.Value(sample)) ? m.Format(m.Value(sample)) : "not measured")}"))
-            : "Independent saved peaks, including lead-in. Each row has its own labeled scale. Gaps are not measured.";
+            : "Independent saved peaks, including lead-in. Each row's scale is in its metric tooltip. Gaps are not measured.";
         AccessibleDescription += " " + MetricHelp();
         AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
     }

@@ -22,6 +22,9 @@ class SampleHistory {
   /// JSON lines (newline-terminated) of every kept second at or after `fromMs`, oldest first.
   std::string linesSince(int64_t fromMs) const;
 
+  /// Samples for an incident; automatic incidents keep their lead-in, while marked captures start at the marked window.
+  std::string linesForIncident(const Incident& incident, int64_t leadMs) const;
+
   /// An incident spanning the kept seconds in [nowMs - lookbackMs, nowMs], marked by the user.
   /// Its findings and summary come from the worst second, so it reads like an automatic incident.
   Incident markedIncident(int64_t nowMs, int64_t lookbackMs) const;

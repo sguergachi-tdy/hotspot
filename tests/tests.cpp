@@ -253,6 +253,10 @@ void testSampleHistory() {
   CHECK(history.linesSince(0) == "2000\n3000\n4000\n");
   CHECK(history.linesSince(3000) == "3000\n4000\n");
 
+  Incident automatic;
+  automatic.startMs = 3000;
+  CHECK(history.linesForIncident(automatic, 1000) == "2000\n3000\n4000\n");
+
   const Incident marked = history.markedIncident(4000, 2000);
   CHECK(marked.marked);
   CHECK(marked.startMs == 2000 && marked.endMs == 4000);
@@ -265,6 +269,16 @@ void testSampleHistory() {
   const Incident quiet = history.markedIncident(4000, 0);
   CHECK(quiet.startMs == 4000 && quiet.worst == Health::Good && quiet.findings.empty());
   CHECK(quiet.summary == "You marked lag: nothing measured looked wrong");
+
+  SampleHistory withLeadIn(4);
+  for (int64_t t = 1000; t <= 4000; t += 1000) withLeadIn.add(Sample{.unixMs = t}, std::to_string(t), {});
+  Incident markedWindow;
+  markedWindow.marked = true;
+  markedWindow.startMs = 2000;
+  Incident automaticWindow;
+  automaticWindow.startMs = 3000;
+  CHECK(withLeadIn.linesForIncident(markedWindow, 1000) == "2000\n3000\n4000\n");
+  CHECK(withLeadIn.linesForIncident(automaticWindow, 1000) == "2000\n3000\n4000\n");
 }
 
 // A stalled job must not block the poster (the sampling thread); jobs still run in order.

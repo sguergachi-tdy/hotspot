@@ -668,8 +668,9 @@ internal static class TrayTests
         Check(reportChart.Height >= viewer.Font.Height * lanes, "all aligned report graphs fit without a scrollbar");
         Rectangle plot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
         int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
-        Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
-            "graph labels, plot origin, and every row share the eight-point spacing grid");
+        Check(plot.Left == 18 * grid && plot.Right + DarkUi.Scale(96, reportChart.DeviceDpi) == reportChart.Width &&
+            plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
+            "graph labels, plot origin, right-side reading, and every row fit on the eight-point spacing grid");
         var helpTip = (ToolTip)Get(reportChart, "_tip")!;
         Check(helpTip.OwnerDraw, "signal help uses the custom dark tooltip renderer");
         var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
@@ -694,8 +695,10 @@ internal static class TrayTests
             Size prefix = TextRenderer.MeasureText("If High: ", bold, Size.Empty, flags | TextFormatFlags.SingleLine);
             int WrappedHeight(string text, int availableWidth) => TextRenderer.MeasureText(text, reportChart.Font,
                 new Size(availableWidth, int.MaxValue), flags | TextFormatFlags.WordBreak).Height;
-            helpFits &= 2 * lineHeight + WrappedHeight(metric.Definition, width) +
-                Math.Max(prefix.Height, WrappedHeight(metric.HighReading, width - prefix.Width)) <= e.Bounds.Height - 2 * padding;
+            string scale = $"Scale: 0-{metric.Format(SignalPlot.ScaleTop(reportChart.Seconds, metric))}";
+            helpFits &= 3 * lineHeight + WrappedHeight(metric.Definition, width) +
+                Math.Max(prefix.Height, WrappedHeight(metric.HighReading, width - prefix.Width)) +
+                WrappedHeight(scale, width) <= e.Bounds.Height - 2 * padding;
             nint dc = e.Graphics.GetHdc();
             try
             {
@@ -722,8 +725,9 @@ internal static class TrayTests
         {
             Mouse(reportChart, "OnMouseMove", new Point(2, plot.Top + (i * plot.Height / lanes) + 1));
             Application.DoEvents();
-            Check(helpTip.GetToolTip(reportChart) == reportMetrics[i].Help && reportMetrics[i].Help.Length > 0,
-                $"{reportMetrics[i].Label} shows its own explanation on the info icon");
+            string scale = $"Scale: 0-{reportMetrics[i].Format(SignalPlot.ScaleTop(reportChart.Seconds, reportMetrics[i]))}";
+            Check(helpTip.GetToolTip(reportChart) == $"{reportMetrics[i].Help}\n{scale}" && reportMetrics[i].Help.Length > 0,
+                $"{reportMetrics[i].Label} shows its scale and explanation on the info icon");
             Check(TextRenderer.MeasureText(reportMetrics[i].Label, reportChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= plot.Left - 26 * reportChart.DeviceDpi / 96,
                 $"{reportMetrics[i].Label} fits beside its info icon");
         }
@@ -731,6 +735,8 @@ internal static class TrayTests
         Check(helpDraws >= lanes && helpFits, "every signal tooltip fits its full explanation and a blank line");
         Check(reportChart.AccessibleDescription!.Contains(SignalMetric.AppWake.Help),
             "screen readers receive the signal explanations");
+        Check(reportChart.AccessibleDescription.Contains("Scale: 0-"),
+            "screen readers receive each signal's plotted range");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
         Mouse(reportChart, "OnMouseMove", hover);
         Check(string.IsNullOrEmpty(helpTip.GetToolTip(reportChart)), "moving to the plot clears signal help");
@@ -826,8 +832,9 @@ internal static class TrayTests
             Check(bounds.Bottom + 4 * grid <= extraChart.Height, $"{category} fits at minimum size");
             int row = Array.IndexOf(metrics, metric);
             Mouse(extraChart, "OnMouseMove", new Point(2, bounds.Top + row * bounds.Height / metrics.Length + 1));
-            Check(((ToolTip)Get(extraChart, "_tip")!).GetToolTip(extraChart) == metric.Help,
-                $"{category} replacement lane shows its own explanation");
+            string scale = $"Scale: 0-{metric.Format(SignalPlot.ScaleTop(extraChart.Seconds, metric))}";
+            Check(((ToolTip)Get(extraChart, "_tip")!).GetToolTip(extraChart) == $"{metric.Help}\n{scale}",
+                $"{category} replacement lane shows its scale and explanation");
             if (category == "cpu-core")
             {
                 Check(metric.Label == "Busy CPU core" && metric.Help.Contains("CPU core") && metric.Help.Contains("logical core"),
