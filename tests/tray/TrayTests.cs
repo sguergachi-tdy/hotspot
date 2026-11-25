@@ -1029,6 +1029,8 @@ internal static class TrayTests
         string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
         Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
+        Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
+            "a short ranking keeps the incident summary directly beneath its last row");
         int repaints = 0;
         causes.Invalidated += (_, _) => repaints++;
         host.UpdateContent(true, null, live, []);
@@ -1043,6 +1045,26 @@ internal static class TrayTests
         Check(history.Visible && ((RadioButton)Get(host, "_historyTab")!).Checked && ((TextBox)Get(history, "_search")!).Text == "new.exe" &&
             historyList.Count == 1 && host.Handle == handle && host.Bounds == bounds,
             "choosing a cause shows its retained incidents in History, in place");
+        var many = live.Concat(Enumerable.Range(1, 15).Select(i =>
+            Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe"))).ToArray();
+        host.UpdateContent(true, null, many, []);
+        ((RadioButton)Get(host, "_causesTab")!).PerformClick();
+        Check(host.Bounds == bounds, "a full ranking still uses the same fixed popup");
+        foreach (int dpi in new[] { host.DeviceDpi, 96, 120 }.Distinct())
+        {
+            if (host.DeviceDpi != dpi) ChangeDpi(host, dpi);
+            Application.DoEvents();
+            int rows = causes.Height / causes.ItemHeight;
+            Check(rows > 1 && rows < causes.Count && causes.Height == rows * causes.ItemHeight &&
+                status.Top == causes.Bottom && view.ClientSize.Height - status.Bottom < rows,
+                $"overflowing causes fill the viewport with whole rows and only pixel rounding left over at {dpi} DPI");
+            Key(causes, Keys.End);
+            Check(causes.SelectedIndex == causes.Count - 1 && causes.TopIndex == causes.Count - rows,
+                $"keyboard scrolling fills the last page at {dpi} DPI");
+            Key(causes, Keys.Home);
+            CheckNoClippedText(host, "Full Top causes");
+            SaveScreenshot(host, screenshots, $"top-causes-full-{dpi}.png");
+        }
         host.Hide();
     }
 

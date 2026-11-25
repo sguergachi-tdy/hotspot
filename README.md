@@ -92,6 +92,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   `.1` file in the collector's data folder, re-read in the background each time the tab opens), by total
   disrupted time, then incident count, then recency. Each row shows the total time, the culprit's most frequent
   mechanism, its incident count and when it was last seen; captures with nothing measured are not counted.
+  Whole rows fit above the history summary without changing the popup size; short rankings keep the summary next to the list.
   Choosing a cause shows its incidents in History (which holds only the newest 50, so older ones are counted but not listed).
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
   Only opening an incident creates a report window. Click a row or use arrows and Enter;

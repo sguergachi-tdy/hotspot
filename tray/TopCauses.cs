@@ -78,6 +78,18 @@ internal sealed class CauseList : RowList<TopCause>
     /// <summary>Names the list for assistive technology.</summary>
     public CauseList() : base("Causes") { }
 
+    /// <summary>Fits whole rows in the space available, adjusting the gap without changing the text height.</summary>
+    public void FitRows(int width, int height)
+    {
+        int preferred = RowTextHeight + DarkUi.Scale(DarkUi.SectionGap, DeviceDpi);
+        int minimum = RowTextHeight + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        int capacity = Math.Clamp((height + preferred / 2) / preferred, 1, Math.Max(1, height / minimum));
+        int rows = Math.Min(Count, capacity);
+        int rowHeight = rows == capacity ? Math.Max(minimum, height / capacity) : preferred;
+        if (ItemHeight != rowHeight) ItemHeight = rowHeight;
+        SetBounds(0, 0, width, Math.Min(height, rows * rowHeight));
+    }
+
     /// <inheritdoc/>
     protected override RowText Describe(TopCause cause) => new(
         cause.Name, $"{IncidentPresentation.Span(cause.TotalMs)} total",
@@ -95,8 +107,8 @@ internal sealed class CauseList : RowList<TopCause>
 /// <summary>Ranks every saved incident's culprit; choosing one shows its incidents in History.</summary>
 internal sealed class TopCausesView : UserControl
 {
-    private readonly CauseList _list = new() { Dock = DockStyle.Fill };
-    private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0), AutoEllipsis = true, ForeColor = DarkUi.Muted };
+    private readonly CauseList _list = new();
+    private readonly Label _status = new DarkLabel { Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly HashSet<(long Start, long End, bool Marked)> _known = [];
     private readonly List<CauseSample> _samples = [];
     private List<ServiceMessage> _live = [];
@@ -119,6 +131,16 @@ internal sealed class TopCausesView : UserControl
         Controls.Add(_status);
         _list.Activated += cause => CauseChosen?.Invoke(cause.Name);
         ResumeLayout(performLayout: true);
+    }
+
+    /// <summary>Keeps the footer with the visible ranking rather than reserving an empty row above it.</summary>
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (_list is null || _status is null) return;
+        int height = Math.Max(0, ClientSize.Height - _status.Height);
+        _list.FitRows(ClientSize.Width, height);
+        _status.SetBounds(0, _list.Bottom, ClientSize.Width, _status.Height);
     }
 
     /// <summary>Keeps the newest replayed and live incidents; once the saved log is loaded, new ones are merged and re-ranked.</summary>
@@ -170,6 +192,7 @@ internal sealed class TopCausesView : UserControl
     private void Rebuild()
     {
         _list.SetItems(CauseRanking.Rank(_samples));
+        PerformLayout();
         _status.Text = _samples.Count == 0 ? _loaded ? "No causes yet" : "Loading..."
             : $"{_samples.Count} {(_samples.Count == 1 ? "incident" : "incidents")} since {IncidentPresentation.When(_samples.Min(s => s.Start))}"
               + (_loaded && !_complete ? " / saved log unavailable" : "");
