@@ -255,6 +255,8 @@ internal static class TrayTests
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
         var search = (TextBox)Get(history, "_search")!;
         var list = (IncidentList)Get(history, "_list")!;
+        var actions = (FlowLayoutPanel)Get(history, "_actions")!;
+        var historyStatus = (Label)Get(history, "_status")!;
         Check(list.Count == 2 && list.Selected is not null, "history exposes all incidents with a selection");
         Check(list.AccessibilityObject.GetChildCount() == 2, "painted history exposes real accessible rows");
         list.AccessibilityObject.GetChild(0)!.Select(AccessibleSelection.TakeSelection | AccessibleSelection.TakeFocus);
@@ -262,9 +264,15 @@ internal static class TrayTests
         Check(ReferenceEquals(opened, incident), "accessible selection and Enter open the actual incident");
         historyHost.Show();
         search.Text = "render";
-        Check(list.Count == 1, "search updates the visible list");
+        int sectionGap = DarkUi.Scale(DarkUi.SectionGap, history.DeviceDpi);
+        Check(list.Count == 1 && !historyStatus.Visible && actions.Top - list.Top - list.RowTextHeight == sectionGap &&
+            historyHost.Bounds == popupBounds, "one matching row leaves only a section gap before the actions without resizing the popup");
+        SaveScreenshot(historyHost, screenshots, "history-filtered.png");
         search.Text = "no matching process";
-        Check(list.Count == 0 && list.Selected is null, "empty results have no phantom selection");
+        Check(list.Count == 0 && list.Selected is null && list.Height == 0 && historyStatus is { Visible: true, Text: "No matches" } &&
+            historyStatus.Top == list.Top && actions.Top - historyStatus.Bottom == sectionGap,
+            "no matches replaces the rows with a single message and keeps actions nearby");
+        SaveScreenshot(historyHost, screenshots, "history-no-matches.png");
         search.Clear();
         Key(list, Keys.Down);
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
@@ -278,8 +286,21 @@ internal static class TrayTests
         {
             Type = "incident", Start = start - i * 5000, End = start - i * 5000, Findings = first.Findings
         }));
-        Key(list, Keys.End);
-        Check(list.Selected?.Start == start - 49 * 5000, "keyboard navigation reaches all 50 retained incidents");
+        int historyDpi = historyHost.DeviceDpi;
+        foreach (int dpi in new[] { 96, 120, historyDpi }.Distinct())
+        {
+            if (historyHost.DeviceDpi != dpi) ChangeDpi(historyHost, dpi);
+            Application.DoEvents();
+            int rows = list.Height / list.ItemHeight;
+            Check(rows > 1 && rows < list.Count && list.Height == rows * list.ItemHeight && actions.Top == list.Bottom &&
+                history.ClientSize.Height - actions.Bottom < rows,
+                $"History fills the available space with whole rows and no empty footer at {dpi} DPI");
+            Key(list, Keys.Home);
+            Key(list, Keys.End);
+            Check(list.Selected?.Start == start - 49 * 5000 && list.TopIndex == list.Count - rows,
+                $"keyboard navigation brings the last full page into view at {dpi} DPI (top {list.TopIndex}, visible rows {rows})");
+        }
+        if (historyHost.DeviceDpi != historyDpi) ChangeDpi(historyHost, historyDpi);
         Check(list.AccessibilityObject.GetChildCount() == 50, "all retained rows are accessible even when offscreen");
         const int ExtendedWindowStyle = -20;
         const int Composited = 0x02000000;
@@ -347,11 +368,15 @@ internal static class TrayTests
         int clears = 0;
         historyHost.ClearRequested += () => clears++;
         var clear = (Button)Get(history, "_clear")!;
-        var historyStatus = (Label)Get(history, "_status")!;
+        var clearWarning = (Label)Get(history, "_clearWarning")!;
+        history.UpdateCaptureState(true, "");
         Check(clear.Enabled, "Clear is available while incidents exist");
+        Point clearPosition = clear.PointToScreen(Point.Empty);
         clear.PerformClick();
+        Check(clear.PointToScreen(Point.Empty) == clearPosition && clearWarning.Visible && clearWarning.Right <= actions.Width,
+            "arming Clear keeps the second click in place and the warning fits beside it");
         historyHost.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
-        Check(clears == 0 && clear.Text.Contains("Confirm") && historyStatus.Text.Contains("keeps WPR"),
+        Check(clears == 0 && clear.Text.Contains("Confirm") && clearWarning is { Visible: true, Text: "Keeps WPR traces" },
             "the first Clear click only arms it, and its warning survives live status refreshes");
         clear.PerformClick();
         Check(clears == 1 && !clear.Text.Contains("Confirm"), "a second click confirms Clear once and disarms it");
@@ -1098,7 +1123,7 @@ internal static class TrayTests
         host.Hide();
     }
 
-    /// <summary>Verifies real wheel input and event hits review the same recorded second in both graphs and the diagnosis.</summary>
+    /// <summary>Verifies hover scrubbing and event hits review the same recorded second in both graphs and the diagnosis.</summary>
     private static void RunLiveReviewChecks(string? screenshots)
     {
         long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 61_000;
@@ -1125,34 +1150,63 @@ internal static class TrayTests
         var events = (List<long>)Get(flyout, "_bottlenecks")!;
         Check(events.SequenceEqual(new long[] { start, start + 2000 }),
             "a sustained bottleneck gets one dot, a different bottleneck gets another, and quiet samples get none");
-        void Scroll(Control graph, Control recipient, int delta)
+        const uint WmMouseMove = 0x0200, WmMouseLeave = 0x02A3;
+        Rectangle Plot(Sparkline graph) =>
+            (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(graph, null)!;
+        void Move(Sparkline graph, Point position) =>
+            SendMessage(graph.Handle, WmMouseMove, IntPtr.Zero, (IntPtr)(position.Y << 16 | (ushort)position.X));
+        void Hover(Sparkline graph, int second)
         {
-            const uint WmMouseWheel = 0x020A;
-            Point position = graph.PointToScreen(new Point(graph.Width / 2, graph.Height / 2));
-            SendMessage(recipient.Handle, WmMouseWheel, (IntPtr)(delta << 16), (IntPtr)(position.Y << 16 | (ushort)position.X));
+            Rectangle bounds = Plot(graph);
+            Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
         }
-        Scroll(memory, flyout, 120);
-        Check(memory.AccessibleDescription!.Contains("Memory: 51%"), "scrolling over RAM moves one real sample back even when the form gets the wheel input");
-        Scroll(resource, resource, 120);
+        void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
+        Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
+        Control? focus = flyout.ActiveControl;
+        Hover(memory, 54);
+        Check(memory.AccessibleDescription!.Contains("Memory: 51%") && flyout.ActiveControl == focus,
+            "hovering RAM previews a recorded second without stealing focus");
+        Hover(resource, 3);
         Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Disk.Label &&
-            diagnosis.AccessibleDescription!.Contains("Requests averaged 70 ms"),
-            "scrolling either graph synchronizes both readings and shows the bottleneck from that second");
-        Scroll(resource, resource, -240);
+            diagnosis.AccessibleDescription!.Contains("Requests averaged 70 ms") &&
+            resource.RectangleToScreen(resource.ClientRectangle) == graphPosition,
+            "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
+        Hover(resource, 28);
+        Check(memory.AccessibleDescription.StartsWith("Live."), "hovering a recording gap does not preview an invented reading");
+        Hover(resource, 1);
+        Leave(resource);
         Check(memory.AccessibleDescription.StartsWith("Live.") && memory.AccessibleDescription.Contains("Memory: 55%"),
-            "scrolling forward to the latest sample resumes Live");
+            "moving off the graph immediately resumes current readings");
 
-        var plot = (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(resource, null)!;
+        Rectangle plot = Plot(resource);
         var firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));
+        Move(resource, firstDot);
+        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "hovering a bottleneck dot previews the event without clicking");
+        SaveScreenshot(flyout, screenshots, "live-bottleneck-hover.png");
         Mouse(resource, "OnMouseDown", firstDot);
+        Leave(resource);
         Check(diagnosis.AccessibleDescription is { } reviewed && reviewed.Contains("renderer.exe") &&
             reviewed.Contains(IncidentPresentation.When(start)) &&
             !((KillCommand)Get(diagnosis, "_kill")!).Button.Visible &&
             memory.AccessibleDescription.Contains("Memory: 60%"),
-            "clicking an event dot selects its exact past readings and does not offer a historical kill");
-        SaveScreenshot(flyout, screenshots, "live-bottleneck-review.png");
+            "clicking an event dot keeps its exact readings selected after leaving and does not offer a historical kill");
         Key(resource, Keys.Escape);
         Check(memory.AccessibleDescription.StartsWith("Live."), "Escape resumes current readings");
+        Key(resource, Keys.Left);
+        Hover(resource, 1);
+        Check(memory.AccessibleDescription.Contains("Memory: 51%"), "hovering leaves a keyboard-selected sample pinned");
+        Key(resource, Keys.End);
+        int originalDpi = flyout.DeviceDpi;
+        ChangeDpi(flyout, originalDpi * 5 / 4);
+        Hover(memory, 3);
+        Check(memory.AccessibleDescription.Contains("Memory: 73%"), "hover uses the scaled plot after a DPI change");
+        SaveScreenshot(flyout, screenshots, "live-bottleneck-hover-scaled.png");
+        Leave(memory);
+        ChangeDpi(flyout, originalDpi);
+        plot = Plot(resource);
+        firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));
         Mouse(resource, "OnMouseDown", firstDot);
+        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "the first dot still selects its timestamp after rescaling");
         flyout.UpdateContent(true, Sample(60, 58), [], []);
         Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new long[] { start + 2000 }),
             "when the selected second ages out, Live resumes without moving its expired event dot to a newer sample");
@@ -1267,7 +1321,6 @@ internal static class TrayTests
             TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
             var heading = (Label)Get(flyout, "_recentHeading")!;
             var recentList = (IncidentList)Get(flyout, "_recent")!;
-            var graphHint = (Label)Get(flyout, "_graphHint")!;
             int sectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
             SaveScreenshot(flyout, screenshots, "live-not-responding.png");
             Check(status.Visible && heading.Visible && status.ForeColor == DarkUi.Accent && status.Text.StartsWith($"Not responding: {hung.Process}", StringComparison.Ordinal) &&
@@ -1275,7 +1328,7 @@ internal static class TrayTests
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill between the bottleneck and Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top - status.Top - hungButton.Height == sectionGap &&
-                graphHint.Top + graphHint.Padding.Top - recentList.Bottom >= sectionGap,
+                memory.Top + memory.Padding.Top - recentList.Bottom >= sectionGap,
                 "visible diagnosis, warning, Last incident and graphs use the section gap, with no extra gap inside a section");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
@@ -1432,7 +1485,7 @@ internal static class TrayTests
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr window, int index);
 
-    /// <summary>Exercises the native mouse-wheel path rather than only raising its managed notification.</summary>
+    /// <summary>Exercises native window messages rather than only raising managed notifications.</summary>
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 

@@ -547,6 +547,18 @@ internal abstract class RowList<T> : ListBox where T : class
     /// <summary>Visible row capacity at the current DPI.</summary>
     private int Capacity => Math.Max(1, Height / Math.Max(1, ItemHeight));
 
+    /// <summary>Fits whole rows in the space available, adjusting the gap without changing the text height.</summary>
+    public void FitRows(Rectangle available)
+    {
+        int preferred = RowTextHeight + Scale(DarkUi.SectionGap);
+        int minimum = RowTextHeight + Scale(DarkUi.ItemGap);
+        int capacity = Math.Clamp((available.Height + preferred / 2) / preferred, 1, Math.Max(1, available.Height / minimum));
+        int rows = Math.Min(Count, capacity);
+        int rowHeight = rows == capacity ? Math.Max(minimum, available.Height / capacity) : preferred;
+        if (ItemHeight != rowHeight) ItemHeight = rowHeight;
+        Bounds = available with { Height = Math.Min(available.Height, rows * rowHeight) };
+    }
+
     /// <summary>Repaints only the visible rows whose relative age text changed since they were painted, so ages stay current without redrawing every refresh.</summary>
     public void RefreshAges()
     {

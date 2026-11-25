@@ -78,18 +78,6 @@ internal sealed class CauseList : RowList<TopCause>
     /// <summary>Names the list for assistive technology.</summary>
     public CauseList() : base("Causes") { }
 
-    /// <summary>Fits whole rows in the space available, adjusting the gap without changing the text height.</summary>
-    public void FitRows(int width, int height)
-    {
-        int preferred = RowTextHeight + DarkUi.Scale(DarkUi.SectionGap, DeviceDpi);
-        int minimum = RowTextHeight + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
-        int capacity = Math.Clamp((height + preferred / 2) / preferred, 1, Math.Max(1, height / minimum));
-        int rows = Math.Min(Count, capacity);
-        int rowHeight = rows == capacity ? Math.Max(minimum, height / capacity) : preferred;
-        if (ItemHeight != rowHeight) ItemHeight = rowHeight;
-        SetBounds(0, 0, width, Math.Min(height, rows * rowHeight));
-    }
-
     /// <inheritdoc/>
     protected override RowText Describe(TopCause cause) => new(
         cause.Name, $"{IncidentPresentation.Span(cause.TotalMs)} total",
@@ -139,7 +127,7 @@ internal sealed class TopCausesView : UserControl
         base.OnLayout(e);
         if (_list is null || _status is null) return;
         int height = Math.Max(0, ClientSize.Height - _status.Height);
-        _list.FitRows(ClientSize.Width, height);
+        _list.FitRows(new Rectangle(0, 0, ClientSize.Width, height));
         _status.SetBounds(0, _list.Bottom, ClientSize.Width, _status.Height);
     }
 

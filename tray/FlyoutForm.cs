@@ -10,12 +10,8 @@ internal sealed class FlyoutForm : DarkWindow
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
-    private readonly Sparkline _memory = new() { Dock = DockStyle.Bottom, TabIndex = 4 };
+    private readonly Sparkline _memory = new() { Dock = DockStyle.Bottom, TabIndex = 4, Height = 48 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private readonly Sparkline _resource = new() { Dock = DockStyle.Bottom, TabIndex = 5, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly Label _graphHint = new DarkLabel
-    {
-        Dock = DockStyle.Bottom, ForeColor = DarkUi.Muted, Padding = new Padding(0, DarkUi.SectionGap, 0, 0)
-    };
     private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
@@ -37,6 +33,7 @@ internal sealed class FlyoutForm : DarkWindow
     private HungWindow? _unresponsive;
     private string _captureStatus = "";
     private long? _reviewTime;
+    private bool _reviewPinned;
     private readonly TableLayoutPanel _navigation;
     private readonly Button _capture;
     private readonly Button _pin;
@@ -112,19 +109,17 @@ internal sealed class FlyoutForm : DarkWindow
         _status.Controls.Add(_hungKill.Button);
         _status.SizeChanged += (_, _) => RenderStatus();
         _status.VisibleChanged += (_, _) => { if (_status.Visible) RenderStatus(); };
-        _graphHint.Font = _meta;
         foreach (Sparkline graph in new[] { _memory, _resource })
         {
             graph.StepRequested += StepThroughSamples;
-            graph.ReviewRequested += ReviewSample;
-            graph.MouseWheel += (_, e) => ScrollGraph(graph, e);
+            graph.ReviewRequested += PinSample;
+            graph.PreviewRequested += time => { if (!_reviewPinned) ReviewSample(time); };
         }
         VisibleChanged += (_, _) => { if (!Visible) LeaveLive(); };
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
         _live.Controls.Add(_status);
         _live.Controls.Add(_diagnosis);
-        _live.Controls.Add(_graphHint);
         _live.Controls.Add(_memory);
         _live.Controls.Add(_resource);
         _live.Layout += (_, _) => ArrangeLiveDetails();
@@ -211,40 +206,29 @@ internal sealed class FlyoutForm : DarkWindow
     private void RenderLive()
     {
         int selected = _liveSample is not null && _reviewTime is long time ? _samples.FindIndex(s => s.Time == time) : -1;
-        if (selected < 0) _reviewTime = null;
+        if (selected < 0)
+        {
+            _reviewTime = null;
+            _reviewPinned = false;
+        }
         ServiceMessage? shown = selected < 0 ? _liveSample : _samples[selected];
         FindingRow? hungTarget = selected < 0 ? _unresponsive?.Target : null;
         FindingRow? cause = shown is null ? null : IncidentPresentation.Cause(shown);
         bool sameProcess = hungTarget is not null && cause is not null && hungTarget.Pid == cause.Pid && hungTarget.Created == cause.Created;
         _diagnosis.ShowDiagnosis(shown, _liveState, live: _liveSample is not null && selected < 0 && !sameProcess, reviewing: selected >= 0);
         _hungKill.SetTarget(hungTarget);
-        _graphHint.Text = selected >= 0 ? "Reviewing / Esc for live"
-            : _liveSample is null ? "Past minute / waiting for samples"
-            : _bottlenecks.Count == 0 ? "Past minute / scroll to review" : "Past minute / scroll or select a dot";
-        _graphHint.ForeColor = selected < 0 ? DarkUi.Muted : DarkUi.Accent;
         IReadOnlyList<ServiceMessage> visible = _liveSample is null ? [] : _samples;
         SignalMetric resource = shown is null ? SignalMetric.Cpu : IncidentPresentation.Resource(shown);
         _memory.UpdateSignal(visible, SignalMetric.Memory, selected);
         _resource.UpdateSignal(visible, resource == SignalMetric.Memory ? SignalMetric.Cpu : resource, selected, _liveSample is null ? [] : _bottlenecks);
     }
 
-    /// <summary>Intercepts wheel input over the graphs even when focus is on another Live control.</summary>
-    protected override void OnMouseWheel(MouseEventArgs e)
+    /// <summary>Escape exits a mouse preview without dismissing the popup, even if the graph does not have focus.</summary>
+    protected override bool ProcessDialogKey(Keys keyData)
     {
-        Point screen = PointToScreen(e.Location);
-        if (_memory.RectangleToScreen(_memory.ClientRectangle).Contains(screen)) ScrollGraph(_memory, e);
-        else if (_resource.RectangleToScreen(_resource.ClientRectangle).Contains(screen)) ScrollGraph(_resource, e);
-        base.OnMouseWheel(e);
-    }
-
-    /// <summary>Scroll up towards older samples and down towards Live.</summary>
-    private void ScrollGraph(Sparkline graph, MouseEventArgs e)
-    {
-        if (!graph.Visible || _liveSample is null || e.Delta == 0 || e is HandledMouseEventArgs { Handled: true }) return;
-        if (e is HandledMouseEventArgs handled) handled.Handled = true;
-        graph.Focus();
-        int steps = Math.Max(1, Math.Abs(e.Delta) / SystemInformation.MouseWheelScrollDelta);
-        StepThroughSamples(-Math.Sign(e.Delta) * steps);
+        if (keyData != Keys.Escape || _reviewTime is null) return base.ProcessDialogKey(keyData);
+        PinSample(null);
+        return true;
     }
 
     /// <summary>Moves by real samples, not imaginary data in recording gaps. The newest sample resumes Live.</summary>
@@ -253,10 +237,17 @@ internal sealed class FlyoutForm : DarkWindow
         if (_liveSample is null || _samples.Count == 0) return;
         int current = _reviewTime is long time ? _samples.FindIndex(s => s.Time == time) : _samples.Count - 1;
         int next = Math.Clamp(current + delta, 0, _samples.Count - 1);
-        ReviewSample(next == _samples.Count - 1 ? null : _samples[next].Time);
+        PinSample(next == _samples.Count - 1 ? null : _samples[next].Time);
     }
 
-    /// <summary>Selects a bottleneck marker or returns to current measurements.</summary>
+    /// <summary>Keeps a clicked or keyboard-selected sample until the user returns to Live.</summary>
+    private void PinSample(long? time)
+    {
+        _reviewPinned = time.HasValue;
+        ReviewSample(time);
+    }
+
+    /// <summary>Updates the timestamp and readings only when the reviewed second changes.</summary>
     private void ReviewSample(long? time)
     {
         if (_reviewTime == time) return;
@@ -290,10 +281,8 @@ internal sealed class FlyoutForm : DarkWindow
         if (_recent.Height != _recent.RowTextHeight) _recent.Height = _recent.RowTextHeight;
         int statusHeight = _status.Padding.Vertical + headingHeight;
         if (_status.Height != statusHeight) _status.Height = statusHeight;
-        int graphHintHeight = _graphHint.Padding.Vertical + headingHeight;
-        if (_graphHint.Height != graphHintHeight) _graphHint.Height = graphHintHeight;
         int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
-            + _recentHeading.Height + _recent.RowTextHeight + _status.Height + _graphHint.Height;
+            + _recentHeading.Height + _recent.RowTextHeight + _status.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
@@ -339,7 +328,7 @@ internal sealed class FlyoutForm : DarkWindow
     {
         _recentKill.Disarm();
         _hungKill.Disarm();
-        ReviewSample(null);
+        PinSample(null);
     }
 
     /// <summary>Changes only the popup's content, preserving the same handle, position, and dimensions.</summary>

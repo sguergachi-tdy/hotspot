@@ -52,9 +52,9 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
 
 * **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
-  bottleneck's resource, or CPU if there is no separate resource to show. Scroll over either graph or use its arrow keys
-  to review a recorded second. Dots mark when Hotspot first detected a bottleneck or detected a different one.
-  Click a dot to see its readings and diagnosis. Press Esc or End to return to current readings.
+  bottleneck's resource, or CPU if there is no separate resource to show. Move the pointer across either graph to
+  preview the readings and diagnosis at that time. Move off the graph to return to Live. Dots mark when Hotspot
+  detected a new or different bottleneck. Click a dot or use the arrow keys to keep a sample selected, then press Esc or End to return to Live.
   The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History / Top causes** are underlined page selectors.
@@ -92,7 +92,8 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   Incident reports never offer kill.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
-  how long ago it happened ("5 min ago", "3 hrs ago") under its time.
+  how long ago it happened ("5 min ago", "3 hrs ago") under its time. **Files** and **Clear** follow the last
+  visible row or status message without reserving space for empty rows or messages.
   **Clear** (beside **Files**) asks for a second click within five seconds, then has the collector delete
   every incident: its in-memory list, `incidents.jsonl` and `.1`, and the `captures\incident-*.jsonl` timelines.
   WPR traces (`.etl`) are kept. History empties only once the collector confirms.

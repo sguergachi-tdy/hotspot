@@ -351,6 +351,15 @@ internal static class SignalPlot
         samples.Count <= 1 ? plot.Left + plot.Width / 2
         : plot.Left + (int)Math.Round(Math.Clamp((time - samples[0].Time) / (double)(samples[^1].Time - samples[0].Time), 0, 1) * plot.Width);
 
+    /// <summary>Finds the sample under the pointer without previewing a reading inside a recording gap.</summary>
+    public static long? SampleTimeAt(int x, IReadOnlyList<ServiceMessage> samples, Rectangle plot)
+    {
+        if (samples.Count == 0 || plot.Width <= 0 || x < plot.Left || x > plot.Right) return null;
+        double time = samples[0].Time + (x - plot.Left) / (double)plot.Width * (samples[^1].Time - samples[0].Time);
+        long closest = samples.MinBy(s => Math.Abs(s.Time - time))!.Time;
+        return Math.Abs(closest - time) <= MaxConnectedGapMs / 2 ? closest : null;
+    }
+
     /// <summary>A stable floor prevents ordinary noise from being exaggerated; every report range is labeled.</summary>
     public static double ScaleTop(IReadOnlyList<ServiceMessage> samples, SignalMetric metric) =>
         Math.Max(metric.Floor, samples.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(0).Max());
@@ -404,7 +413,9 @@ internal sealed class Sparkline : Control
 
     /// <summary>Asks the flyout to step both graphs and the diagnosis by one sample.</summary>
     public event Action<int>? StepRequested;
-    /// <summary>Reviews a bottleneck marker, or resumes Live when the requested time is null.</summary>
+    /// <summary>Previews the sample under the pointer until it leaves the graph.</summary>
+    public event Action<long?>? PreviewRequested;
+    /// <summary>Pins a bottleneck marker, or resumes Live when the requested time is null.</summary>
     public event Action<long?>? ReviewRequested;
 
     /// <summary>Initializes a dark, flicker-free inline graph.</summary>
@@ -427,7 +438,7 @@ internal sealed class Sparkline : Control
         string time = selected < 0 ? "Live" : IncidentPresentation.When(samples[selected].Time);
         AccessibleDescription = samples.Count == 0 ? "Not measured"
             : $"{time}. {metric.Label}: {(double.IsFinite(value) ? metric.Format(value) : "not measured")}. " +
-              "Scroll or use arrow keys to review the last minute. Escape returns to Live.";
+              "Hover or use arrow keys to review the last minute. Escape returns to Live.";
         Invalidate();
     }
 
@@ -490,11 +501,22 @@ internal sealed class Sparkline : Control
         return Math.Abs(point.X - SignalPlot.X(closest, _samples, plot)) <= hitRadius ? closest : null;
     }
 
-    /// <summary>Identifies clickable event dots without changing the selection on hover.</summary>
+    /// <summary>Previews the measured second on the shared time axis without taking keyboard focus.</summary>
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = MarkerAt(e.Location) is not null ? Cursors.Hand : Cursors.Default;
+        long? marker = MarkerAt(e.Location);
+        Rectangle plot = PlotBounds();
+        long? sample = marker ?? (e.Y >= plot.Top && e.Y <= plot.Bottom ? SignalPlot.SampleTimeAt(e.X, _samples, plot) : null);
+        Cursor = marker.HasValue ? Cursors.Hand : sample.HasValue ? Cursors.Cross : Cursors.Default;
+        PreviewRequested?.Invoke(sample);
+    }
+
+    /// <summary>Ends temporary inspection once the pointer leaves either graph.</summary>
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        PreviewRequested?.Invoke(null);
     }
 
     /// <summary>Jumps to the recorded bottleneck behind a dot.</summary>
