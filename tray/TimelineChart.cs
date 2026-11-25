@@ -470,7 +470,7 @@ internal sealed class Sparkline : Control
         SignalPlot.Draw(e.Graphics, _samples, _metric, plot, top, DarkUi.Accent, _selected, outlineFocus: false);
         if (plot.Width > 0 && _bottlenecks.Count > 0)
         {
-            int radius = DarkUi.Scale(3, DeviceDpi);
+            int radius = DarkUi.Scale(2, DeviceDpi);
             using var dot = new SolidBrush(DarkUi.Accent);
             foreach (long time in _bottlenecks)
             {
@@ -478,7 +478,7 @@ internal sealed class Sparkline : Control
                 e.Graphics.FillEllipse(dot, x - radius, MarkerY(plot) - radius, 2 * radius, 2 * radius);
             }
         }
-        int valueWidth = DarkUi.Scale(72, DeviceDpi);
+        int valueWidth = ValueWidth();
         bool measured = double.IsFinite(value);
         DarkUi.Write(e.Graphics, measured ? _metric.Format(value) : "n/a", Font,
             new Rectangle(Width - valueWidth, y, valueWidth, height),
@@ -490,9 +490,12 @@ internal sealed class Sparkline : Control
     {
         int label = DarkUi.Scale(144, DeviceDpi);
         int gap = DarkUi.Scale(DarkUi.Grid, DeviceDpi);
-        return new Rectangle(label, Padding.Top + gap, Width - label - DarkUi.Scale(72, DeviceDpi) - gap,
+        return new Rectangle(label, Padding.Top + gap, Width - label - ValueWidth() - gap,
             Math.Max(1, Height - Padding.Vertical - 2 * gap));
     }
+
+    /// <summary>Fits the widest percentage so the value sits close to the playhead.</summary>
+    private int ValueWidth() => TextRenderer.MeasureText("100%", Font, Size.Empty, TextFormatFlags.NoPadding).Width;
 
     /// <summary>Places event dots just above the values so they are not confused with samples on the trace.</summary>
     private int MarkerY(Rectangle plot) => plot.Top - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);

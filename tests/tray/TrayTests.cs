@@ -1307,8 +1307,9 @@ internal static class TrayTests
                     graph.UpdateSignal([new ServiceMessage { Time = start, Cpu = value, MemoryLoad = value }], metric, selected);
                     using var frame = new Bitmap(graph.Width, graph.Height);
                     graph.DrawToBitmap(frame, graph.ClientRectangle);
-                    int valueLeft = graph.Width - DarkUi.Scale(72, graph.DeviceDpi);
+                    int valueLeft = Plot(graph).Right + 1;
                     int labelRight = Plot(graph).Left;
+                    int inkLeft = frame.Width;
                     bool colouredLabel = false, yellowValue = false, greyValue = false;
                     for (int x = 0; x < frame.Width; x++)
                         for (int y = graph.Padding.Top; y < frame.Height; y++)
@@ -1320,8 +1321,11 @@ internal static class TrayTests
                             {
                                 yellowValue |= yellow;
                                 greyValue |= NearColour(pixel, DarkUi.Muted);
+                                if (yellow || NearColour(pixel, DarkUi.Muted)) inkLeft = Math.Min(inkLeft, x);
                             }
                         }
+                    Check(inkLeft - Plot(graph).Right <= DarkUi.Scale(3 * DarkUi.Grid, graph.DeviceDpi),
+                        $"{metric.Label} {value}% sits close to the playhead ({inkLeft - Plot(graph).Right} px)");
                     Check(!colouredLabel && yellowValue == expectedYellow && (expectedYellow || greyValue),
                         $"{metric.Label} labels stay grey when focused, and {value}% is {(expectedYellow ? "yellow" : "grey")} in {(selected < 0 ? "Live" : "preview")}");
                 }
