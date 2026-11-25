@@ -10,8 +10,10 @@ internal sealed class FlyoutForm : DarkWindow
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
-    private readonly Sparkline _memory = new() { Dock = DockStyle.Bottom, TabIndex = 4, Height = 48 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
-    private readonly Sparkline _resource = new() { Dock = DockStyle.Bottom, TabIndex = 5, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly Sparkline _memory = new(startsPlayhead: true)
+        { Dock = DockStyle.Bottom, TabIndex = 4, Height = 48 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
+    private readonly Sparkline _resource = new(startsPlayhead: false)
+        { Dock = DockStyle.Bottom, TabIndex = 5, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
     private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel

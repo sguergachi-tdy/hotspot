@@ -1245,19 +1245,21 @@ internal static class TrayTests
             int PlayheadX(Sparkline graph) => second is int time
                 ? SignalPlot.X(start + time * 1000, samples, Plot(graph)) : Plot(graph).Right;
             int x = ramRow.Left + PlayheadX(memory);
+            int playheadTop = ramRow.Top + Plot(memory).Top;
             using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
             flyout.DrawToBitmap(frame, flyout.ClientRectangle);
             Color guide = second.HasValue ? DarkUi.Muted : DarkUi.Border;
             int background = DarkUi.Background.ToArgb(), bandColor = DarkUi.Surface.ToArgb();
             Check(x == cpuRow.Left + PlayheadX(resource) &&
                 frame.GetPixel(x, cpuRow.Top).ToArgb() == guide.ToArgb() &&
-                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y =>
+                Enumerable.Range(ramRow.Top, playheadTop - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() == background) &&
+                Enumerable.Range(playheadTop, cpuRow.Bottom - playheadTop).All(y =>
                 {
                     int pixel = frame.GetPixel(x, y).ToArgb();
                     return pixel != background && pixel != bandColor;
                 }) &&
                 (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == background),
-                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead spans Memory and CPU at {flyout.DeviceDpi} DPI");
+                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead starts at the Memory band and reaches through CPU at {flyout.DeviceDpi} DPI");
             foreach ((Sparkline graph, Rectangle row) in new[] { (memory, ramRow), (resource, cpuRow) })
             {
                 Rectangle band = Plot(graph);

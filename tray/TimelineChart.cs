@@ -426,6 +426,7 @@ internal sealed class Sparkline : Control
 {
     private const double HighUsagePercent = 80;
     private const double FullUsagePercent = 100;
+    private readonly bool _startsPlayhead;
     private IReadOnlyList<ServiceMessage> _samples = [];
     private IReadOnlyList<long> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
@@ -438,9 +439,10 @@ internal sealed class Sparkline : Control
     /// <summary>Pins a bottleneck marker, or resumes Live when the requested time is null.</summary>
     public event Action<long?>? ReviewRequested;
 
-    /// <summary>Initializes a dark, flicker-free inline graph.</summary>
-    public Sparkline()
+    /// <summary>Initializes a graph that starts the shared playhead at its plot edge or continues it from the row above.</summary>
+    public Sparkline(bool startsPlayhead)
     {
+        _startsPlayhead = startsPlayhead;
         Height = 48;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         AccessibleRole = AccessibleRole.Chart;
@@ -483,7 +485,8 @@ internal sealed class Sparkline : Control
             bool reviewing = _selected >= 0;
             using var cursor = new SolidBrush(reviewing ? DarkUi.Muted : DarkUi.Border);
             int x = reviewing ? SignalPlot.X(_samples[_selected].Time, _samples, plot) : plot.Right;
-            e.Graphics.FillRectangle(cursor, x, 0, 1, ClientSize.Height);
+            int startY = _startsPlayhead ? plot.Top : 0;
+            e.Graphics.FillRectangle(cursor, x, startY, 1, ClientSize.Height - startY);
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         SignalPlot.Draw(e.Graphics, _samples, _metric, plot, FullUsagePercent, DarkUi.Accent, _selected, outlineFocus: false);
