@@ -203,6 +203,13 @@ internal sealed class TimelineChart : Control
             int x = SignalPlot.X(_seconds[_hover].Time, _seconds, plot);
             g.DrawLine(cursor, x, plot.Top, x, plot.Bottom);
         }
+        else if (_incident.Start >= _seconds[0].Time && _incident.Start <= _seconds[^1].Time)
+        {
+            Color incidentGuide = DarkUi.Lerp(DarkUi.Surface, DarkUi.Muted, 0.6f);
+            using var guide = new Pen(incidentGuide, Math.Max(1f, g.DpiY / 96f)) { DashStyle = DashStyle.Dot };
+            g.SmoothingMode = SmoothingMode.None;
+            g.DrawLine(guide, left, plot.Top, left, plot.Bottom);
+        }
         string first = IncidentPresentation.When(_seconds[0].Time);
         string last = IncidentPresentation.When(_seconds[^1].Time);
         DarkUi.Write(g, first, Font, new Rectangle(plot.Left, plot.Bottom + Scale(8), plot.Width / 2, Scale(24)), DarkUi.Muted);
@@ -480,7 +487,7 @@ internal sealed class Sparkline : Control
             foreach (long time in _bottlenecks)
             {
                 int x = SignalPlot.X(time, _samples, plot);
-                e.Graphics.FillEllipse(dot, x - radius, MarkerY(plot) - radius, 2 * radius, 2 * radius);
+                e.Graphics.FillEllipse(dot, x - radius, MarkerY - radius, 2 * radius, 2 * radius);
             }
         }
         int valueWidth = ValueWidth();
@@ -503,8 +510,8 @@ internal sealed class Sparkline : Control
     /// <summary>Fits the widest percentage so the value sits close to the playhead.</summary>
     private int ValueWidth() => TextRenderer.MeasureText("100%", Font, Size.Empty, TextFormatFlags.NoPadding).Width;
 
-    /// <summary>Places event dots just above the values so they are not confused with samples on the trace.</summary>
-    private int MarkerY(Rectangle plot) => plot.Top - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+    /// <summary>Centres event dots in the padding between rows; the equal plot insets above and below cancel out.</summary>
+    private int MarkerY => Padding.Top / 2;
 
     /// <summary>Uses the drawn position and picks the closest dot when hit areas overlap.</summary>
     private long? MarkerAt(Point point)
@@ -512,7 +519,7 @@ internal sealed class Sparkline : Control
         if (_bottlenecks.Count == 0) return null;
         Rectangle plot = PlotBounds();
         int hitRadius = DarkUi.Scale(6, DeviceDpi);
-        if (plot.Width <= 0 || Math.Abs(point.Y - MarkerY(plot)) > hitRadius) return null;
+        if (plot.Width <= 0 || Math.Abs(point.Y - MarkerY) > hitRadius) return null;
         long closest = _bottlenecks.MinBy(t => Math.Abs(point.X - SignalPlot.X(t, _samples, plot)));
         return Math.Abs(point.X - SignalPlot.X(closest, _samples, plot)) <= hitRadius ? closest : null;
     }

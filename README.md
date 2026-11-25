@@ -122,7 +122,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   same second, immediately, with an accent crosshair and aligned values. Click a pinned
   second again, press Escape, or (when unpinned) move off the chart to return to the incident overview.
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
-  Values then show independent peaks including the lead-in, not one simultaneous moment.
+  In Saved peaks, a dotted line marks the incident start and the shaded band shows its duration.
+  Values show independent peaks including the lead-in, not one simultaneous moment.
   Hover a graph's info icon or label to see what it measures and what a high reading (**If High:**) can mean.
   **More signals** shows GPU memory, kernel RAM, thread switches, pending writes, and free space on the Windows drive alongside wake delay.
   **Main signals** returns to the original graphs without moving the selected second.

@@ -753,6 +753,20 @@ internal static class TrayTests
         Check(reportChart.SelectedSample is null && AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, incident.Start),
             "Escape clears graph inspection, and peaks mode shows how long ago the incident started");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
+        using (var peaks = new Bitmap(reportChart.Width, reportChart.Height))
+        {
+            reportChart.DrawToBitmap(peaks, reportChart.ClientRectangle);
+            int incidentX = SignalPlot.X(incident.Start, (List<ServiceMessage>)Get(reportChart, "_seconds")!, plot);
+            int bright = 0, gaps = 0;
+            for (int y = plot.Top; y < plot.Bottom; y++)
+            {
+                Color pixel = peaks.GetPixel(incidentX, y);
+                if (pixel.R >= (DarkUi.Surface.R + DarkUi.Muted.R) / 2) bright++;
+                if (pixel.R <= DarkUi.Surface.R) gaps++;
+            }
+            Check(bright > plot.Height / 4 && gaps > plot.Height / 4,
+                $"Saved peaks marks the incident start with a visible dotted guide ({bright} bright pixels and {gaps} gaps in {plot.Height} px)");
+        }
         CheckNoClippedText(viewer, "Report");
         viewer.Size = viewer.MinimumSize;
         Application.DoEvents();
@@ -1211,6 +1225,12 @@ internal static class TrayTests
             Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
         }
         void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
+        Point FirstDotCentre()
+        {
+            Rectangle cpuPlot = Plot(resource);
+            int memoryBottom = resource.PointToClient(memory.PointToScreen(new Point(0, Plot(memory).Bottom))).Y;
+            return new Point(SignalPlot.X(start, samples, cpuPlot), (memoryBottom + cpuPlot.Top) / 2);
+        }
         void CheckGraphLayout(int? second = null)
         {
             Rectangle ramRow = flyout.RectangleToClient(memory.RectangleToScreen(memory.ClientRectangle));
@@ -1250,6 +1270,14 @@ internal static class TrayTests
                 Check(lastLabelPixel >= ramRow.Left && gap > 0 && gap <= DarkUi.Scale(DarkUi.SectionGap, memory.DeviceDpi) &&
                     ramRow.Left + left == cpuRow.Left + Plot(resource).Left,
                     $"both Live plots start just after the Memory label ({gap} px at {flyout.DeviceDpi} DPI)");
+                Point dot = FirstDotCentre();
+                dot.Offset(cpuRow.Location);
+                int gapTop = ramRow.Top + Plot(memory).Bottom;
+                int gapBottom = cpuRow.Top + Plot(resource).Top;
+                int[] markerPixels = Enumerable.Range(gapTop, gapBottom - gapTop)
+                    .Where(y => NearColour(frame.GetPixel(dot.X, y), DarkUi.Accent)).ToArray();
+                Check(markerPixels.Length > 0 && Math.Abs(markerPixels[0] + markerPixels[^1] + 1 - 2 * dot.Y) <= 2,
+                    $"the bottleneck dot is centred between the two plot bands at {flyout.DeviceDpi} DPI");
             }
         }
         Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
@@ -1278,8 +1306,7 @@ internal static class TrayTests
             "moving off the graph immediately resumes current readings");
         CheckGraphLayout();
 
-        Rectangle plot = Plot(resource);
-        var firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));
+        Point firstDot = FirstDotCentre();
         Move(resource, firstDot);
         Check(memory.AccessibleDescription.Contains("Memory: 60%"), "hovering a bottleneck dot previews the event without clicking");
         SaveScreenshot(flyout, screenshots, "live-bottleneck-hover.png");
@@ -1305,9 +1332,7 @@ internal static class TrayTests
         Leave(memory);
         CheckGraphLayout();
         ChangeDpi(flyout, originalDpi);
-        plot = Plot(resource);
-        firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));
-        Mouse(resource, "OnMouseDown", firstDot);
+        Mouse(resource, "OnMouseDown", FirstDotCentre());
         Check(memory.AccessibleDescription.Contains("Memory: 60%"), "the first dot still selects its timestamp after rescaling");
         flyout.UpdateContent(true, Sample(60, 58), [], []);
         Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new long[] { start + 2000 }),
