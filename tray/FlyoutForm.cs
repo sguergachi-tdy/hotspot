@@ -366,14 +366,13 @@ internal sealed class FlyoutForm : DarkWindow
         IncidentClicked?.Invoke(incident);
     }
 
-    /// <summary>Pinning keeps the popup above other windows and open when focus moves elsewhere; the filled accent pin and title say so.</summary>
+    /// <summary>Keeps the popup above other windows when pinned and updates the pin icon.</summary>
     private void TogglePin()
     {
         TopMost = !TopMost;
         _pin.Text = TopMost ? DarkUi.PinnedIcon : DarkUi.PinIcon;
         _pin.ForeColor = TopMost ? DarkUi.Accent : DarkUi.Text;
         _pin.AccessibleName = TopMost ? "Unpin" : "Keep on top";
-        Text = TopMost ? "hotspot / pinned on top" : "hotspot";
         Invalidate();
     }
 

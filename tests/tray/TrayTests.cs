@@ -527,8 +527,8 @@ internal static class TrayTests
         pin.PerformClick();
         typeof(Form).GetMethod("OnDeactivate", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(flyout, [EventArgs.Empty]);
         Check(flyout.TopMost && flyout.Visible && pin.Text == DarkUi.PinnedIcon && pin.ForeColor == DarkUi.Accent &&
-            pin.AccessibleName == "Unpin" && flyout.Text.Contains("pinned"),
-            "a pinned popup stays on top and open when focus leaves, and says it is pinned");
+            pin.AccessibleName == "Unpin" && flyout.Text == "hotspot",
+            "a pinned popup stays open and on top when focus leaves, without changing its title");
         SaveScreenshot(flyout, screenshots, "live-pinned.png");
         (int pinnedInk, bool pinnedClean) = IconInk(pin);
         pin.PerformClick();
