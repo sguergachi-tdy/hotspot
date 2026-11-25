@@ -85,6 +85,13 @@ struct SppiEntry {
 };
 static_assert(sizeof(SppiEntry) == 48);
 
+// Effective power mode API (powrprof.dll, Windows 10 1809+), loaded at run time so older Windows still starts.
+// The mode argument is the EFFECTIVE_POWER_MODE enum value.
+constexpr ULONG kEffectivePowerModeV2 = 2;
+using PowerModeCallback = void(WINAPI*)(int mode, void* context);
+using PowerModeRegister = HRESULT(WINAPI*)(ULONG version, PowerModeCallback callback, void* context, void** handle);
+using PowerModeUnregister = HRESULT(WINAPI*)(void* handle);
+
 struct Candidate {
   const SpiProcess* process;
   double cpu;
@@ -120,16 +127,63 @@ SystemSampler::SystemSampler() : processBuffer_(kInitialProcessBuffer) {
   QueryPerformanceFrequency(&qpcFrequency_);
   logicalProcessors_ = std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
   openDisks();
+  readCoreTypes();
+  watchPowerMode();
   processThread_ = std::thread([this] { processWorker(); });
 }
 
 SystemSampler::~SystemSampler() {
+  if (powerModeRegistration_) {
+    const auto unregister = reinterpret_cast<PowerModeUnregister>(
+        GetProcAddress(powrprof_, "PowerUnregisterFromEffectivePowerModeNotifications"));
+    if (unregister) unregister(powerModeRegistration_);
+  }
+  if (powrprof_) FreeLibrary(powrprof_);
   {
     std::lock_guard lock(processMutex_);
     stopping_ = true;
   }
   processChanged_.notify_all();
   processThread_.join();
+}
+
+void SystemSampler::readCoreTypes() {
+  ULONG length = 0;
+  GetSystemCpuSetInformation(nullptr, 0, &length, GetCurrentProcess(), 0);
+  std::vector<std::byte> buffer(length);
+  if (length == 0 || !GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buffer.data()), length,
+                                                 &length, GetCurrentProcess(), 0)) {
+    return;
+  }
+  std::vector<uint8_t> classes;
+  for (ULONG offset = 0; offset + sizeof(SYSTEM_CPU_SET_INFORMATION) <= length;) {
+    const auto* info = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(buffer.data() + offset);
+    if (info->Size == 0) break;
+    // The per-core CPU query covers this process's processor group, which is group 0 on machines with up to 64 CPUs.
+    if (info->Type == CpuSetInformation && info->CpuSet.Group == 0) {
+      const size_t index = info->CpuSet.LogicalProcessorIndex;
+      if (classes.size() <= index) classes.resize(index + 1);
+      classes[index] = info->CpuSet.EfficiencyClass;
+    }
+    offset += info->Size;
+  }
+  efficiencyClass_ = std::move(classes);
+}
+
+void SystemSampler::watchPowerMode() {
+  powrprof_ = LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!powrprof_) return;
+  const auto subscribe = reinterpret_cast<PowerModeRegister>(
+      GetProcAddress(powrprof_, "PowerRegisterForEffectivePowerModeNotifications"));
+  if (!subscribe) return;  // Windows before 10 version 1809
+  const auto onChange = [](int mode, void* context) {
+    static_cast<std::atomic<int>*>(context)->store(mode, std::memory_order_relaxed);
+  };
+  if (FAILED(subscribe(kEffectivePowerModeV2, static_cast<PowerModeCallback>(onChange), &powerMode_,
+                       &powerModeRegistration_))) {
+    powerModeRegistration_ = nullptr;
+    logger::error("power mode notifications unavailable");
+  }
 }
 
 void SystemSampler::collect(Sample& sample) {
@@ -291,12 +345,15 @@ void SystemSampler::collectCpu(Sample& sample) {
     current[i] = {entries[i].IdleTime.QuadPart, entries[i].KernelTime.QuadPart, entries[i].UserTime.QuadPart,
                   entries[i].DpcTime.QuadPart, entries[i].InterruptTime.QuadPart};
   }
-  const CpuBreakdown cpu = computeCpu(previousCpu_, current);
+  const CpuBreakdown cpu = computeCpu(previousCpu_, current, efficiencyClass_);
   sample.cpuPercent = cpu.busyPercent;
   sample.dpcPercent = cpu.dpcPercent;
   sample.isrPercent = cpu.interruptPercent;
   sample.maxCoreInterruptPercent = cpu.maxCoreInterruptPercent;
   sample.maxCoreCpuPercent = cpu.maxCoreBusyPercent;
+  sample.performanceCoreBusyPercent = cpu.performanceCoreBusyPercent;
+  sample.efficiencyCoreBusyPercent = cpu.efficiencyCoreBusyPercent;
+  sample.powerMode = powerModeName(powerMode_.load(std::memory_order_relaxed));
   previousCpu_ = std::move(current);
 }
 

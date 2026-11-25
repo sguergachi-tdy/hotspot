@@ -20,6 +20,8 @@ constexpr double kSeverityWeight = 100;
 constexpr double kMaxMagnitude = 99;
 // Ranks an unexplained stall above the bare latency symptom (magnitude 0) so it becomes the headline.
 constexpr double kUnexplainedStallMagnitude = 1;
+// A power-saving mode ranks with a moderately slow clock: a likely reason, below strong measured pressure.
+constexpr double kPowerModeMagnitude = 25;
 constexpr double kBytesPerMb = 1024.0 * 1024.0;
 
 // Fixed slot widths for numbers inside evidence text. The UI font is monospaced, so a space is one digit wide:
@@ -167,6 +169,23 @@ void checkContention(const Sample& s, std::vector<Finding>& out) {
   }
 }
 
+/// Power-saving mode and work held on efficiency cores are clues, not proof, so both need measured wake delay.
+void checkPower(const Sample& s, std::vector<Finding>& out) {
+  if (!lagging(s)) return;
+  const char* mode = s.powerMode == "battery-saver" ? "Energy saver" : s.powerMode == "best-efficiency" ? "Best power efficiency" : nullptr;
+  if (mode) {
+    add(out, Health::Warn, "power-mode", "Power mode",
+        std::format("Windows power mode is {}; it can slow the CPU to save power", mode), kPowerModeMagnitude);
+  }
+  if (s.efficiencyCoreBusyPercent >= limits::kEfficiencyCoresBusyWarnPercent && s.performanceCoreBusyPercent >= 0 &&
+      s.performanceCoreBusyPercent < limits::kPerformanceCoresIdlePercent) {
+    add(out, Health::Warn, "core-type", "Efficiency cores",
+        std::format("efficiency cores {}% busy while performance cores are {}% busy",
+                    fixed(s.efficiencyCoreBusyPercent, kPercentWidth), fixed(s.performanceCoreBusyPercent, kPercentWidth)),
+        s.efficiencyCoreBusyPercent - s.performanceCoreBusyPercent);
+  }
+}
+
 void checkLatency(const Sample& s, std::vector<Finding>& out) {
   // Zero magnitude so measured causes of equal severity rank above the symptom.
   add(out, grade(s.rtLatenessMs, limits::kRtLateWarnMs, limits::kRtLateStallMs), "latency", "system",
@@ -186,6 +205,7 @@ Assessment assess(const Sample& sample) {
   checkGpu(sample, a.findings);
   checkClock(sample, a.findings);
   checkContention(sample, a.findings);
+  checkPower(sample, a.findings);
   checkLatency(sample, a.findings);
 
   a.stall = sample.rtLatenessMs >= limits::kRtLateStallMs || sample.normalLatenessMs >= limits::kNormalLateStallMs;

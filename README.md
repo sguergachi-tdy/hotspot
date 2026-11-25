@@ -19,6 +19,8 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Busiest CPU core (logical) | Existing per-processor CPU time deltas (no extra OS query) | A busy logical core hidden by low total CPU use |
 | CPU queue | PDH `\System\Processor Queue Length`, alongside logical CPU count (no admin) | Ready threads waiting for CPU time; an instantaneous snapshot, not an interval average |
 | Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
+| Power mode | `PowerRegisterForEffectivePowerModeNotifications` (Windows 10 1809+, no admin) | Energy saver or Best power efficiency slowing the CPU; a clue only while lag is measured |
+| Performance / efficiency core use | `GetSystemCpuSetInformation` core classes plus per-core CPU time (hybrid CPUs only, no admin) | Busy efficiency cores while performance cores sit idle; a clue, not per-app core placement |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
 | Memory load, commit | `GlobalMemoryStatusEx` | Paging pressure |
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |

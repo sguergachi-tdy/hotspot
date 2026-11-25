@@ -42,6 +42,9 @@ struct Sample {
   double cpuLimitFlags = -1;           // opaque Windows reason flags; -1 = unavailable
   double processorQueueLength = -1;    // threads ready to run, excluding those already running
   uint32_t logicalProcessors = 0;      // denominator for interpreting the system-wide queue
+  double performanceCoreBusyPercent = -1;  // hybrid CPUs: average use of performance cores, -1 = not hybrid/unknown
+  double efficiencyCoreBusyPercent = -1;   // hybrid CPUs: average use of efficiency cores, -1 = not hybrid/unknown
+  std::string powerMode;               // Windows effective power mode (powerModeName), "" = unknown
 
   double gpuPercent = -1;  // busiest GPU engine, -1 = unknown
   std::string gpuEngine;   // that engine's type, e.g. "3d"

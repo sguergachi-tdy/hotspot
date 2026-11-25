@@ -76,6 +76,12 @@ internal sealed class ServiceMessage
     /// <summary>Instantaneous count of ready threads waiting, excluding running threads.</summary>
     public double ProcessorQueue { get; init; } = -1;
     public int LogicalProcessors { get; init; }
+    /// <summary>Hybrid CPUs only: average use of performance cores; -1 when not hybrid or not measured.</summary>
+    public double PerformanceCoreBusy { get; init; } = -1;
+    /// <summary>Hybrid CPUs only: average use of efficiency cores; -1 when not hybrid or not measured.</summary>
+    public double EfficiencyCoreBusy { get; init; } = -1;
+    /// <summary>Windows effective power mode id, e.g. "balanced"; empty when unknown, including older timelines.</summary>
+    public string PowerMode { get; init; } = "";
     /// <summary>Busiest GPU engine's load; -1 when not measured, including older timelines.</summary>
     public double Gpu { get; init; } = -1;
     public string GpuEngine { get; init; } = "";

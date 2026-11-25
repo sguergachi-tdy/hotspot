@@ -49,7 +49,7 @@ internal sealed class TimelineChart : Control
         SignalMetric resource = IncidentPresentation.Resource(incident);
         _metrics = AllMetrics.Select(m =>
             m == SignalMetric.Memory && resource == SignalMetric.Commit ||
-            m == SignalMetric.Cpu && (resource == SignalMetric.CoreCpu || resource == SignalMetric.CpuQueue) ||
+            m == SignalMetric.Cpu && (resource == SignalMetric.CoreCpu || resource == SignalMetric.CpuQueue || resource == SignalMetric.EfficiencyCores) ||
             m == SignalMetric.CpuClock && resource == SignalMetric.CpuLimit ||
             m == SignalMetric.Paging && resource == SignalMetric.PageTraffic ? resource : m).ToArray();
         _worst = Enumerable.Range(0, _seconds.Count)

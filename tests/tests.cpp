@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <future>
+#include <optional>
 #include <string>
 #include <sstream>
 
@@ -84,6 +85,15 @@ void testMetrics() {
   CHECK(computeCpu(b, b).maxCoreBusyPercent == -1);
   CHECK(computeCpu(b, a).maxCoreBusyPercent == -1);
   CHECK(computeCpu({}, b).busyPercent == 0);
+  CHECK(cpu.performanceCoreBusyPercent == -1 && cpu.efficiencyCoreBusyPercent == -1);
+
+  // Hybrid CPU: core 0 is a performance core (class 1), core 1 an efficiency core (class 0).
+  const CpuBreakdown hybrid = computeCpu(a, b, {1, 0});
+  CHECK(hybrid.performanceCoreBusyPercent == 50 && hybrid.efficiencyCoreBusyPercent == 0);
+  CHECK(computeCpu(a, b, {0, 0}).performanceCoreBusyPercent == -1);  // one core type: not hybrid
+  CHECK(computeCpu(a, b, {1}).efficiencyCoreBusyPercent == -1);      // class list does not match the cores
+  CHECK(std::string(powerModeName(1)) == "best-efficiency" && std::string(powerModeName(-1)).empty() &&
+        std::string(powerModeName(7)).empty());
 }
 
 void testDriverTable() {
@@ -432,6 +442,37 @@ void testContentionFindings() {
   CHECK(!has(s, "paging"));
 }
 
+/// Power mode and core type are clues only while lag is measured; a fast mode or a non-hybrid CPU adds nothing.
+void testPowerClues() {
+  const auto find = [](const Sample& s, const char* category) -> std::optional<Finding> {
+    const Assessment a = assess(s);
+    const auto f = std::find_if(a.findings.begin(), a.findings.end(), [&](const Finding& x) { return x.category == category; });
+    return f == a.findings.end() ? std::nullopt : std::optional<Finding>(*f);
+  };
+  Sample s;
+  s.powerMode = "best-efficiency";
+  s.efficiencyCoreBusyPercent = limits::kEfficiencyCoresBusyWarnPercent;
+  s.performanceCoreBusyPercent = 20;
+  CHECK(!find(s, "power-mode") && !find(s, "core-type"));
+  s.normalLatenessMs = limits::kNormalLateWarnMs;
+  const auto mode = find(s, "power-mode");
+  CHECK(mode && mode->severity == Health::Warn && mode->detail.find("Best power efficiency") != std::string::npos);
+  const auto cores = find(s, "core-type");
+  CHECK(cores && cores->detail == "efficiency cores  90% busy while performance cores are  20% busy");
+  const std::string json = sampleToJson(s, assess(s), {});
+  CHECK(json.find("\"powerMode\":\"best-efficiency\"") != std::string::npos &&
+        json.find("\"efficiencyCoreBusy\":90.00") != std::string::npos);
+  s.powerMode = "battery-saver";
+  CHECK(find(s, "power-mode")->detail.find("Energy saver") != std::string::npos);
+  s.powerMode = "balanced";
+  CHECK(!find(s, "power-mode"));
+  s.performanceCoreBusyPercent = limits::kPerformanceCoresIdlePercent;
+  CHECK(!find(s, "core-type"));  // Performance cores are busy too: ordinary load, not placement.
+  s.performanceCoreBusyPercent = -1;
+  s.efficiencyCoreBusyPercent = -1;
+  CHECK(!find(s, "core-type"));  // Not a hybrid CPU.
+}
+
 }  // namespace
 
 int main() {
@@ -448,6 +489,7 @@ int main() {
   testGpuCounters();
   testGpuAndClockFindings();
   testContentionFindings();
+  testPowerClues();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

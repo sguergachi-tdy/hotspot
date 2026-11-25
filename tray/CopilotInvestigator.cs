@@ -151,6 +151,7 @@ internal static class CopilotInvestigator
             $"gpu {s.Gpu:0}%{(s.GpuEngine.Length > 0 ? " " + s.GpuEngine : "")} " +
             $"busiest cpu {s.MaxCoreCpu:0}% cpu limit {s.CpuPerformanceLimit:0}% limit flags {s.CpuLimitFlags:0} " +
             $"cpu queue {s.ProcessorQueue:0}/{s.LogicalProcessors} logical CPUs pages in/out {s.PagesInput:0}/{s.PagesOutput:0}/s " +
+            $"p-cores/e-cores {s.PerformanceCoreBusy:0}/{s.EfficiencyCoreBusy:0}% power mode {(s.PowerMode.Length > 0 ? s.PowerMode : "unknown")} " +
             $"dpc {s.Dpc:0.0}% isr {s.Isr:0.0}% core int {s.MaxCoreInterrupt:0}% ram {s.MemoryLoad:0}% free {s.AvailableMb:0}MB commit {s.Commit:0}% " +
             $"hard faults {hardFaults} disk {s.DiskLatencyMs:0.0}ms q{s.DiskQueue:0.0}");
         Append(line, "cpu", s.TopCpu, p => $"{p.Cpu:0.0}%");

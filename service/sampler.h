@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <winioctl.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <mutex>
@@ -69,6 +70,10 @@ class SystemSampler {
   void collectMemory(Sample& sample);
   void collectDisks(Sample& sample);
   void openDisks();
+  /// Reads each logical processor's core type (efficiency class) for the P-core/E-core split.
+  void readCoreTypes();
+  /// Subscribes to Windows effective power mode changes; on older Windows the mode stays unknown.
+  void watchPowerMode();
 
   // Owned by the process thread.
   std::vector<std::byte> processBuffer_;
@@ -90,6 +95,11 @@ class SystemSampler {
   PerfCounters counters_;
 
   std::vector<ProcessorTimes> previousCpu_;
+  std::vector<uint8_t> efficiencyClass_;
+  // Written by a Windows notification thread; -1 until the first notification.
+  std::atomic<int> powerMode_{-1};
+  HMODULE powrprof_ = nullptr;
+  void* powerModeRegistration_ = nullptr;
   std::vector<Disk> disks_;
   uint64_t ticksSinceDiskScan_ = 0;
   /// Rate-limits detailed diagnostics when system calls are slow.

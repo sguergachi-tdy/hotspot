@@ -91,6 +91,25 @@ internal static class TrayTests
             SignalMetric.CpuQueue.Value(contention) == 24 && SignalMetric.PageTraffic.Value(contention) == 1500 &&
             contention.CpuLimitFlags == 2 && contention.LogicalProcessors == 8,
             "new counters round-trip through the tray protocol and retain their units");
+        Check(oldSample is not null && double.IsNaN(SignalMetric.EfficiencyCores.Value(oldSample)) &&
+            oldSample.PerformanceCoreBusy == -1 && oldSample.PowerMode == "",
+            "older captures and non-hybrid CPUs show core types and power mode as not measured");
+        var hybrid = ServiceConnection.Parse("""{"type":"sample","performanceCoreBusy":20,"efficiencyCoreBusy":95,"powerMode":"best-efficiency"}""")!;
+        Check(SignalMetric.EfficiencyCores.Value(hybrid) == 95 && hybrid.PerformanceCoreBusy == 20 && hybrid.PowerMode == "best-efficiency",
+            "core-type use and power mode round-trip through the tray protocol");
+        var clues = new ServiceMessage { Findings = [
+            new FindingRow { Category = "cpu", Culprit = "app.exe" },
+            new FindingRow { Category = "power-mode", Culprit = "Power mode" },
+            new FindingRow { Category = "core-type", Culprit = "Efficiency cores" },
+            new FindingRow { Category = "latency", Culprit = "system" }] };
+        Check(IncidentPresentation.What(clues) == "CPU contention" &&
+            IncidentPresentation.Clues(clues) == "Also: Power saving mode, Efficiency cores busy",
+            "power and core-type clues stay visible when another cause leads");
+        Check(IncidentPresentation.Clues(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] }) == "" &&
+            IncidentPresentation.What(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] }) == "Power saving mode" &&
+            IncidentPresentation.NextStep(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] })
+                .Contains("Best performance", StringComparison.Ordinal),
+            "a power-mode lead names the mode and how to change it, with no duplicate clue line");
         Check(double.IsNaN(SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 10 })) &&
             SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 0, PagesOutput = 0 }) == 0,
             "partial paging data stays unavailable rather than showing a misleading combined total");
@@ -558,7 +577,8 @@ internal static class TrayTests
         Check(helpTip.OwnerDraw, "signal help uses the custom dark tooltip renderer");
         var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
         foreach (SignalMetric metric in reportMetrics.Concat([
-            SignalMetric.CpuLimit, SignalMetric.CoreCpu, SignalMetric.CpuQueue, SignalMetric.PageTraffic, SignalMetric.Commit]))
+            SignalMetric.CpuLimit, SignalMetric.CoreCpu, SignalMetric.CpuQueue, SignalMetric.PageTraffic, SignalMetric.Commit,
+            SignalMetric.EfficiencyCores]))
             Check(metric.Help.Count(c => c == '.') <= 2 &&
                 metric.Help.Split('\n') is [_, var reading] && reading.StartsWith("If High: ", StringComparison.Ordinal),
                 $"{metric.Label} puts the high-reading explanation on its own line in at most two sentences");
@@ -654,7 +674,8 @@ internal static class TrayTests
         viewer.Close();
         foreach (var (category, metric) in new[] {
             ("cpu-limit", SignalMetric.CpuLimit), ("cpu-core", SignalMetric.CoreCpu),
-            ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic) })
+            ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic),
+            ("power-mode", SignalMetric.CpuClock), ("core-type", SignalMetric.EfficiencyCores) })
         {
             var extra = new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End,
                 Timeline = timeline, Findings = [new FindingRow { Category = category, Culprit = "system", Detail = "measured pressure" }] };
@@ -805,8 +826,9 @@ internal static class TrayTests
             Time = incident.Start, MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
             ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500 }]);
         Check(contention.Contains("busiest cpu 99% cpu limit 70% limit flags 2") &&
-            contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s"),
-            "Copilot receives the measured limit, busiest core, normalized queue context and separate page traffic");
+            contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s") &&
+            contention.Contains("p-cores/e-cores -1/-1% power mode unknown"),
+            "Copilot receives the measured limit, busiest core, normalized queue context, separate page traffic and core-type/power context");
         using var viewer = new TimelineForm(incident, Fake);
         viewer.Show();
         Application.DoEvents();

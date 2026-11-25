@@ -15,14 +15,31 @@ internal static class IncidentPresentation
         : message.Stall ? "Unknown cause" : "No bottleneck detected";
 
     /// <summary>Names the mechanism, not the top process's activity.</summary>
-    public static string What(ServiceMessage message) => Cause(message)?.Category switch
+    public static string What(ServiceMessage message) =>
+        Mechanism(Cause(message)?.Category) ?? (message.Stall ? "Unidentified stall" : "No measured issue");
+
+    /// <summary>Short name of one finding category, or null for an unknown category.</summary>
+    private static string? Mechanism(string? category) => category switch
     {
         "cpu" => "CPU contention", "memory" => "Memory pressure", "disk" => "Storage delay",
         "gpu" => "GPU load", "power" => "Slow CPU clock",
         "cpu-limit" => "CPU restricted", "cpu-core" => "Busy CPU core", "cpu-queue" => "CPU work waiting", "paging" => "Paging pressure",
+        "power-mode" => "Power saving mode", "core-type" => "Efficiency cores busy",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
-        "latency" => "Wake delay", "stall" => "Unidentified stall", _ => message.Stall ? "Unidentified stall" : "No measured issue"
+        "latency" => "Wake delay", "stall" => "Unidentified stall", _ => null
     };
+
+    /// <summary>The other measured reasons behind the same lag, so a power or core-type clue is not hidden behind the top cause.</summary>
+    public static string Clues(ServiceMessage message)
+    {
+        FindingRow? cause = Cause(message);
+        IEnumerable<string> others = message.Findings
+            .Where(f => f != cause && f.Category is not ("latency" or "stall"))
+            .Select(f => Mechanism(f.Category)).OfType<string>()
+            .Where(name => name != Mechanism(cause?.Category)).Distinct();
+        string list = string.Join(", ", others);
+        return list.Length == 0 ? "" : $"Also: {list}";
+    }
 
     /// <summary>Shows the actual measured evidence; the qualification stays short and adjacent to the claim.</summary>
     public static string Evidence(ServiceMessage message) => Cause(message)?.Detail
@@ -39,6 +56,8 @@ internal static class IncidentPresentation
         "cpu-limit" => "Check power policy and cooling; heat is unconfirmed.",
         "cpu-core" or "cpu-queue" => "Check busy threads and background work.",
         "paging" => "Reduce memory use; check storage activity.",
+        "power-mode" => "Set Windows power mode to Best performance.",
+        "core-type" => "Bring the slow app to the front; check power mode.",
         "driver" or "interrupts" => "Check the driver or connected device.",
         "stall" or "latency" => "Check drivers, GPU, and power settings.",
         _ => ""
@@ -98,6 +117,8 @@ internal static class IncidentPresentation
         "cpu-core" => SignalMetric.CoreCpu,
         "cpu-queue" => SignalMetric.CpuQueue,
         "paging" => SignalMetric.PageTraffic,
+        "power-mode" => SignalMetric.CpuClock,
+        "core-type" => SignalMetric.EfficiencyCores,
         "driver" or "interrupts" => SignalMetric.CoreInterrupts,
         _ => SignalMetric.Cpu
     };
@@ -135,6 +156,10 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
     public static readonly SignalMetric CoreCpu = new("Busy CPU core", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
         "Use of the busiest CPU core, measured per hardware thread (logical core).",
         "One busy core can slow apps even when total CPU use is low.");
+    public static readonly SignalMetric EfficiencyCores = new("Efficiency cores",
+        s => s.EfficiencyCoreBusy < 0 ? double.NaN : s.EfficiencyCoreBusy, 100, v => $"{v:0}%",
+        "Use of the CPU's slower, power-saving cores (only on CPUs that have two core types).",
+        "Work may be stuck on slow cores, especially if the fast cores are mostly idle.");
     public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}",
         "How many threads are ready to run but still waiting for CPU time.",
         "Apps can slow down if threads keep waiting.");
@@ -175,6 +200,7 @@ internal sealed class DiagnosisView : UserControl
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
     private readonly Label _next = new DarkLabel { AutoEllipsis = true };
+    private readonly Label _clues = new DarkLabel { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
@@ -192,13 +218,16 @@ internal sealed class DiagnosisView : UserControl
         _who.Font = _nameFont;
         _what.Font = _meta;
         _next.Font = _meta;
+        _clues.Font = _meta;
         _kill.Button.Font = _meta;
         _what.ForeColor = DarkUi.Accent;
         _evidence.ForeColor = DarkUi.Text;
         _next.ForeColor = DarkUi.Muted;
+        _clues.ForeColor = DarkUi.Muted;
         _kill.Changed += Render;
         VisibleChanged += (_, _) => { if (!Visible) _kill.Disarm(); };
         Controls.Add(_kill.Button);
+        Controls.Add(_clues);
         Controls.Add(_next);
         Controls.Add(_evidence);
         Controls.Add(_who);
@@ -220,7 +249,7 @@ internal sealed class DiagnosisView : UserControl
     {
         ServiceMessage? message = _message;
         bool suspected = message is not null && IncidentPresentation.Cause(message)?.Category is "cpu" or "memory" or "disk" or "gpu" or "power" or "driver" or "interrupts"
-            or "cpu-limit" or "cpu-core" or "cpu-queue" or "paging";
+            or "cpu-limit" or "cpu-core" or "cpu-queue" or "paging" or "power-mode" or "core-type";
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         _what.Text = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
             : $"{IncidentPresentation.What(message)}{(suspected ? " / suspected" : "")}");
@@ -228,9 +257,11 @@ internal sealed class DiagnosisView : UserControl
         _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
         _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
+        _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message);
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
-        AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
+        _tip.SetToolTip(_clues, _clues.Text);
+        AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}{(_clues.Text.Length > 0 ? $". {_clues.Text}" : "")}";
         Arrange();
     }
 
@@ -241,10 +272,10 @@ internal sealed class DiagnosisView : UserControl
     private void Arrange()
     {
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
-        int reserved = Padding.Vertical + 2 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) + MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi);
+        int reserved = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) + MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi);
         if (Height != reserved) Height = reserved;
         int width = ClientSize.Width, y = Padding.Top;
-        foreach (Label label in (Label[])[_what, _who, _evidence, _next])
+        foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
         {
             bool shown = label.Text.Length > 0;
             if (label.Visible != shown) label.Visible = shown;

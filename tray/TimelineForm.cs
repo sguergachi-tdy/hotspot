@@ -52,11 +52,11 @@ internal sealed class TimelineForm : DarkWindow
     /// <param name="incident">The incident to report.</param>
     /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
     public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null)
-        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 624))
+        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 648))
     {
         _incident = incident;
-        // Tall enough for every graph lane at its minimum height plus the axis; each added lane needs 24 more.
-        MinimumSize = new Size(680, 600);
+        // Tall enough for every graph lane at its minimum height, the axis and the clue line; each added lane needs 24 more.
+        MinimumSize = new Size(680, 624);
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
@@ -285,7 +285,10 @@ internal sealed class TimelineForm : DarkWindow
                 $"limit flags {(current.CpuLimitFlags < 0 ? "not measured" : $"{current.CpuLimitFlags:0} (raw Windows flags)")}; " +
                 $"CPU queue {(current.ProcessorQueue < 0 ? "not measured" : $"{current.ProcessorQueue:0} ready threads")} / {current.LogicalProcessors} logical CPUs; " +
                 $"pages read {(current.PagesInput < 0 ? "not measured" : $"{current.PagesInput:0}/s")}, " +
-                $"written {(current.PagesOutput < 0 ? "not measured" : $"{current.PagesOutput:0}/s")}; thermal cause unconfirmed";
+                $"written {(current.PagesOutput < 0 ? "not measured" : $"{current.PagesOutput:0}/s")}; thermal cause unconfirmed" +
+                $"\r\nPerformance cores {(current.PerformanceCoreBusy < 0 ? "not measured" : $"{current.PerformanceCoreBusy:0}%")}; " +
+                $"efficiency cores {(current.EfficiencyCoreBusy < 0 ? "not measured" : $"{current.EfficiencyCoreBusy:0}%")}; " +
+                $"power mode {(current.PowerMode.Length > 0 ? current.PowerMode : "unknown")}";
         try
         {
             Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
