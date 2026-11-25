@@ -123,8 +123,8 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
         "Average CPU speed relative to its rated speed. Low speed can slow work; it does not prove overheating.");
     public static readonly SignalMetric CpuLimit = new("CPU limit", s => s.CpuPerformanceLimit < 0 ? double.NaN : s.CpuPerformanceLimit, 100, v => $"{v:0}%",
         "Windows-reported CPU performance limit relative to rated speed. A low limit can slow work; heat is not proven.", LowerIsWorse: true);
-    public static readonly SignalMetric CoreCpu = new("Busiest CPU", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
-        "Use of the busiest logical CPU. A saturated core can delay work even when total CPU use is low.");
+    public static readonly SignalMetric CoreCpu = new("Busy CPU core", s => s.MaxCoreCpu < 0 ? double.NaN : s.MaxCoreCpu, 100, v => $"{v:0}%",
+        "Usage of the busiest CPU core (logical core). A fully busy core can cause lag even when total CPU use is low.");
     public static readonly SignalMetric CpuQueue = new("CPU queue", s => s.ProcessorQueue < 0 ? double.NaN : s.ProcessorQueue, 1, v => $"{v:0}",
         "Threads ready to run but waiting for a CPU. A sustained queue can delay apps.");
     public static readonly SignalMetric PageTraffic = new("Page traffic",

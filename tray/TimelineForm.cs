@@ -280,7 +280,7 @@ internal sealed class TimelineForm : DarkWindow
               $"GPU {(current.Gpu < 0 ? "not measured" : $"{current.Gpu:0}%")}; memory {current.MemoryLoad:0}%; paging {(current.HardFaults < 0 ? "not measured" : $"{current.HardFaults:0}/s")}; " +
               $"disk {(current.DiskLatencyMs < 0 ? "not measured" : $"{current.DiskLatencyMs:0} ms")}; core DPC/ISR {current.MaxCoreInterrupt:0}%";
         if (_chart.SelectedSample is not null)
-            signals += $"\r\nBusiest CPU {(current.MaxCoreCpu < 0 ? "not measured" : $"{current.MaxCoreCpu:0}%")}; " +
+            signals += $"\r\nBusiest CPU core (logical) {(current.MaxCoreCpu < 0 ? "not measured" : $"{current.MaxCoreCpu:0}%")}; " +
                 $"CPU limit {(current.CpuPerformanceLimit < 0 ? "not measured" : $"{current.CpuPerformanceLimit:0}% of nominal")}; " +
                 $"limit flags {(current.CpuLimitFlags < 0 ? "not measured" : $"{current.CpuLimitFlags:0} (raw Windows flags)")}; " +
                 $"CPU queue {(current.ProcessorQueue < 0 ? "not measured" : $"{current.ProcessorQueue:0} ready threads")} / {current.LogicalProcessors} logical CPUs; " +

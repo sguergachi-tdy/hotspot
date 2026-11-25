@@ -16,7 +16,7 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | GPU engine load, per process | PDH `\GPU Engine(*)\Utilization Percentage` (no admin) | A GPU-heavy app or the display driver |
 | CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Reduced speed; not proof of thermal throttling |
 | CPU performance limit | PDH `% Performance Limit` and raw `Performance Limit Flags` (no admin) | Windows policy or platform restrictions; not proof of overheating |
-| Busiest logical CPU | Existing per-processor CPU time deltas (no extra OS query) | A saturated logical CPU hidden by low total usage |
+| Busiest CPU core (logical) | Existing per-processor CPU time deltas (no extra OS query) | A busy logical core hidden by low total CPU use |
 | CPU queue | PDH `\System\Processor Queue Length`, alongside logical CPU count (no admin) | Ready threads waiting for CPU time; an instantaneous snapshot, not an interval average |
 | Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |

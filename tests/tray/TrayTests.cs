@@ -638,6 +638,7 @@ internal static class TrayTests
         Key(reportChart, Keys.Home);
         CheckCopiedReport(viewer, "paging not measured", "copied reports identify an unavailable paging rate");
         CheckCopiedReport(viewer, "CPU limit 70% of nominal", "copied seconds include measured CPU limits");
+        CheckCopiedReport(viewer, "Busiest CPU core (logical) 99%", "copied seconds identify the busiest logical CPU core");
         CheckCopiedReport(viewer, "24 ready threads", "copied seconds include the instantaneous CPU queue");
         CheckCopiedReport(viewer, "pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
         viewer.Close();
@@ -664,6 +665,13 @@ internal static class TrayTests
             Mouse(extraChart, "OnMouseMove", new Point(2, bounds.Top + row * bounds.Height / metrics.Length + 1));
             Check(((ToolTip)Get(extraChart, "_tip")!).GetToolTip(extraChart) == metric.Help,
                 $"{category} replacement lane shows its own explanation");
+            if (category == "cpu-core")
+            {
+                Check(metric.Label == "Busy CPU core" && metric.Help.Contains("CPU core") && metric.Help.Contains("logical core"),
+                    "the busiest-core graph and tooltip identify the logical CPU core");
+                Check(TextRenderer.MeasureText(metric.Label, extraChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <=
+                    bounds.Left - 26 * extraChart.DeviceDpi / 96, "CPU core label fits at minimum report size");
+            }
             SaveScreenshot(extraViewer, screenshots, $"incident-{category}.png");
             extraViewer.Close();
         }
