@@ -406,7 +406,7 @@ internal static class SignalPlot
 /// <summary>Number and recent trend in one compact row, rather than a disconnected KPI tile.</summary>
 internal sealed class Sparkline : Control
 {
-    private const double CpuHighPercent = 85, MemoryHighPercent = 90;
+    private const double HighUsagePercent = 80;
     private IReadOnlyList<ServiceMessage> _samples = [];
     private IReadOnlyList<long> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
@@ -474,10 +474,10 @@ internal sealed class Sparkline : Control
             }
         }
         int valueWidth = DarkUi.Scale(72, DeviceDpi);
-        bool high = _metric == SignalMetric.Cpu && value >= CpuHighPercent ||
-            _metric == SignalMetric.Memory && value >= MemoryHighPercent;
-        DarkUi.Write(e.Graphics, double.IsFinite(value) ? _metric.Format(value) : "n/a", Font,
-            new Rectangle(Width - valueWidth, y, valueWidth, height), high ? DarkUi.Accent : DarkUi.Muted, TextFormatFlags.Right);
+        bool measured = double.IsFinite(value);
+        DarkUi.Write(e.Graphics, measured ? _metric.Format(value) : "n/a", Font,
+            new Rectangle(Width - valueWidth, y, valueWidth, height),
+            measured && value > HighUsagePercent ? DarkUi.HighUsage : DarkUi.Muted, TextFormatFlags.Right);
     }
 
     /// <summary>Reserves the same horizontal axis for the trace, cursor, and event dots.</summary>

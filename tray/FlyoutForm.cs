@@ -254,19 +254,17 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
     }
 
-    /// <summary>Keeps optional rows in reading order even when their window handles are first shown out of order.</summary>
+    /// <summary>Keeps the warning next to the diagnosis and anchors Last incident above the graphs.</summary>
     private void ArrangeLiveDetails()
     {
-        int y = _diagnosis.Height;
-        Place(_status);
-        Place(_recentHeading);
-        Place(_recent);
+        Place(_status, _diagnosis.Bottom);
+        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _recent.Height;
+        Place(_recentHeading, recentTop - _recentHeading.Height);
+        Place(_recent, recentTop);
 
-        void Place(Control row)
+        void Place(Control row, int y)
         {
-            if (!row.Visible) return;
-            row.SetBounds(0, y, _live.ClientSize.Width, row.Height);
-            y += row.Height;
+            if (row.Visible) row.SetBounds(0, y, _live.ClientSize.Width, row.Height);
         }
     }
 

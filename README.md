@@ -53,8 +53,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
 * **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
-  CPU use. These two graphs never switch resources. Labels stay grey, and percentage values turn orange at
-  85% CPU or 90% RAM use. Lower and unavailable values stay grey. Only the resource name and current percentage
+  CPU use. These two graphs never switch resources. Labels stay grey. Values above 80% turn yellow,
+  while 80% and below and unavailable values stay grey. Only the resource name and current percentage
   are labelled, without redundant 0-100% ranges. Move the pointer anywhere across the graph area,
   including the space between the traces, to
   preview the readings and diagnosis at that time. Move off the graph to return to Live. Dots mark when Hotspot
@@ -73,10 +73,9 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   A small gap separates the evidence from the next step.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
-  glyphs at any DPI. The warning and Last incident follow
-  the shown diagnosis without blank lines. A section gap separates Last incident from the graphs.
-  The popup reserves enough height for the longest diagnosis, Last incident, and a status line so live updates neither
-  resize the window nor move the graphs.
+  glyphs at any DPI. The warning follows the diagnosis. **Last incident** stays in a fixed position above the
+  graphs, separated from them by one section gap. Live updates never move the incident row, shift the graphs, or
+  resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.

@@ -24,6 +24,7 @@ internal static class DarkUi
     public static readonly Color Text = Color.FromArgb(230, 233, 239);
     public static readonly Color Muted = Color.FromArgb(163, 172, 185);
     public static readonly Color Accent = Color.FromArgb(230, 181, 108);
+    public static readonly Color HighUsage = Color.FromArgb(246, 214, 106);
     /// <summary>Destructive intent only: shown while a kill is hovered, focused, armed, or has failed, never at rest.</summary>
     public static readonly Color Danger = Color.FromArgb(240, 98, 88);
     private static readonly string FontName = FontFamily.Families.Any(f => f.Name == "Cascadia Mono") ? "Cascadia Mono" : "Consolas";

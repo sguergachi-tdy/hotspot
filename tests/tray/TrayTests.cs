@@ -445,11 +445,12 @@ internal static class TrayTests
         int fittedHeight = flyout.Height;
         var statusLine = (Label)Get(flyout, "_status")!;
         int memoryTop = memoryGraph.PointToScreen(Point.Empty).Y;
+        Rectangle headingBounds = recentHeading.Bounds, recentBounds = recentList.Bounds;
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
             memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Bottom <= recentHeading.Top &&
-            recentList.Height >= recentList.RowTextHeight,
-            "a status line appears before the last incident without resizing the popup or moving the graphs");
+            recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
+            "a status line appears without moving Last incident, the graphs, or the popup");
         Check(statusLine.Left == memoryGraph.Left && statusLine.Right == memoryGraph.Right,
             "a visible status line uses the same content anchors as the graphs");
         flyout.UpdateContent(true, first, [incident], []);
@@ -609,17 +610,24 @@ internal static class TrayTests
             after();
             flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
         }
-        // A resize shows unpainted area for a frame, so live content changes must never resize or move the popup, nor move the graphs.
+        // Live content changes must not move the popup, Last incident, or the graphs.
         var edges = new List<Rectangle>();
         EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
-        var graphTops = new HashSet<int>();
+        var diagnosisHeights = new HashSet<int>();
+        var lowerRows = new HashSet<(Rectangle Heading, Rectangle Incident, Rectangle Memory)>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
-        foreach ((string _, Action apply) in liveStates.Take(6)) { apply(); graphTops.Add(flyout.PointToClient(memoryGraph.PointToScreen(Point.Empty)).Y); }
+        foreach ((string _, Action apply) in liveStates.Take(6))
+        {
+            apply();
+            diagnosisHeights.Add(diagnosisView.Height);
+            lowerRows.Add((recentHeading.Bounds, recentList.Bounds, memoryGraph.Bounds));
+        }
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
-        Check(edges.Count == 0 && graphTops.Count == 1,
-            "live content changes never resize or move the popup, and the graphs stay at one position");
+        Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 &&
+            recentHeading.Bottom == recentList.Top && recentList.Bottom == memoryGraph.Top,
+            "taller and shorter Live diagnoses leave Last incident, both graphs and the popup in place");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
@@ -1225,18 +1233,19 @@ internal static class TrayTests
             "when the selected second ages out, Live resumes without moving its expired event dot to a newer sample");
         flyout.UpdateContent(true, new ServiceMessage
         {
-            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 86, MemoryLoad = 92,
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 81, MemoryLoad = 80,
             HardFaults = 1064, Findings = [new FindingRow { Category = "memory", Culprit = "app.exe", Detail = "Hard page faults: 1064/s." }]
         }, [], []);
         Check(resource.AccessibleName == SignalMetric.Cpu.Label && memory.AccessibleName == SignalMetric.Memory.Label,
             "a paging diagnosis cannot replace either Live graph");
         SaveScreenshot(flyout, screenshots, "live-fixed-cpu-memory.png");
 
-        foreach ((Sparkline graph, SignalMetric metric, int threshold) in new[]
-            { (resource, SignalMetric.Cpu, 85), (memory, SignalMetric.Memory, 90) })
+        (int Value, bool Yellow)[] readings = [(79, false), (80, false), (81, true)];
+        foreach ((Sparkline graph, SignalMetric metric) in new[]
+            { (resource, SignalMetric.Cpu), (memory, SignalMetric.Memory) })
         {
             graph.Focus();
-            foreach (int value in new[] { threshold - 1, threshold })
+            foreach ((int value, bool expectedYellow) in readings)
                 foreach (int selected in new[] { -1, 0 })
                 {
                     graph.UpdateSignal([new ServiceMessage { Time = start, Cpu = value, MemoryLoad = value }], metric, selected);
@@ -1244,26 +1253,27 @@ internal static class TrayTests
                     graph.DrawToBitmap(frame, graph.ClientRectangle);
                     int valueLeft = graph.Width - DarkUi.Scale(72, graph.DeviceDpi);
                     int labelRight = Plot(graph).Left;
-                    bool orangeLabel = false, orangeValue = false, greyValue = false;
+                    bool colouredLabel = false, yellowValue = false, greyValue = false;
                     for (int x = 0; x < frame.Width; x++)
                         for (int y = graph.Padding.Top; y < frame.Height; y++)
                         {
                             Color pixel = frame.GetPixel(x, y);
-                            bool orange = Math.Abs(pixel.R - DarkUi.Accent.R) <= 3 &&
-                                Math.Abs(pixel.G - DarkUi.Accent.G) <= 3 && Math.Abs(pixel.B - DarkUi.Accent.B) <= 3;
-                            if (x < labelRight) orangeLabel |= orange;
+                            bool yellow = NearColour(pixel, DarkUi.HighUsage);
+                            if (x < labelRight) colouredLabel |= yellow || NearColour(pixel, DarkUi.Accent);
                             if (x >= valueLeft)
                             {
-                                orangeValue |= orange;
-                                greyValue |= pixel.R > 80 && pixel.B > pixel.R && pixel.B - pixel.R < 40;
+                                yellowValue |= yellow;
+                                greyValue |= NearColour(pixel, DarkUi.Muted);
                             }
                         }
-                    Check(!orangeLabel && orangeValue == (value >= threshold) && (value >= threshold || greyValue),
-                        $"{metric.Label} labels stay grey when focused, and {value}% is coloured by its threshold in {(selected < 0 ? "Live" : "preview")} " +
-                        $"(orange label: {orangeLabel}, orange value: {orangeValue}, grey value: {greyValue})");
+                    Check(!colouredLabel && yellowValue == expectedYellow && (expectedYellow || greyValue),
+                        $"{metric.Label} labels stay grey when focused, and {value}% is {(expectedYellow ? "yellow" : "grey")} in {(selected < 0 ? "Live" : "preview")}");
                 }
         }
         flyout.Hide();
+
+        static bool NearColour(Color pixel, Color ink) => Math.Abs(pixel.R - ink.R) <= 3 &&
+            Math.Abs(pixel.G - ink.G) <= 3 && Math.Abs(pixel.B - ink.B) <= 3;
     }
 
     /// <summary>Verifies the live kill command refuses every non-target, then ends exactly the confirmed instance of a disposable process.</summary>
@@ -1378,9 +1388,9 @@ internal static class TrayTests
                 hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom <= heading.Top,
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill between the bottleneck and Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
-            Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top - status.Top - hungButton.Height == sectionGap &&
-                memory.Top + memory.Padding.Top - recentList.Bottom >= sectionGap,
-                "visible diagnosis, warning, Last incident and graphs use the section gap, with no extra gap inside a section");
+            Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top >= status.Bottom &&
+                memory.Top + memory.Padding.Top - recentList.Bottom == sectionGap,
+                "the warning stays with the diagnosis and Last incident sits one section gap above the graph");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
