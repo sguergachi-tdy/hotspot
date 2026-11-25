@@ -33,6 +33,7 @@ internal static class TrayTests
             RunCaptureChecks(timeline);
             RunInstallerChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
+            RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
             RunLiveReviewChecks(args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
             Check(File.Exists(TrayLog.FilePath), "handler log lines land in the private test log");
@@ -1137,6 +1138,41 @@ internal static class TrayTests
         host.Hide();
     }
 
+    /// <summary>Checks the incident's follow-up lines group visually without clipping at either scale.</summary>
+    private static void RunDiagnosisSpacingChecks(string timeline, string? screenshots)
+    {
+        long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var report = new TimelineForm(new ServiceMessage
+        {
+            Type = "incident", Start = start, End = start, Timeline = timeline,
+            Findings =
+            [
+                new FindingRow { Category = "power-mode", Culprit = "Power mode",
+                    Detail = "Windows is using Best power efficiency. This can slow the CPU to save power." },
+                new FindingRow { Category = "cpu" },
+                new FindingRow { Category = "cpu-queue" }
+            ]
+        });
+        report.Show();
+        var diagnosis = (DiagnosisView)Get(report, "_diagnosis")!;
+        var evidence = (Label)Get(diagnosis, "_evidence")!;
+        var next = (Label)Get(diagnosis, "_next")!;
+        var clues = (Label)Get(diagnosis, "_clues")!;
+        int originalDpi = report.DeviceDpi;
+        foreach (int dpi in new[] { originalDpi, originalDpi * 5 / 4 })
+        {
+            if (report.DeviceDpi != dpi) ChangeDpi(report, dpi);
+            CheckNoClippedText(report, $"Grouped follow-up at {dpi} DPI");
+            using var frame = new Bitmap(report.Width, report.Height);
+            report.DrawToBitmap(frame, new Rectangle(Point.Empty, report.Size));
+            int groupGap = InkSpan(frame, report, clues).Top - InkSpan(frame, report, next).Bottom;
+            int evidenceGap = InkSpan(frame, report, next).Top - InkSpan(frame, report, evidence).Bottom;
+            Check(groupGap > 0 && groupGap < evidenceGap && clues.Top - next.Top < DarkUi.LineHeight(next.Font, dpi),
+                $"the next step and clue are closer together than the evidence ({groupGap} vs {evidenceGap} px at {dpi} DPI)");
+        }
+        SaveScreenshot(report, screenshots, "incident-follow-up-group.png");
+    }
+
     /// <summary>Verifies hover scrubbing and event hits review the same recorded second in both graphs and the diagnosis.</summary>
     private static void RunLiveReviewChecks(string? screenshots)
     {
@@ -1175,16 +1211,21 @@ internal static class TrayTests
             Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
         }
         void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
-        void CheckPlayhead(int second)
+        void CheckPlayhead(int? second = null)
         {
             Rectangle ramRow = flyout.RectangleToClient(memory.RectangleToScreen(memory.ClientRectangle));
             Rectangle cpuRow = flyout.RectangleToClient(resource.RectangleToScreen(resource.ClientRectangle));
-            int x = ramRow.Left + SignalPlot.X(start + second * 1000, samples, Plot(memory));
+            int PlayheadX(Sparkline graph) => second is int time
+                ? SignalPlot.X(start + time * 1000, samples, Plot(graph)) : Plot(graph).Right;
+            int x = ramRow.Left + PlayheadX(memory);
             using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
             flyout.DrawToBitmap(frame, flyout.ClientRectangle);
-            Check(x == cpuRow.Left + SignalPlot.X(start + second * 1000, samples, Plot(resource)) &&
-                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() != DarkUi.Background.ToArgb()),
-                $"the playhead is unbroken from Memory through CPU at {flyout.DeviceDpi} DPI");
+            Color guide = second.HasValue ? DarkUi.Muted : DarkUi.Border;
+            Check(x == cpuRow.Left + PlayheadX(resource) &&
+                frame.GetPixel(x, cpuRow.Top).ToArgb() == guide.ToArgb() &&
+                Enumerable.Range(ramRow.Top, cpuRow.Bottom - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() != DarkUi.Background.ToArgb()) &&
+                (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == DarkUi.Background.ToArgb()),
+                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead spans Memory and CPU at {flyout.DeviceDpi} DPI");
         }
         Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
         Control? focus = flyout.ActiveControl;
@@ -1210,6 +1251,7 @@ internal static class TrayTests
         Leave(resource);
         Check(memory.AccessibleDescription.StartsWith("Live.") && memory.AccessibleDescription.Contains("Memory: 55%"),
             "moving off the graph immediately resumes current readings");
+        CheckPlayhead();
 
         Rectangle plot = Plot(resource);
         var firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));
@@ -1236,6 +1278,7 @@ internal static class TrayTests
         CheckPlayhead(3);
         SaveScreenshot(flyout, screenshots, "live-bottleneck-hover-scaled.png");
         Leave(memory);
+        CheckPlayhead();
         ChangeDpi(flyout, originalDpi);
         plot = Plot(resource);
         firstDot = new Point(SignalPlot.X(start, samples, plot), plot.Top - DarkUi.Scale(DarkUi.ItemGap, resource.DeviceDpi));

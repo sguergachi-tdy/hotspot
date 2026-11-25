@@ -56,7 +56,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   CPU use. These two graphs never switch resources. Labels stay grey. Values above 80% turn yellow,
   while 80% and below and unavailable values stay grey. Only the resource name and current percentage
   are labelled, without redundant 0-100% ranges. Move the pointer anywhere across the graph area
-  to preview the readings and diagnosis at that time. One continuous playhead spans both graphs.
+  to preview the readings and diagnosis at that time. The continuous playhead brightens while
+  reviewing and sits at the right edge in subtle grey in Live.
   Move off the graph to return to Live. Dots mark when Hotspot
   detected a new or different bottleneck. Click a dot or use the arrow keys to keep a sample selected, then press Esc or End to return to Live.
   The popup always docks to the notification-area corner,
@@ -70,7 +71,7 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
   collapse upward rather than leaving gaps between lines. Live uses one short reading, such as `RAM at 92%`.
   Full evidence, including available RAM and process private memory, stays in the incident report.
-  A small gap separates the evidence from the next step.
+  A small gap separates the evidence from the next step and its tightly grouped **Also:** line.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. The warning follows the diagnosis. **Last incident** stays in a fixed position above the

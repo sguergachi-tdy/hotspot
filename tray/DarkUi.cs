@@ -249,12 +249,19 @@ internal static class DarkUi
 /// <summary>Left-aligned text uses the same unpadded glyph origin as the custom graphs and incident rows.</summary>
 internal sealed class DarkLabel : Label
 {
+    private readonly bool _compact;
+
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
-    public DarkLabel() => DoubleBuffered = true;
+    public DarkLabel(bool compact = false)
+    {
+        _compact = compact;
+        DoubleBuffered = true;
+    }
 
     /// <summary>Never shorter than its padding plus one measured line, so a constant height can't clip text in another font, fallback face, or DPI.</summary>
     protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified) =>
-        base.SetBoundsCore(x, y, width, Math.Max(height, Padding.Vertical + DarkUi.LineHeight(Font, DeviceDpi)), specified);
+        base.SetBoundsCore(x, y, width, Math.Max(height, Padding.Vertical +
+            (_compact ? DarkUi.TextHeight(Font) : DarkUi.LineHeight(Font, DeviceDpi))), specified);
 
     /// <summary>Re-applies the measured minimum after padding, font, or DPI changes.</summary>
     protected override void OnPaddingChanged(EventArgs e) { base.OnPaddingChanged(e); FitLine(); }

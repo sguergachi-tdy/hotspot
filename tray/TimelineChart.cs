@@ -459,10 +459,11 @@ internal sealed class Sparkline : Control
         double top = SignalPlot.ScaleTop(_samples, _metric);
         int y = Padding.Top, height = Math.Max(0, Height - Padding.Vertical);
         DarkUi.Write(e.Graphics, _metric.Label, Font, new Rectangle(0, y, plot.Left, height), DarkUi.Muted);
-        if (plot.Width > 0 && _selected >= 0)
+        if (plot.Width > 0 && _samples.Count > 0)
         {
-            using var cursor = new SolidBrush(DarkUi.Muted);
-            int x = SignalPlot.X(_samples[_selected].Time, _samples, plot);
+            bool reviewing = _selected >= 0;
+            using var cursor = new SolidBrush(reviewing ? DarkUi.Muted : DarkUi.Border);
+            int x = reviewing ? SignalPlot.X(_samples[_selected].Time, _samples, plot) : plot.Right;
             e.Graphics.FillRectangle(cursor, x, 0, 1, ClientSize.Height);
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;

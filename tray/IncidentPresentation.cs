@@ -299,8 +299,8 @@ internal sealed class DiagnosisView : UserControl
     private readonly Label _what = new DarkLabel();
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
-    private readonly Label _next = new DarkLabel { AutoEllipsis = true };
-    private readonly Label _clues = new DarkLabel { AutoEllipsis = true };
+    private readonly Label _next = new DarkLabel(compact: true) { AutoEllipsis = true };
+    private readonly Label _clues = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
@@ -381,6 +381,8 @@ internal sealed class DiagnosisView : UserControl
     {
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
         int actionGap = DarkUi.Scale(DarkUi.Grid / 2, DeviceDpi);
+        int followUpLine = _next.Text.Length > 0 && _clues.Text.Length > 0 && _kill.Line is null
+            ? Math.Max(DarkUi.TextHeight(_meta), metaLine - actionGap) : metaLine;
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
         ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
             Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
@@ -394,7 +396,8 @@ internal sealed class DiagnosisView : UserControl
             bool wraps = !_compact && label == _evidence && (label.Text.Contains('\n') || width > 0 &&
                 TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > width);
-            int height = wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);
+            int height = label == _next || label == _clues ? followUpLine
+                : wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);
             int labelWidth = width;
             if (label == _who && _kill.Button.Visible)
             {
