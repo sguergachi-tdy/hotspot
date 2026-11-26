@@ -1953,6 +1953,9 @@ internal static class TrayTests
         Check(close.Text == DarkUi.CloseIcon && close.Font.Name is "Segoe Fluent Icons" or "Segoe MDL2 Assets" &&
             close.AccessibilityObject.Name == "Close" && close.Padding == Padding.Empty,
             "Close uses the proper Segoe icon glyph with a readable accessible name and a centered hit target");
+        Check(Math.Abs(close.Font.Size - DarkUi.MetaPt) < 0.01f &&
+            close.Size == new Size(DarkUi.Scale(32, form.DeviceDpi), DarkUi.Scale(32, form.DeviceDpi)),
+            "title icons match the app-title text size and keep their full-size click targets");
         Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
         int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
         Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");

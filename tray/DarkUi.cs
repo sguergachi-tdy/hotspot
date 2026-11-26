@@ -35,7 +35,7 @@ internal static class DarkUi
     private const string FluentIcons = "Segoe Fluent Icons", Mdl2Icons = "Segoe MDL2 Assets";
 
     /// <summary>Uses the Windows icon font, with MDL2 compatibility on systems without Fluent Icons.</summary>
-    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == FluentIcons) ? FluentIcons : Mdl2Icons, BodyPt);
+    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == FluentIcons) ? FluentIcons : Mdl2Icons, MetaPt);
 
     /// <summary>Whether a font is the Windows icon font, whose text is glyph layers rather than words.</summary>
     public static bool IsIconFont(Font font) => font.Name is FluentIcons or Mdl2Icons;
