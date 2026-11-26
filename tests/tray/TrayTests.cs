@@ -562,10 +562,13 @@ internal static class TrayTests
         };
         flyout.UpdateContent(true, powerSavingLive, [incident], []);
         var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
+        int actionGap = DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi);
         Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-            powerAction.Right + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) <= capture.Left &&
+            powerAction.Right + actionGap == capture.Left,
+            "contextual power and capture actions have a small gap in the fixed row");
+        Check(capture.Right == diagnosisView.ClientSize.Width &&
             powerAction.Bottom <= diagnosisView.Height - diagnosisView.Padding.Bottom,
-            "contextual power and capture actions share a row below Live and fit at minimum width");
+            "the grouped actions align to the right edge and fit within the diagnosis");
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         flyout.UpdateContent(true, first, [incident], []);
         Check(!powerAction.Visible && capture.Visible, "only Capture now remains when the power action no longer applies");

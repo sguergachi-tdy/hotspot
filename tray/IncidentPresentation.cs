@@ -543,7 +543,8 @@ internal sealed class DiagnosisView : UserControl
             y = ReservedHeight - Padding.Bottom - actionHeight;
             _captureButton.SetBounds(width - _captureButton.Width, y, _captureButton.Width, actionHeight);
             if (_powerModeButton.Visible)
-                _powerModeButton.SetBounds(0, y, PowerModeButtonWidth(), actionHeight);
+                _powerModeButton.SetBounds(
+                    _captureButton.Left - actionGap - PowerModeButtonWidth(), y, PowerModeButtonWidth(), actionHeight);
             y += actionHeight;
         }
         int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;
