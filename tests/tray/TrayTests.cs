@@ -947,6 +947,22 @@ internal static class TrayTests
         diagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
         Check(!action.Visible, "the power-mode action is hidden for other diagnoses");
 
+        diagnosis.SetCaptureAction(new Button { Text = "Capture now" });
+        controller.BestPerformanceConfigured = true;
+        var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
+        diagnosis.ShowDiagnosis(slowerSample);
+        Label savedFeedback = (Label)Get(diagnosis, "_next")!;
+        Check(action.Visible && action.Text == "&Open Power settings" &&
+            savedFeedback.Text == "Best performance saved, but not active.",
+            "Live explains a saved but inactive mode before the user presses the power button");
+        action.PerformClick();
+        Check(controller.OpenSettingsCalls == 1 && controller.SwitchCalls == 1,
+            "the saved but inactive mode opens Settings without writing the same setting again");
+        controller.BestPerformanceConfigured = false;
+        diagnosis.ShowDiagnosis(slowerSample);
+        Check(action.Visible && action.Text == "&Set Best performance" && savedFeedback.Text.Length == 0,
+            "Live offers the switch again when Best performance is no longer saved");
+
         var blockedController = new FakePowerModeController(new(PowerModeSwitchStatus.NotApplied, "Windows kept a slower mode."));
         using var blockedDiagnosis = new DiagnosisView(powerModeController: blockedController);
         using var blockedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
@@ -2072,6 +2088,10 @@ internal static class TrayTests
     {
         public int SwitchCalls { get; private set; }
         public int OpenSettingsCalls { get; private set; }
+        public bool BestPerformanceConfigured { get; set; }
+
+        /// <summary>Returns the saved setting independently of the effective mode in a sample.</summary>
+        public bool IsBestPerformanceConfigured() => BestPerformanceConfigured;
 
         /// <summary>Returns the configured result for UI state checks.</summary>
         public Task<PowerModeSwitchResult> SetBestPerformanceAsync()

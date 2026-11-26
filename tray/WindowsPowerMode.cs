@@ -18,6 +18,9 @@ internal readonly record struct PowerModeSwitchResult(PowerModeSwitchStatus Stat
 /// <summary>Controls Windows' user-configured power mode without changing the inactive source.</summary>
 internal interface IPowerModeController
 {
+    /// <summary>Returns true only if Best performance is saved for the active power source.</summary>
+    bool IsBestPerformanceConfigured();
+
     /// <summary>Requests Best performance and waits briefly for the effective mode to confirm it.</summary>
     Task<PowerModeSwitchResult> SetBestPerformanceAsync();
 
@@ -32,6 +35,38 @@ internal sealed class WindowsPowerModeController : IPowerModeController
     private const int EffectivePowerModeVersion = 2;
     private static readonly Guid BestPerformance = new("ded574b5-45a0-4f42-8737-46345c09c238");
     private static readonly TimeSpan ApplyTimeout = TimeSpan.FromSeconds(2);
+    private bool _configurationReadFailureLogged;
+
+    /// <summary>Checks the saved Windows setting, not the effective mode reported by the collector.</summary>
+    public bool IsBestPerformanceConfigured()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, MinimumWindows11Build)) return false;
+        if (!GetSystemPowerStatus(out SystemPowerStatus powerStatus))
+            return ConfigurationReadFailed($"Couldn't read the power source (error {Marshal.GetLastWin32Error()}).");
+        if (powerStatus.AcLineStatus is not (AcOnline or AcOffline))
+            return ConfigurationReadFailed("Windows couldn't identify the active power source.");
+
+        try
+        {
+            uint error = powerStatus.AcLineStatus == AcOnline
+                ? PowerGetUserConfiguredACPowerMode(out Guid mode)
+                : PowerGetUserConfiguredDCPowerMode(out mode);
+            return error == 0 ? mode == BestPerformance
+                : ConfigurationReadFailed($"Couldn't read the saved power mode (error {error}).");
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return ConfigurationReadFailed(error.Message);
+        }
+    }
+
+    /// <summary>Logs a failed live read once per controller without assuming which mode is saved.</summary>
+    private bool ConfigurationReadFailed(string message)
+    {
+        if (!_configurationReadFailureLogged) TrayLog.Write($"power mode: {message}");
+        _configurationReadFailureLogged = true;
+        return false;
+    }
 
     /// <summary>Sets Best performance for AC or battery, without changing the other source's setting.</summary>
     public async Task<PowerModeSwitchResult> SetBestPerformanceAsync()
@@ -107,6 +142,12 @@ internal sealed class WindowsPowerModeController : IPowerModeController
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerGetUserConfiguredACPowerMode(out Guid powerModeGuid);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerGetUserConfiguredDCPowerMode(out Guid powerModeGuid);
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerSetUserConfiguredACPowerMode(ref Guid powerModeGuid);
