@@ -628,8 +628,10 @@ internal static class TrayTests
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
         Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 &&
-            recentHeading.Bottom == recentList.Top && memoryGraph.Top - recentList.Bottom == DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
+            recentHeading.Bottom == recentList.Top,
             "taller and shorter Live diagnoses leave Last incident, both graphs and the popup in place");
+        Check(memoryGraph.Top - recentList.Bottom == DarkUi.Scale(2 * DarkUi.SectionGap, flyout.DeviceDpi),
+            "Last incident has two section gaps above the bottleneck lane");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
@@ -1603,10 +1605,10 @@ internal static class TrayTests
                 hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom <= heading.Top,
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill between the bottleneck and Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
-            int itemGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
+            int gapToPlot = DarkUi.Scale(3 * DarkUi.SectionGap + DarkUi.ItemGap, flyout.DeviceDpi);
             Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top >= status.Bottom &&
-                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - 2 * sectionGap - itemGap) <= 1,
-                "the warning stays with the diagnosis and Last incident leaves an extra item gap for the bottleneck dots");
+                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - gapToPlot) <= 1,
+                "the warning stays with the diagnosis and Last incident leaves room above the bottleneck lane");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");

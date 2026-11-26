@@ -8,7 +8,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int LogicalMinimumWidth = 432;
     private const int GraphHeight = 48;
     private const int BottleneckLaneHeight = DarkUi.SectionGap + DarkUi.ItemGap;
-    private const int LastIncidentGap = DarkUi.SectionGap;
+    private const int LastIncidentGap = 2 * DarkUi.SectionGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
