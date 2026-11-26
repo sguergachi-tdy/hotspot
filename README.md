@@ -31,7 +31,7 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
 | Hung windows | Tray: `IsHungAppWindow` | "Not Responding" apps |
 
-When a power-mode diagnosis appears, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
+When Live sees Windows below Best performance (Energy saver, Best power efficiency or Balanced), or a power-mode diagnosis appears, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
 
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
@@ -80,8 +80,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. **Last incident** follows the diagnosis, with the non-responsive process or capture
-  status below it. **Capture now** sits below the live diagnosis alongside **Set Best performance** when
-  that action applies. These rows stay in fixed positions above the bottleneck lane and graphs. Live updates never move the incident row, shift the graphs, or
+  status below it. **Capture now** sits in a fixed row just above Last incident, with **Set Best performance** beside it
+  whenever Windows is below Best performance. These rows stay in fixed positions above the bottleneck lane and graphs. Live updates never move the buttons or incident row, shift the graphs, or
   resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

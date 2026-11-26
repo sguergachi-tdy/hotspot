@@ -569,6 +569,12 @@ internal static class TrayTests
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         flyout.UpdateContent(true, first, [incident], []);
         Check(!powerAction.Visible && capture.Visible, "only Capture now remains when the power action no longer applies");
+        Rectangle captureSpot = capture.Bounds;
+        flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
+        Check(powerAction.Visible && powerAction.Top == capture.Top && capture.Bounds == captureSpot,
+            "Live offers Best performance whenever Windows is below it, without a finding, and Capture now stays put");
+        flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "max-performance" }, [incident], []);
+        Check(!powerAction.Visible, "the power action hides once Windows reports Best performance");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
         using (var disabled = new Bitmap(capture.Width, capture.Height))
@@ -631,20 +637,22 @@ internal static class TrayTests
         var edges = new List<Rectangle>();
         EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
         var diagnosisHeights = new HashSet<int>();
+        var actionRows = new HashSet<Rectangle>();
         var lowerRows = new HashSet<(Rectangle Heading, Rectangle Incident, Rectangle Memory)>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
         foreach ((string _, Action apply) in liveStates.Take(6))
         {
             apply();
-            diagnosisHeights.Add(diagnosisView.Height);
+            diagnosisHeights.Add(diagnosisView.Controls.OfType<Label>().Where(label => label.Visible).Select(label => label.Bottom).DefaultIfEmpty().Max());
+            actionRows.Add(capture.Bounds);
             lowerRows.Add((recentHeading.Bounds, recentList.Bounds, memoryGraph.Bounds));
         }
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
-        Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 &&
+        Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 && actionRows.Count == 1 &&
             recentHeading.Bottom == recentList.Top,
-            "taller and shorter Live diagnoses leave Last incident, both graphs and the popup in place");
+            "taller and shorter Live diagnoses leave Capture now, Last incident, both graphs and the popup in place");
         Check(statusLine.Top == recentList.Bottom &&
             memoryGraph.Top - recentList.Bottom == statusLine.Height + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
             "Last incident reserves the warning row below it and one section gap above the bottleneck lane");

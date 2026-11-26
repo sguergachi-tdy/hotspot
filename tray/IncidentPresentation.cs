@@ -300,6 +300,8 @@ internal sealed class DiagnosisView : UserControl
     private const int MaxEvidenceLines = 2;
     private const string SetBestPerformanceLabel = "&Set Best performance";
     private const string OpenPowerSettingsLabel = "&Open Power settings";
+    /// <summary>Effective modes below Best performance; Live offers the switch while one is active.</summary>
+    private static readonly string[] SlowerPowerModes = ["battery-saver", "best-efficiency", "balanced"];
     private readonly Label _what = new DarkLabel();
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
@@ -378,7 +380,8 @@ internal sealed class DiagnosisView : UserControl
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
     public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false, bool reviewing = false)
     {
-        bool hasPowerModeFinding = message is not null && IncidentPresentation.Cause(message)?.Category == "power-mode";
+        bool hasPowerModeFinding = message is not null && (IncidentPresentation.Cause(message)?.Category == "power-mode" ||
+            _captureButton is not null && !reviewing && SlowerPowerModes.Contains(message.PowerMode));
         if (hasPowerModeFinding != _hasPowerModeFinding)
         {
             _hasPowerModeFinding = hasPowerModeFinding;
@@ -497,7 +500,7 @@ internal sealed class DiagnosisView : UserControl
             ? Math.Max(DarkUi.TextHeight(_meta), metaLine - actionGap) : metaLine;
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
         int actionHeight = _captureButton is not null ? _captureButton.Height : metaLine;
-        int reservedEvidence = _compact ? DarkUi.LineHeight(_evidence.Font, DeviceDpi)
+        int reservedEvidence = _compact ? DarkUi.LineHeight(_evidence.Font, DeviceDpi) + actionGap
             : Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
         ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
             reservedEvidence + (_captureButton is not null ? actionGap + actionHeight : 0);
@@ -536,7 +539,8 @@ internal sealed class DiagnosisView : UserControl
         }
         if (_captureButton is not null)
         {
-            y += actionGap;
+            // Pinned to the bottom of the reserved block so the actions stay put as diagnosis lines come and go.
+            y = ReservedHeight - Padding.Bottom - actionHeight;
             _captureButton.SetBounds(width - _captureButton.Width, y, _captureButton.Width, actionHeight);
             if (_powerModeButton.Visible)
                 _powerModeButton.SetBounds(0, y, PowerModeButtonWidth(), actionHeight);
