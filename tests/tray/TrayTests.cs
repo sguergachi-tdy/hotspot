@@ -628,7 +628,7 @@ internal static class TrayTests
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
         Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 &&
-            recentHeading.Bottom == recentList.Top && recentList.Bottom == memoryGraph.Top,
+            recentHeading.Bottom == recentList.Top && memoryGraph.Top - recentList.Bottom == DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
             "taller and shorter Live diagnoses leave Last incident, both graphs and the popup in place");
         foreach ((string name, Action apply) in liveStates)
         {
@@ -1605,7 +1605,7 @@ internal static class TrayTests
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             int itemGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
             Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top >= status.Bottom &&
-                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - sectionGap - itemGap) <= 1,
+                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - 2 * sectionGap - itemGap) <= 1,
                 "the warning stays with the diagnosis and Last incident leaves an extra item gap for the bottleneck dots");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,

@@ -8,6 +8,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int LogicalMinimumWidth = 432;
     private const int GraphHeight = 48;
     private const int BottleneckLaneHeight = DarkUi.SectionGap + DarkUi.ItemGap;
+    private const int LastIncidentGap = DarkUi.SectionGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
@@ -262,7 +263,7 @@ internal sealed class FlyoutForm : DarkWindow
     private void ArrangeLiveDetails()
     {
         Place(_status, _diagnosis.Bottom);
-        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _recent.Height;
+        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
 
@@ -283,7 +284,7 @@ internal sealed class FlyoutForm : DarkWindow
         int statusHeight = _status.Padding.Vertical + headingHeight;
         if (_status.Height != statusHeight) _status.Height = statusHeight;
         int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
-            + _recentHeading.Height + _recent.RowTextHeight + _status.Height;
+            + _recentHeading.Height + _recent.RowTextHeight + DarkUi.Scale(LastIncidentGap, DeviceDpi) + _status.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;
