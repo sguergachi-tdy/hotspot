@@ -1395,11 +1395,25 @@ internal static class TrayTests
             {
                 Rectangle band = Plot(graph);
                 band.Offset(row.Location);
-                int gapX = band.Left + band.Width / 2;
-                Check(frame.GetPixel(gapX, band.Top - 1).ToArgb() == background &&
-                    Enumerable.Range(band.Top, band.Height).All(y => frame.GetPixel(gapX, y).ToArgb() == bandColor) &&
-                    frame.GetPixel(gapX, band.Bottom).ToArgb() == background,
-                    $"{graph.AccessibleName} shades the full plot, not its padding, even across a recording gap");
+                int gapStart = band.Left + band.Width / 4, gapWidth = band.Width / 2;
+                int inkColumns = 0, blankColumns = 0;
+                bool estimateStaysInBand = true, measuredInkInGap = false;
+                foreach (int column in Enumerable.Range(gapStart, gapWidth))
+                {
+                    estimateStaysInBand &= frame.GetPixel(column, band.Top - 1).ToArgb() == background &&
+                        frame.GetPixel(column, band.Bottom).ToArgb() == background;
+                    bool ink = false;
+                    for (int y = band.Top; y < band.Bottom; y++)
+                    {
+                        Color pixel = frame.GetPixel(column, y);
+                        ink |= pixel.ToArgb() != bandColor;
+                        measuredInkInGap |= NearColour(pixel, DarkUi.Accent);
+                    }
+                    if (ink) inkColumns++; else blankColumns++;
+                }
+                Check(inkColumns > gapWidth / 8 && blankColumns > gapWidth / 8 && estimateStaysInBand && !measuredInkInGap,
+                    $"{graph.AccessibleName} draws a dotted, non-accent estimate inside the plot band " +
+                    $"({inkColumns} dotted and {blankColumns} blank columns, inside: {estimateStaysInBand}, measured ink: {measuredInkInGap})");
             }
             if (!second.HasValue)
             {
@@ -1440,7 +1454,9 @@ internal static class TrayTests
             "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
         CheckGraphLayout(3);
         Hover(resource, 28);
-        Check(memory.AccessibleDescription.StartsWith("Live."), "hovering a recording gap does not preview an invented reading");
+        Check(memory.AccessibleDescription.StartsWith("Live.") &&
+            memory.AccessibleDescription.Contains("Dotted lines are estimates where no reading was recorded."),
+            "hovering a dotted estimate does not preview an invented reading");
         Hover(resource, 1);
         Leave(resource);
         Check(memory.AccessibleDescription.StartsWith("Live.") && memory.AccessibleDescription.Contains("Memory: 55%"),

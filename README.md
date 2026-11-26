@@ -58,6 +58,7 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
   CPU use. These two graphs never switch resources. Labels stay grey. Values that display as 98% or
   higher turn red. Otherwise, readings above 80% turn yellow and lower or missing readings stay grey.
+  Grey dotted lines estimate the trend between recorded samples across gaps. They aren't readings you can review.
   Only the resource name and current percentage
   are labelled, without redundant 0-100% ranges. Move the pointer anywhere across the graph area
   to preview the readings and diagnosis at that time. The continuous playhead runs from the bottleneck

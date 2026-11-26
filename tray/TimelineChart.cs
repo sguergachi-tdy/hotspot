@@ -357,7 +357,7 @@ internal static class SignalPlot
 {
     private const long MaxConnectedGapMs = 1500;
 
-    /// <summary>A gap breaks both the trace and a run of detected bottlenecks.</summary>
+    /// <summary>A gap breaks both the measured trace and a run of detected bottlenecks.</summary>
     public static bool AreAdjacent(ServiceMessage earlier, ServiceMessage later) => later.Time - earlier.Time <= MaxConnectedGapMs;
 
     /// <summary>A real-time axis preserves gaps and never spaces missing seconds as adjacent observations.</summary>
@@ -378,9 +378,9 @@ internal static class SignalPlot
     public static double ScaleTop(IReadOnlyList<ServiceMessage> samples, SignalMetric metric) =>
         Math.Max(metric.Floor, samples.Select(metric.Value).Where(double.IsFinite).DefaultIfEmpty(0).Max());
 
-    /// <summary>Draws a thin trace, one salient point, and disconnected observations without false continuity.</summary>
+    /// <summary>Draws recorded readings and, in Live, dotted estimates between readings that bound a gap.</summary>
     public static void Draw(Graphics g, IReadOnlyList<ServiceMessage> samples, SignalMetric metric, Rectangle plot, double top, Color color,
-        int focus = -1, bool outlineFocus = true)
+        int focus = -1, bool outlineFocus = true, bool showGapEstimates = false)
     {
         if (samples.Count == 0 || plot.Width <= 0 || plot.Height <= 0) return;
         using var pen = new Pen(color, Math.Max(1, g.DpiX / 96f));
@@ -388,6 +388,18 @@ internal static class SignalPlot
         double[] values = samples.Select(metric.Value).ToArray();
         PointF Point(int i) => new(X(samples[i].Time, samples, plot),
             (float)(plot.Bottom - Math.Clamp(values[i] / top, 0, 1) * plot.Height));
+        if (showGapEstimates)
+        {
+            using var estimate = new Pen(DarkUi.Muted, pen.Width) { DashPattern = [1, 3] };
+            int previous = -1;
+            for (int i = 0; i < samples.Count; i++)
+            {
+                if (!double.IsFinite(values[i])) continue;
+                if (previous >= 0 && (previous != i - 1 || !AreAdjacent(samples[previous], samples[i])))
+                    g.DrawLine(estimate, Point(previous), Point(i));
+                previous = i;
+            }
+        }
         int peak = -1;
         for (int i = 0; i < samples.Count; i++)
         {
@@ -430,6 +442,8 @@ internal sealed class Sparkline : Control
     private const double HighUsagePercent = 80;
     private const double CriticalUsagePercent = 98;
     private const double FullUsagePercent = 100;
+    private const string GapHelp = "Dotted lines are estimates where no reading was recorded.";
+    private readonly ToolTip _tip = new();
     private readonly bool _startsPlayhead;
     private IReadOnlyList<ServiceMessage> _samples = [];
     private IReadOnlyList<BottleneckRun> _bottlenecks = [];
@@ -450,6 +464,7 @@ internal sealed class Sparkline : Control
         Height = 48;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         AccessibleRole = AccessibleRole.Chart;
+        _tip.SetToolTip(this, GapHelp);
     }
 
     /// <summary>Shows the current reading or the same recorded second as the diagnosis.</summary>
@@ -464,7 +479,7 @@ internal sealed class Sparkline : Control
         string time = selected < 0 ? "Live" : IncidentPresentation.When(samples[selected].Time);
         AccessibleDescription = samples.Count == 0 ? "Not measured"
             : $"{time}. {metric.Label}: {(double.IsFinite(value) ? metric.Format(value) : "not measured")}. " +
-              "Hover or use arrow keys to review the last minute. Escape returns to Live.";
+              $"{GapHelp} Hover or use arrow keys to review the last minute. Escape returns to Live.";
         Invalidate();
     }
 
@@ -493,7 +508,8 @@ internal sealed class Sparkline : Control
             e.Graphics.FillRectangle(cursor, x, startY, 1, ClientSize.Height - startY);
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, FullUsagePercent, DarkUi.Accent, _selected, outlineFocus: false);
+        SignalPlot.Draw(e.Graphics, _samples, _metric, plot, FullUsagePercent, DarkUi.Accent, _selected,
+            outlineFocus: false, showGapEstimates: true);
         if (plot.Width > 0 && _bottlenecks.Count > 0)
         {
             int radius = DarkUi.Scale(2, DeviceDpi);
@@ -606,4 +622,11 @@ internal sealed class Sparkline : Control
 
     /// <inheritdoc />
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tip.Dispose();
+        base.Dispose(disposing);
+    }
 }
