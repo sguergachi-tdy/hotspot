@@ -471,9 +471,9 @@ internal static class TrayTests
         Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
             "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
-            capture.Right == capture.Parent!.ClientSize.Width && capture.FlatAppearance.BorderSize > 0 &&
+            capture.Left == 0 && capture.FlatAppearance.BorderSize > 0 &&
             liveTab.FlatAppearance.BorderSize == 0 && liveTab.FlatAppearance.CheckedBackColor == DarkUi.Background,
-            "Capture now is a right-aligned outlined diagnosis action, not a navigation tab");
+            "Capture now aligns with the diagnosis text and remains an outlined action, not a navigation tab");
         int captureRequests = 0;
         flyout.CaptureRequested += () => captureRequests++;
         capture.PerformClick();
@@ -562,17 +562,17 @@ internal static class TrayTests
         };
         flyout.UpdateContent(true, powerSavingLive, [incident], []);
         var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
-        int actionGap = DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi);
+        int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-            powerAction.Right + actionGap == capture.Left,
-            "contextual power and capture actions have a small gap in the fixed row");
-        Check(capture.Right == diagnosisView.ClientSize.Width &&
-            powerAction.Bottom <= diagnosisView.Height - diagnosisView.Padding.Bottom,
-            "the grouped actions align to the right edge and fit within the diagnosis");
+            capture.Left == 0 && capture.Right + actionGap == powerAction.Left &&
+            capture.TabIndex < powerAction.TabIndex &&
+            diagnosisView.ClientRectangle.Contains(powerAction.Bounds),
+            "Capture leads the left-aligned action row in visual and keyboard order, and both buttons fit at minimum width");
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
-        flyout.UpdateContent(true, first, [incident], []);
-        Check(!powerAction.Visible && capture.Visible, "only Capture now remains when the power action no longer applies");
         Rectangle captureSpot = capture.Bounds;
+        flyout.UpdateContent(true, first, [incident], []);
+        Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot,
+            "Capture now stays put when the power action no longer applies");
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
         Check(powerAction.Visible && powerAction.Top == capture.Top && capture.Bounds == captureSpot,
             "Live offers Best performance whenever Windows is below it, without a finding, and Capture now stays put");

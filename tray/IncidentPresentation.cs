@@ -370,8 +370,8 @@ internal sealed class DiagnosisView : UserControl
     public void SetCaptureAction(Button capture)
     {
         _captureButton = capture;
-        capture.TabIndex = 1;
-        _powerModeButton.TabIndex = 0;
+        capture.TabIndex = 0;
+        _powerModeButton.TabIndex = 1;
         Controls.Add(capture);
         Arrange();
     }
@@ -541,10 +541,10 @@ internal sealed class DiagnosisView : UserControl
         {
             // Pinned to the bottom of the reserved block so the actions stay put as diagnosis lines come and go.
             y = ReservedHeight - Padding.Bottom - actionHeight;
-            _captureButton.SetBounds(width - _captureButton.Width, y, _captureButton.Width, actionHeight);
+            _captureButton.SetBounds(0, y, _captureButton.Width, actionHeight);
             if (_powerModeButton.Visible)
                 _powerModeButton.SetBounds(
-                    _captureButton.Left - actionGap - PowerModeButtonWidth(), y, PowerModeButtonWidth(), actionHeight);
+                    _captureButton.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), y, PowerModeButtonWidth(), actionHeight);
             y += actionHeight;
         }
         int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;
