@@ -5,6 +5,7 @@
 - Lead with the suspected bottleneck and the app or resource involved. Say when the cause is unknown.
 - Use at most one short line of evidence, such as `RAM at 92%`. Don't repeat the graphs as a list of readings or add MB totals, free space, or per-process breakdowns to that line.
 - Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
+- For a power-mode diagnosis, make the next step a direct Best performance action. Change only the active AC or battery setting, confirm the effective mode, and offer Windows Power settings if it was not applied.
 - In Live and incident reports, keep the next step and its `Also:` line close together as one group, separate from the evidence.
 - Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.
 - Live graphs always show Memory and CPU, regardless of the bottleneck or hovered time. A faint band behind each trace shows its full 0-100% scale; the band does not represent usage. Labels stay grey, including when focused. Values turn yellow above 80% and stay grey at 80% or below. This display rule does not change bottleneck detection.

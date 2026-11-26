@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Hotspot.Tray;
@@ -296,27 +298,45 @@ internal sealed class DiagnosisView : UserControl
 {
     /// <summary>Evidence wraps to at most this many lines; longer text ends in an ellipsis.</summary>
     private const int MaxEvidenceLines = 2;
+    private const string SetBestPerformanceLabel = "&Set Best performance";
+    private const string OpenPowerSettingsLabel = "&Open Power settings";
     private readonly Label _what = new DarkLabel();
     private readonly Label _who = new DarkLabel { AutoEllipsis = true };
     private readonly Label _evidence = new DarkLabel { AutoEllipsis = true };
     private readonly Label _next = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly Label _clues = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
+    private readonly Button _powerModeButton;
+    private readonly IPowerModeController _powerModeController;
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
     private readonly bool _compact;
     private ServiceMessage? _message;
     private string? _state;
+    private string? _powerModeFeedback;
+    private bool _hasPowerModeFinding;
     private bool _reviewing;
+    private bool _switchingPowerMode;
+    private bool _openPowerSettings;
+    private long _powerModeActionVersion;
 
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
 
     /// <summary>Live can put its warning directly after the visible diagnosis while reserving window height independently.</summary>
-    public DiagnosisView(bool compact = false)
+    /// <param name="compact">Uses concise evidence and sizes to the lines currently shown.</param>
+    /// <param name="powerModeController">Overrides the default Windows power-mode actions.</param>
+    public DiagnosisView(bool compact = false, IPowerModeController? powerModeController = null)
     {
         _compact = compact;
+        _powerModeController = powerModeController ?? new WindowsPowerModeController();
+        _powerModeButton = DarkUi.Action(SetBestPerformanceLabel, SwitchPowerMode);
+        _powerModeButton.AutoSize = false;
+        _powerModeButton.MinimumSize = Size.Empty;
+        _powerModeButton.Font = _meta;
+        _powerModeButton.Size = new Size(PowerModeButtonWidth(), DarkUi.LineHeight(_meta, DeviceDpi));
+        _powerModeButton.Visible = false;
         AutoScaleMode = AutoScaleMode.Inherit;
         Padding = new Padding(0, 0, 0, DarkUi.SectionGap);
         BackColor = DarkUi.Background;
@@ -326,12 +346,15 @@ internal sealed class DiagnosisView : UserControl
         _next.Font = _meta;
         _clues.Font = _meta;
         _kill.Button.Font = _meta;
+        _powerModeButton.AccessibleDescription =
+            "Changes Best performance for the current power source only. It may use more battery.";
         _what.ForeColor = DarkUi.Accent;
         _evidence.ForeColor = DarkUi.Text;
         _next.ForeColor = DarkUi.Muted;
         _clues.ForeColor = DarkUi.Muted;
         _kill.Changed += Render;
         VisibleChanged += (_, _) => { if (!Visible) _kill.Disarm(); };
+        Controls.Add(_powerModeButton);
         Controls.Add(_kill.Button);
         Controls.Add(_clues);
         Controls.Add(_next);
@@ -344,6 +367,14 @@ internal sealed class DiagnosisView : UserControl
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
     public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false, bool reviewing = false)
     {
+        bool hasPowerModeFinding = message is not null && IncidentPresentation.Cause(message)?.Category == "power-mode";
+        if (hasPowerModeFinding != _hasPowerModeFinding)
+        {
+            _hasPowerModeFinding = hasPowerModeFinding;
+            _powerModeFeedback = null;
+            _openPowerSettings = false;
+            _powerModeActionVersion++;
+        }
         _message = message;
         _state = state;
         _reviewing = reviewing;
@@ -351,10 +382,69 @@ internal sealed class DiagnosisView : UserControl
         _kill.SetTarget(live && message is not null ? IncidentPresentation.Cause(message) : null);
     }
 
+    /// <summary>Switches the active source, or opens Settings when Windows cannot apply the mode.</summary>
+    private async void SwitchPowerMode()
+    {
+        if (_switchingPowerMode) return;
+        if (_openPowerSettings)
+        {
+            try
+            {
+                _powerModeController.OpenSettings();
+            }
+            catch (Win32Exception error)
+            {
+                _powerModeFeedback = $"Couldn't open Windows Power settings (error {error.NativeErrorCode}).";
+            }
+            catch (InvalidOperationException)
+            {
+                _powerModeFeedback = "Couldn't open Windows Power settings.";
+            }
+            Render();
+            return;
+        }
+
+        long actionVersion = _powerModeActionVersion;
+        _switchingPowerMode = true;
+        Render();
+        PowerModeSwitchResult result;
+        try
+        {
+            result = await _powerModeController.SetBestPerformanceAsync();
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
+        {
+            result = new(PowerModeSwitchStatus.Unavailable, "This version of Windows can't switch power modes here.");
+        }
+        catch (Win32Exception error)
+        {
+            result = new(PowerModeSwitchStatus.Failed, $"Windows couldn't switch power modes (error {error.NativeErrorCode}).");
+        }
+        catch (COMException error)
+        {
+            result = new(PowerModeSwitchStatus.Failed,
+                $"Windows couldn't verify the change (error 0x{unchecked((uint)error.HResult):X8}).");
+        }
+
+        if (IsDisposed || _powerModeButton.IsDisposed) return;
+        _switchingPowerMode = false;
+        if (actionVersion != _powerModeActionVersion)
+        {
+            Render();
+            return;
+        }
+        _openPowerSettings = result.Status != PowerModeSwitchStatus.Applied;
+        _powerModeFeedback = result.Status == PowerModeSwitchStatus.Applied
+            ? "Best performance is active."
+            : result.Message ?? "Windows couldn't apply Best performance.";
+        Render();
+    }
+
     /// <summary>Fills the lines from the current diagnosis and kill state.</summary>
     private void Render()
     {
         ServiceMessage? message = _message;
+        bool powerModeFinding = _hasPowerModeFinding;
         bool suspected = message is not null && IncidentPresentation.IsSuspected(message);
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         string heading = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
@@ -363,13 +453,24 @@ internal sealed class DiagnosisView : UserControl
             ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
-        _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
+        _next.Text = _kill.Line ?? (_powerModeFeedback ?? (powerModeFinding ? "" :
+            message is null ? "" : IncidentPresentation.NextStep(message)));
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
+        _powerModeButton.Visible = powerModeFinding && (_powerModeFeedback is null || _openPowerSettings);
+        _powerModeButton.Enabled = !_switchingPowerMode;
+        _powerModeButton.Text = _switchingPowerMode ? "Switching..." :
+            _openPowerSettings ? OpenPowerSettingsLabel : SetBestPerformanceLabel;
+        _powerModeButton.AccessibleDescription = _openPowerSettings
+            ? "Open Windows Power & battery settings."
+            : "Changes Best performance for the current power source only. It may use more battery.";
+        _powerModeButton.AccessibleName = _openPowerSettings ? "Open Power settings" : "Set Best performance";
         _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message, _compact ? 1 : int.MaxValue);
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
+        _tip.SetToolTip(_next, _next.Text);
         _tip.SetToolTip(_clues, _clues.Text);
-        AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text, _clues.Text }
+        AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text,
+                _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
             .Where(text => text.Length > 0).Select(text => text.TrimEnd('.')));
         Arrange();
     }
@@ -391,6 +492,17 @@ internal sealed class DiagnosisView : UserControl
         {
             bool shown = label.Text.Length > 0;
             label.Visible = shown;
+            if (label == _next && _powerModeButton.Visible)
+            {
+                int buttonWidth = PowerModeButtonWidth();
+                int buttonLeft = shown ? width - buttonWidth : 0;
+                _powerModeButton.SetBounds(buttonLeft, y, buttonWidth, metaLine);
+                _powerModeButton.Visible = true;
+                if (!shown) y += metaLine;
+                else label.SetBounds(0, y, Math.Max(0, _powerModeButton.Left - actionGap), metaLine);
+                y += shown ? metaLine : 0;
+                continue;
+            }
             if (!shown) continue;
             if (label == _next && _evidence.Text.Length > 0) y += actionGap;
             bool wraps = !_compact && label == _evidence && (label.Text.Contains('\n') || width > 0 &&
@@ -412,6 +524,16 @@ internal sealed class DiagnosisView : UserControl
         if (Height != heightNeeded) Height = heightNeeded;
     }
 
+    /// <summary>Measures the widest power action at the current display scale.</summary>
+    private int PowerModeButtonWidth()
+    {
+        int setWidth = TextRenderer.MeasureText(SetBestPerformanceLabel.Replace("&", "", StringComparison.Ordinal),
+            _powerModeButton.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+        int settingsWidth = TextRenderer.MeasureText(OpenPowerSettingsLabel.Replace("&", "", StringComparison.Ordinal),
+            _powerModeButton.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+        return Math.Max(setWidth, settingsWidth) + _powerModeButton.Padding.Horizontal + DarkUi.Scale(2, DeviceDpi);
+    }
+
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>
     protected override void OnLayout(LayoutEventArgs e)
     {
@@ -423,6 +545,6 @@ internal sealed class DiagnosisView : UserControl
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _tip.Dispose(); _kill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+        if (disposing) { _tip.Dispose(); _kill.Dispose(); _powerModeButton.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
     }
 }

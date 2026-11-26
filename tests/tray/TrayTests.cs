@@ -33,6 +33,7 @@ internal static class TrayTests
             RunCaptureChecks(timeline);
             RunInstallerChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
+            RunPowerModeActionChecks(args.FirstOrDefault());
             RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
             RunLiveReviewChecks(args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
@@ -887,6 +888,76 @@ internal static class TrayTests
         Check(false, description);
     }
 
+    /// <summary>Checks the power-mode action, source-specific setter selection, and Windows Settings fallback without changing system power settings.</summary>
+    private static void RunPowerModeActionChecks(string? screenshots)
+    {
+        int acCalls = 0, dcCalls = 0;
+        WindowsPowerModeController.SetForPowerSource(true, _ => { acCalls++; return 0; }, _ => { dcCalls++; return 0; });
+        WindowsPowerModeController.SetForPowerSource(false, _ => { acCalls++; return 0; }, _ => { dcCalls++; return 0; });
+        Check(acCalls == 1 && dcCalls == 1, "power-mode switching calls only the active AC or battery setter");
+
+        var powerSaving = new ServiceMessage
+        {
+            Findings = [new FindingRow { Category = "power-mode", Culprit = "Power mode", Detail = "Best power efficiency" }]
+        };
+        var controller = new FakePowerModeController(new(PowerModeSwitchStatus.Applied));
+        using var diagnosis = new DiagnosisView(powerModeController: controller);
+        using var host = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        diagnosis.Dock = DockStyle.Fill;
+        host.Controls.Add(diagnosis);
+        diagnosis.ShowDiagnosis(powerSaving);
+        host.Show();
+        Application.DoEvents();
+
+        var action = (Button)Get(diagnosis, "_powerModeButton")!;
+        SaveScreenshot(host, screenshots, "power-mode-switch.png");
+        action.PerformClick();
+        Check(controller.SwitchCalls == 1 && !action.Visible &&
+            ((Label)Get(diagnosis, "_next")!).Text == "Best performance is active.",
+            "the diagnosis switches the current source and reports only after Windows confirms the effective mode");
+        diagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
+        Check(!action.Visible, "the power-mode action is hidden for other diagnoses");
+
+        var blockedController = new FakePowerModeController(new(PowerModeSwitchStatus.NotApplied, "Windows didn't apply it."));
+        using var blockedDiagnosis = new DiagnosisView(powerModeController: blockedController);
+        using var blockedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        blockedDiagnosis.Dock = DockStyle.Fill;
+        blockedHost.Controls.Add(blockedDiagnosis);
+        blockedDiagnosis.ShowDiagnosis(powerSaving);
+        blockedHost.Show();
+        Application.DoEvents();
+        var fallback = (Button)Get(blockedDiagnosis, "_powerModeButton")!;
+        fallback.PerformClick();
+        Check(fallback.Visible && fallback.Text == "&Open Power settings" &&
+            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows didn't apply it.",
+            "Windows refusing the mode leaves a clear status and Settings fallback");
+        Label feedback = (Label)Get(blockedDiagnosis, "_next")!;
+        Check(TextRenderer.MeasureText(feedback.Text, feedback.Font, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= feedback.Width,
+            "the mode failure and Settings fallback are both readable without truncation");
+        fallback.PerformClick();
+        Check(blockedController.OpenSettingsCalls == 1, "the fallback opens Power settings");
+        SaveScreenshot(blockedHost, screenshots, "power-mode-switch-fallback.png");
+        CheckNoClippedText(blockedHost, "power-mode fallback");
+
+        var delayedResult = new TaskCompletionSource<PowerModeSwitchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayedController = new FakePowerModeController(new(PowerModeSwitchStatus.Applied), delayedResult.Task);
+        using var delayedDiagnosis = new DiagnosisView(powerModeController: delayedController);
+        using var delayedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        delayedDiagnosis.Dock = DockStyle.Fill;
+        delayedHost.Controls.Add(delayedDiagnosis);
+        delayedDiagnosis.ShowDiagnosis(powerSaving);
+        delayedHost.Show();
+        Application.DoEvents();
+        var delayedButton = (Button)Get(delayedDiagnosis, "_powerModeButton")!;
+        delayedButton.PerformClick();
+        delayedDiagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
+        delayedResult.SetResult(new(PowerModeSwitchStatus.Applied));
+        Application.DoEvents();
+        Check(!delayedButton.Visible && ((Label)Get(delayedDiagnosis, "_next")!).Text == "Check its workload or priority.",
+            "a late switch result does not replace a newer diagnosis");
+    }
+
     /// <summary>Exercises uninstall cleanup with a private HKCU view in this test process, never changing the user's startup entry.</summary>
     private static void RunInstallerChecks()
     {
@@ -1168,9 +1239,9 @@ internal static class TrayTests
             Type = "incident", Start = start, End = start, Timeline = timeline,
             Findings =
             [
+                new FindingRow { Category = "cpu", Detail = "CPU load was 96% while apps waited for processing." },
                 new FindingRow { Category = "power-mode", Culprit = "Power mode",
                     Detail = "Windows is using Best power efficiency. This can slow the CPU to save power." },
-                new FindingRow { Category = "cpu" },
                 new FindingRow { Category = "cpu-queue" }
             ]
         });
@@ -1933,6 +2004,23 @@ internal static class TrayTests
     {
         /// <summary>Reports the same I/O failure as a disconnected pipe.</summary>
         public override void WriteLine(string? value) => throw new IOException("Test pipe disconnected");
+    }
+
+    /// <summary>Supplies a deterministic power-mode result without changing the test machine's settings.</summary>
+    private sealed class FakePowerModeController(PowerModeSwitchResult result, Task<PowerModeSwitchResult>? pending = null) : IPowerModeController
+    {
+        public int SwitchCalls { get; private set; }
+        public int OpenSettingsCalls { get; private set; }
+
+        /// <summary>Returns the configured result for UI state checks.</summary>
+        public Task<PowerModeSwitchResult> SetBestPerformanceAsync()
+        {
+            SwitchCalls++;
+            return pending ?? Task.FromResult(result);
+        }
+
+        /// <summary>Records the Settings fallback action.</summary>
+        public void OpenSettings() => OpenSettingsCalls++;
     }
 
     /// <summary>Reads whether the tray is awaiting a marked incident.</summary>

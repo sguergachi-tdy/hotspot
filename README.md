@@ -31,6 +31,8 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
 | Hung windows | Tray: `IsHungAppWindow` | "Not Responding" apps |
 
+When a power-mode diagnosis appears, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
+
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
 `captures\incident-<start>-<end>.jsonl` (newest 50 kept). Click an incident in the flyout to see it:
