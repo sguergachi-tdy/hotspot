@@ -571,16 +571,18 @@ internal static class TrayTests
             Type = "sample", Time = start + 3000, Health = "warn",
             Findings = [new FindingRow { Category = "power-mode", Culprit = "Power mode", Detail = "Best power efficiency" }]
         };
+        bool bestPerformanceSaved = new WindowsPowerModeController().IsBestPerformanceConfigured();
         flyout.UpdateContent(true, powerSavingLive, [incident], []);
         var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         var livePage = (Panel)Get(flyout, "_live")!;
-        Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-            powerAction.Parent == actionStrip && actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom &&
-            capture.Left == 0 && capture.Right + actionGap == powerAction.Left &&
-            capture.TabIndex < powerAction.TabIndex &&
-            actionStrip.ClientRectangle.Contains(capture.Bounds) && actionStrip.ClientRectangle.Contains(powerAction.Bounds),
-            "Capture leads the side-by-side controls in a fixed bottom strip, and both fit at minimum width");
+        Check(powerAction.Visible == !bestPerformanceSaved &&
+            (!powerAction.Visible || powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
+                powerAction.Parent == actionStrip && capture.Right + actionGap == powerAction.Left &&
+                actionStrip.ClientRectangle.Contains(powerAction.Bounds)) &&
+            actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom && capture.Left == 0 &&
+            capture.TabIndex < powerAction.TabIndex && actionStrip.ClientRectangle.Contains(capture.Bounds),
+            "Capture stays first in the fixed strip, and an unneeded power action is hidden");
         using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
         {
             actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
@@ -593,7 +595,6 @@ internal static class TrayTests
         flyout.UpdateContent(true, first, [incident], []);
         Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot,
             "Capture now stays put when the power action no longer applies");
-        bool bestPerformanceSaved = new WindowsPowerModeController().IsBestPerformanceConfigured();
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
         Check(powerAction.Visible == !bestPerformanceSaved && (!powerAction.Visible || powerAction.Top == capture.Top) &&
             capture.Bounds == captureSpot,
@@ -980,11 +981,25 @@ internal static class TrayTests
             "a saved but inactive power mode adds no background status message");
         diagnosis.ShowDiagnosis(new ServiceMessage
         {
+            Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
+        });
+        Check(!action.Visible && savedFeedback.Text.Length == 0,
+            "Live does not offer a redundant switch for a power-mode finding when Best performance is already saved");
+        diagnosis.ShowDiagnosis(new ServiceMessage
+        {
             Type = "sample", PowerMode = "best-efficiency",
             Findings = [new FindingRow { Category = "memory", Culprit = "java.exe" }]
         });
         Check(!action.Visible && savedFeedback.Text == "Close apps you don't need.",
             "the current diagnosis keeps its useful next step instead of a background power-mode message");
+        using var incidentDiagnosis = new DiagnosisView(powerModeController: controller);
+        incidentDiagnosis.ShowDiagnosis(new ServiceMessage
+        {
+            Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
+        });
+        Check(!((Button)Get(incidentDiagnosis, "_powerModeButton")!).Visible &&
+            ((Label)Get(incidentDiagnosis, "_next")!).Text.Length == 0,
+            "an incident review does not recommend setting Best performance when it is already saved");
         diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
         Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
         controller.BestPerformanceConfigured = false;

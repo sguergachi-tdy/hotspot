@@ -31,7 +31,7 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
 | Hung windows | Tray: `IsHungAppWindow` | "Not Responding" apps |
 
-When Live sees Windows below Best performance (Energy saver, Best power efficiency or Balanced), or a power-mode diagnosis appears, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
+When Live sees Windows below Best performance (Energy saver, Best power efficiency or Balanced), or a power-mode diagnosis appears, and Best performance is not already saved for the active source, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
 
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
@@ -87,8 +87,9 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   section gap. The button row has a 24 px top gap.
   **Capture now** and the power action sit side by side in a fixed bottom control strip with no
   divider rule. The row stays put when the power action is hidden.
-  Live hides the power button when Best performance is saved or active, without adding a background
-  power-mode status message. The next step stays focused on the current diagnosis.
+  Live and incident review hide the power button and recommendation when Best performance is already
+  saved for the active source, without adding a background status message. Other next steps stay
+  focused on the current diagnosis.
   Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

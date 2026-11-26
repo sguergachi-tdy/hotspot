@@ -395,7 +395,9 @@ internal sealed class DiagnosisView : UserControl
                 ? belowBestPerformance
                 : IncidentPresentation.Cause(message)?.Category == "power-mode");
         _hasPowerModeFinding = hasPowerModeFinding;
-        _bestPerformanceConfigured = belowBestPerformance && _powerModeController.IsBestPerformanceConfigured();
+        bool powerModeDiagnosis = message is not null && IncidentPresentation.Cause(message)?.Category == "power-mode";
+        _bestPerformanceConfigured = (hasPowerModeFinding || powerModeDiagnosis) &&
+            _powerModeController.IsBestPerformanceConfigured();
         // Hovering the graph or a brief disconnect must not erase the result of a switch.
         if (!reviewing && message is not null && hasPowerModeFinding != _livePowerModeFinding)
         {
@@ -482,7 +484,8 @@ internal sealed class DiagnosisView : UserControl
             ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
-        string nextStep = message is null || (powerModeFinding && IncidentPresentation.Cause(message)?.Category == "power-mode")
+        string nextStep = message is null || (powerModeFinding || _bestPerformanceConfigured) &&
+            IncidentPresentation.Cause(message)?.Category == "power-mode"
             ? "" : IncidentPresentation.NextStep(message);
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
