@@ -54,8 +54,9 @@ with an eight-point spacing grid and distinct culprit, evidence, and metadata ty
 Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
 See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
-* **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
-  then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
+* **Live status**: left-click the tray icon for the current bottleneck and next step, then **Last incident**
+  (click it to open its report). Any **Not responding** warning appears below the incident and above the graphs.
+  The bottom graphs show the last minute of RAM use and the
   CPU use. These two graphs never switch resources. Labels stay grey. Values that display as 98% or
   higher turn red. Otherwise, readings above 80% turn yellow and lower or missing readings stay grey.
   Grey dotted lines estimate the trend between recorded samples across gaps. They aren't readings you can review.
@@ -80,8 +81,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   A small gap separates the evidence from the next step and its tightly grouped **Also:** line.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
-  glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and Memory/CPU graphs
-  form the display, followed by **Last incident** and its non-responsive process or capture status.
+  glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and **Last incident**
+  with its status appear above the Memory/CPU graphs.
   **Capture now** and the power action sit side by side in a fixed bottom control strip with no
   divider rule. The row stays put when the power action is hidden.
   Live hides the power button when Best performance is saved or active. If Windows has saved it but

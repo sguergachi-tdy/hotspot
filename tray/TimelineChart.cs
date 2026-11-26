@@ -449,6 +449,7 @@ internal sealed class Sparkline : Control
     private IReadOnlyList<BottleneckRun> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
     private int _selected = -1;
+    private bool _suppressGapTooltip;
 
     /// <summary>Asks the flyout to step both graphs and the diagnosis by one sample.</summary>
     public event Action<int>? StepRequested;
@@ -579,6 +580,12 @@ internal sealed class Sparkline : Control
     {
         base.OnMouseMove(e);
         long? marker = MarkerAt(e.Location);
+        if (_suppressGapTooltip != marker.HasValue)
+        {
+            _suppressGapTooltip = marker.HasValue;
+            _tip.SetToolTip(this, _suppressGapTooltip ? string.Empty : GapHelp);
+            if (_suppressGapTooltip) _tip.Hide(this);
+        }
         Rectangle plot = PlotBounds();
         long? sample = marker ?? SignalPlot.SampleTimeAt(e.X, _samples, plot);
         Cursor = marker.HasValue ? Cursors.Hand : sample.HasValue ? Cursors.Cross : Cursors.Default;
@@ -589,6 +596,11 @@ internal sealed class Sparkline : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        if (_suppressGapTooltip)
+        {
+            _suppressGapTooltip = false;
+            _tip.SetToolTip(this, GapHelp);
+        }
         PreviewRequested?.Invoke(null);
     }
 

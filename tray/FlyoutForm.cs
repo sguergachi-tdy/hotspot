@@ -14,14 +14,14 @@ internal sealed class FlyoutForm : DarkWindow
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
     private readonly Sparkline _memory = new(startsPlayhead: true)
-        { TabIndex = 1, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
+        { TabIndex = 4, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
-        { TabIndex = 2, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new() { TabIndex = 4, Visible = false };
+        { TabIndex = 5, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly IncidentList _recent = new() { TabIndex = 2, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
-        TabIndex = 3,
+        TabIndex = 1,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
     private const string RecentText = "Last incident";
@@ -30,7 +30,7 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly KillCommand _hungKill = new();
     private readonly Label _status = new DarkLabel
     {
-        TabIndex = 5, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
+        TabIndex = 3, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
     private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
@@ -262,17 +262,17 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
     }
 
-    /// <summary>Keeps the readings above Last incident and a fixed bottom control strip, independent of diagnosis height.</summary>
+    /// <summary>Keeps Last incident above the readings and anchors the control strip to the bottom, independent of diagnosis height.</summary>
     private void ArrangeLiveDetails()
     {
         int actionHeight = _capture.Height;
         _actions.SetBounds(0, _live.ClientSize.Height - _actions.Height, _live.ClientSize.Width, _actions.Height);
-        int recentTop = _actions.Top - _status.Height - _recent.Height;
+        Place(_resource, _actions.Top - _actions.Padding.Top - _resource.Height);
+        Place(_memory, _resource.Top - _memory.Height);
+        int recentTop = _memory.Top - DarkUi.Scale(LastIncidentGap, DeviceDpi) - _status.Height - _recent.Height;
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
         Place(_status, recentTop + _recent.Height);
-        Place(_resource, _recentHeading.Top - DarkUi.Scale(LastIncidentGap, DeviceDpi) - _resource.Height);
-        Place(_memory, _resource.Top - _memory.Height);
         _capture.SetBounds(0, _actions.Padding.Top, _capture.Width, actionHeight);
         _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), _capture.Top,
             _diagnosis.PowerModeActionWidth, actionHeight);
