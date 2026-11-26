@@ -34,7 +34,6 @@ internal sealed class FlyoutForm : DarkWindow
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
     private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly Panel _actionRule = new() { BackColor = DarkUi.Border };
     private ServiceMessage? _liveSample;
     private string? _liveState;
     private HungWindow? _unresponsive;
@@ -82,7 +81,6 @@ internal sealed class FlyoutForm : DarkWindow
         Button powerModeButton = _diagnosis.PowerModeButton;
         _actions.Controls.Add(_capture);
         _actions.Controls.Add(powerModeButton);
-        _actions.Controls.Add(_actionRule);
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -269,7 +267,6 @@ internal sealed class FlyoutForm : DarkWindow
     {
         int actionHeight = _capture.Height;
         _actions.SetBounds(0, _live.ClientSize.Height - _actions.Height, _live.ClientSize.Width, _actions.Height);
-        _actionRule.SetBounds(0, 0, _actions.ClientSize.Width, Math.Max(1, DarkUi.Scale(1, DeviceDpi)));
         int recentTop = _actions.Top - _status.Height - _recent.Height;
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);

@@ -580,9 +580,9 @@ internal static class TrayTests
         using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
         {
             actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
-            Check(stripFrame.GetPixel(0, 0).ToArgb() == DarkUi.Border.ToArgb() &&
-                stripFrame.GetPixel(actionStrip.Width - 1, 0).ToArgb() == DarkUi.Border.ToArgb(),
-                "one subtle full-width rule separates the control strip from the display");
+            Check(stripFrame.GetPixel(0, 0).ToArgb() == DarkUi.Background.ToArgb() &&
+                stripFrame.GetPixel(actionStrip.Width - 1, 0).ToArgb() == DarkUi.Background.ToArgb(),
+                "no divider line separates the control strip from the display");
         }
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         Rectangle captureSpot = capture.Bounds;

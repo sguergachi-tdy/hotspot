@@ -82,8 +82,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and Memory/CPU graphs
   form the display, followed by **Last incident** and its non-responsive process or capture status.
-  **Capture now** and the power action sit side by side in a fixed bottom control strip, separated
-  from the display by a subtle rule. The row stays put when the power action is hidden.
+  **Capture now** and the power action sit side by side in a fixed bottom control strip with no
+  divider rule. The row stays put when the power action is hidden.
   Live hides the power button when Best performance is saved or active. If Windows has saved it but
   is still using a slower mode, Live says which mode Windows is using without showing a button.
   Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
