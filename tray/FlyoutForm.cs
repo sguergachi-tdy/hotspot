@@ -7,8 +7,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int LogicalWidth = 480;
     private const int LogicalMinimumWidth = 432;
     private const int GraphHeight = 48;
-    private const int BottleneckLaneHeight = DarkUi.SectionGap + DarkUi.ItemGap;
-    private const int LastIncidentGap = DarkUi.SectionGap;
+    private const int BottleneckLaneHeight = DarkUi.SectionGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
@@ -267,9 +266,9 @@ internal sealed class FlyoutForm : DarkWindow
     {
         int actionHeight = _capture.Height;
         _actions.SetBounds(0, _live.ClientSize.Height - _actions.Height, _live.ClientSize.Width, _actions.Height);
-        Place(_resource, _actions.Top - _actions.Padding.Top - _resource.Height);
+        Place(_resource, _actions.Top - _resource.Height);
         Place(_memory, _resource.Top - _memory.Height);
-        int recentTop = _memory.Top - DarkUi.Scale(LastIncidentGap, DeviceDpi) - _status.Height - _recent.Height;
+        int recentTop = _memory.Top - _status.Height - _recent.Height;
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
         Place(_status, recentTop + _recent.Height);
@@ -296,8 +295,7 @@ internal sealed class FlyoutForm : DarkWindow
         int actionsHeight = _capture.Height + _actions.Padding.Top;
         if (_actions.Height != actionsHeight) _actions.Height = actionsHeight;
         int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
-            + _recentHeading.Height + _recent.RowTextHeight + DarkUi.Scale(LastIncidentGap, DeviceDpi) +
-            _status.Height + _actions.Height;
+            + _recentHeading.Height + _recent.RowTextHeight + _status.Height + _actions.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;

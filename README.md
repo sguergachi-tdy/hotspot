@@ -83,10 +83,12 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and **Last incident**
   with its status appear above the Memory/CPU graphs.
+  The reserved warning row and bottleneck lane provide the spacing before Memory, without an extra
+  section gap. The button row has one 8 px top gap.
   **Capture now** and the power action sit side by side in a fixed bottom control strip with no
   divider rule. The row stays put when the power action is hidden.
-  Live hides the power button when Best performance is saved or active. If Windows has saved it but
-  is still using a slower mode, Live says which mode Windows is using without showing a button.
+  Live hides the power button when Best performance is saved or active, without adding a background
+  power-mode status message. The next step stays focused on the current diagnosis.
   Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

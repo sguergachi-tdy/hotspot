@@ -409,11 +409,10 @@ internal static class TrayTests
         var actionStrip = (Panel)Get(flyout, "_actions")!;
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
         var statusLine = (Label)Get(flyout, "_status")!;
-        int liveSectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
         Check(!statusLine.Visible && diagnosisView.Bottom <= recentHeading.Top &&
             recentHeading.Bottom <= recentList.Top && recentList.Bottom == statusLine.Top &&
-            statusLine.Bottom + liveSectionGap == memoryGraph.Top && memoryGraph.Bottom == resourceGraph.Top &&
-            resourceGraph.Bottom + actionStrip.Padding.Top == actionStrip.Top &&
+            statusLine.Bottom == memoryGraph.Top && memoryGraph.Bottom == resourceGraph.Top &&
+            resourceGraph.Bottom == actionStrip.Top &&
             recentList.Bottom <= actionStrip.Top &&
             flyout.PointToClient(actionStrip.PointToScreen(new Point(0, actionStrip.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
             "Live groups diagnosis and Last incident above the graphs, with controls anchored to the bottom");
@@ -457,8 +456,8 @@ internal static class TrayTests
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
             memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Top == recentList.Bottom &&
-            memoryGraph.Top == statusLine.Bottom + liveSectionGap &&
-            resourceGraph.Bottom + actionStrip.Padding.Top == actionStrip.Top &&
+            memoryGraph.Top == statusLine.Bottom &&
+            resourceGraph.Bottom == actionStrip.Top &&
             captureAction.Top == actionStrip.Padding.Top &&
             captureAction.Bottom == actionStrip.Height &&
             recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
@@ -680,8 +679,8 @@ internal static class TrayTests
             recentHeading.Bottom == recentList.Top,
             "taller and shorter Live diagnoses leave Capture now, Last incident, both graphs and the popup in place");
         Check(statusLine.Top == recentList.Bottom &&
-            memoryGraph.Top == statusLine.Bottom + liveSectionGap &&
-            resourceGraph.Bottom + actionStrip.Padding.Top == actionStrip.Top &&
+            memoryGraph.Top == statusLine.Bottom &&
+            resourceGraph.Bottom == actionStrip.Top &&
             capture.Top == actionStrip.Padding.Top,
             "Last incident sits above the graphs and reserves its warning row before them");
         foreach ((string name, Action apply) in liveStates)
@@ -977,8 +976,15 @@ internal static class TrayTests
         var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
         diagnosis.ShowDiagnosis(slowerSample);
         Label savedFeedback = (Label)Get(diagnosis, "_next")!;
-        Check(!action.Visible && savedFeedback.Text == "Windows is still using Best power efficiency.",
-            "Live explains a saved but inactive mode without showing a power button");
+        Check(!action.Visible && savedFeedback.Text.Length == 0,
+            "a saved but inactive power mode adds no background status message");
+        diagnosis.ShowDiagnosis(new ServiceMessage
+        {
+            Type = "sample", PowerMode = "best-efficiency",
+            Findings = [new FindingRow { Category = "memory", Culprit = "java.exe" }]
+        });
+        Check(!action.Visible && savedFeedback.Text == "Close apps you don't need.",
+            "the current diagnosis keeps its useful next step instead of a background power-mode message");
         diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
         Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
         controller.BestPerformanceConfigured = false;
@@ -1306,7 +1312,7 @@ internal static class TrayTests
         host.Hide();
     }
 
-    /// <summary>Checks the incident's follow-up lines group visually without clipping at either scale.</summary>
+    /// <summary>Checks report follow-up grouping and Live section spacing using rendered ink at different display scales.</summary>
     private static void RunDiagnosisSpacingChecks(string timeline, string? screenshots)
     {
         long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -1339,6 +1345,46 @@ internal static class TrayTests
                 $"the next step and clue are closer together than the evidence ({groupGap} vs {evidenceGap} px at {dpi} DPI)");
         }
         SaveScreenshot(report, screenshots, "incident-follow-up-group.png");
+        report.Hide();
+
+        using var flyout = new FlyoutForm { TopMost = true };
+        var sample = new ServiceMessage
+        {
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), MemoryLoad = 98, Cpu = 23, PowerMode = "max-performance",
+            Findings = [new FindingRow { Category = "memory", Culprit = "java.exe", Severity = "suspected" }]
+        };
+        var incident = new ServiceMessage { Type = "incident", Start = sample.Time - 60_000, End = sample.Time, Findings = sample.Findings };
+        flyout.UpdateContent(true, sample, [incident], []);
+        flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+        var liveDiagnosis = (DiagnosisView)Get(flyout, "_diagnosis")!;
+        var heading = (Label)Get(flyout, "_recentHeading")!;
+        var recent = (IncidentList)Get(flyout, "_recent")!;
+        var status = (Label)Get(flyout, "_status")!;
+        var memory = (Sparkline)Get(flyout, "_memory")!;
+        var cpu = (Sparkline)Get(flyout, "_resource")!;
+        var actions = (Panel)Get(flyout, "_actions")!;
+        var capture = (Button)Get(flyout, "_capture")!;
+        foreach (int dpi in new[] { 96, 120, 144 })
+        {
+            if (flyout.DeviceDpi != dpi) ChangeDpi(flyout, dpi);
+            using var frame = new Bitmap(flyout.Width, flyout.Height);
+            flyout.DrawToBitmap(frame, new Rectangle(Point.Empty, flyout.Size));
+            Label lastLine = liveDiagnosis.Controls.OfType<Label>().Where(label => label.Visible).MaxBy(label => label.Bottom)!;
+            int diagnosisGap = InkSpan(frame, flyout, heading).Top - InkSpan(frame, flyout, lastLine).Bottom - 1;
+            int incidentBottom = InkSpan(frame, flyout, recent).Bottom;
+            Rectangle plot = (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(memory, null)!;
+            Rectangle markerLane = memory.RectangleToScreen(new Rectangle(plot.Left, 0, plot.Width, memory.Padding.Top));
+            int markerTop = InkSpan(frame, flyout, markerLane).Top;
+            int incidentGap = markerTop - incidentBottom - 1;
+            Check(markerTop >= 0 && Math.Abs(diagnosisGap - incidentGap) <= DarkUi.Scale(DarkUi.ItemGap, dpi) + 1,
+                $"Live section ink gaps stay within one grid step ({diagnosisGap} and {incidentGap} px at {dpi} DPI)");
+            Check(heading.Top == liveDiagnosis.Top + liveDiagnosis.ReservedHeight &&
+                memory.Top == status.Bottom && cpu.Bottom == actions.Top &&
+                capture.PointToScreen(Point.Empty).Y - cpu.PointToScreen(new Point(0, cpu.Height)).Y == DarkUi.Scale(DarkUi.ItemGap, dpi),
+                $"Live uses the reserved diagnosis and warning spaces, with only one action gap at {dpi} DPI");
+            CheckNoClippedText(flyout, $"Live spacing at {dpi} DPI");
+            SaveScreenshot(flyout, screenshots, $"live-spacing-{dpi}.png");
+        }
     }
 
     /// <summary>Verifies hover scrubbing and event hits review the same recorded second in both graphs and the diagnosis.</summary>
@@ -1697,15 +1743,14 @@ internal static class TrayTests
             var actionStrip = (Panel)Get(flyout, "_actions")!;
             var heading = (Label)Get(flyout, "_recentHeading")!;
             var recentList = (IncidentList)Get(flyout, "_recent")!;
-            int sectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
             SaveScreenshot(flyout, screenshots, "live-not-responding.png");
             Check(status.Visible && heading.Visible && status.ForeColor == DarkUi.Accent && status.Text.StartsWith($"Not responding: {hung.Process}", StringComparison.Ordinal) &&
                 hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && heading.Top >= view.Bottom && status.Top == recentList.Bottom,
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill below Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-                ((Sparkline)Get(flyout, "_memory")!).Top == status.Bottom + sectionGap &&
-                ((Sparkline)Get(flyout, "_resource")!).Bottom + actionStrip.Padding.Top == actionStrip.Top &&
+                ((Sparkline)Get(flyout, "_memory")!).Top == status.Bottom &&
+                ((Sparkline)Get(flyout, "_resource")!).Bottom == actionStrip.Top &&
                 captureAction.Top == actionStrip.Padding.Top &&
                 heading.Bottom == recentList.Top,
                 "the warning stays below Last incident and above the graphs, separate from the control strip");

@@ -482,9 +482,8 @@ internal sealed class DiagnosisView : UserControl
             ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
-        string nextStep = powerModeFinding || message is null ? "" : IncidentPresentation.NextStep(message);
-        if (_bestPerformanceConfigured && !_switchingPowerMode)
-            nextStep = $"Windows is still using {PowerModeName(message!.PowerMode)}.";
+        string nextStep = message is null || (powerModeFinding && IncidentPresentation.Cause(message)?.Category == "power-mode")
+            ? "" : IncidentPresentation.NextStep(message);
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
         _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
@@ -567,15 +566,6 @@ internal sealed class DiagnosisView : UserControl
             _powerModeButton.Font).Width;
         return Math.Max(setWidth, settingsWidth) + _powerModeButton.Padding.Horizontal;
     }
-
-    /// <summary>Turns the collector's mode identifier into the name Windows shows people.</summary>
-    private static string PowerModeName(string mode) => mode switch
-    {
-        "battery-saver" => "Energy saver",
-        "best-efficiency" => "Best power efficiency",
-        "balanced" => "Balanced",
-        _ => "a lower-performance mode"
-    };
 
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>
     protected override void OnLayout(LayoutEventArgs e)
