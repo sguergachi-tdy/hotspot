@@ -6,14 +6,16 @@ internal sealed class FlyoutForm : DarkWindow
     private const int MaxSamples = 60;
     private const int LogicalWidth = 480;
     private const int LogicalMinimumWidth = 432;
+    private const int GraphHeight = 48;
+    private const int BottleneckLaneHeight = DarkUi.SectionGap + DarkUi.ItemGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
     private readonly Sparkline _memory = new(startsPlayhead: true)
-        { Dock = DockStyle.Bottom, TabIndex = 4, Height = 48 + DarkUi.SectionGap, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
+        { Dock = DockStyle.Bottom, TabIndex = 4, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
-        { Dock = DockStyle.Bottom, TabIndex = 5, Height = 48 + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+        { Dock = DockStyle.Bottom, TabIndex = 5, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
     private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
@@ -40,7 +42,7 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly Button _capture;
     private readonly Button _pin;
     private readonly List<ServiceMessage> _samples = [];
-    private readonly List<long> _bottlenecks = [];
+    private readonly List<BottleneckRun> _bottlenecks = [];
     private readonly Panel _live = new() { Dock = DockStyle.Fill };
     private readonly IncidentHistoryView _history;
     private readonly TopCausesView _causes = new() { Visible = false };
@@ -220,8 +222,8 @@ internal sealed class FlyoutForm : DarkWindow
         _diagnosis.ShowDiagnosis(shown, _liveState, live: _liveSample is not null && selected < 0 && !sameProcess, reviewing: selected >= 0);
         _hungKill.SetTarget(hungTarget);
         IReadOnlyList<ServiceMessage> visible = _liveSample is null ? [] : _samples;
-        _memory.UpdateSignal(visible, SignalMetric.Memory, selected);
-        _resource.UpdateSignal(visible, SignalMetric.Cpu, selected, _liveSample is null ? [] : _bottlenecks);
+        _memory.UpdateSignal(visible, SignalMetric.Memory, selected, _liveSample is null ? [] : _bottlenecks);
+        _resource.UpdateSignal(visible, SignalMetric.Cpu, selected);
     }
 
     /// <summary>Escape exits a mouse preview without dismissing the popup, even if the graph does not have focus.</summary>
@@ -381,15 +383,23 @@ internal sealed class FlyoutForm : DarkWindow
         ServiceMessage? previous = _samples.Count > 0 ? _samples[^1] : null;
         if (previous is not null && sample.Time <= previous.Time) return;
         var diagnosis = Bottleneck(sample);
-        if (diagnosis != default && (previous is null || !SignalPlot.AreAdjacent(previous, sample) || diagnosis != Bottleneck(previous)))
-            _bottlenecks.Add(sample.Time);
+        if (diagnosis != default)
+        {
+            if (previous is not null && SignalPlot.AreAdjacent(previous, sample) && diagnosis == Bottleneck(previous))
+                _bottlenecks[^1] = _bottlenecks[^1] with { End = sample.Time };
+            else
+                _bottlenecks.Add(new(sample.Time, sample.Time));
+        }
         _samples.Add(sample);
         _samples.RemoveAll(s => sample.Time - s.Time >= TimeSpan.FromSeconds(MaxSamples).TotalMilliseconds);
         if (_samples.Count > MaxSamples) _samples.RemoveAt(0);
-        _bottlenecks.RemoveAll(t => t < _samples[0].Time);
+        long oldest = _samples[0].Time;
+        _bottlenecks.RemoveAll(run => run.End < oldest);
+        if (_bottlenecks.Count > 0 && _bottlenecks[0].Start < oldest)
+            _bottlenecks[0] = _bottlenecks[0] with { Start = oldest };
     }
 
-    /// <summary>Only a detected issue marks the graph. Changes in a reading alone are not new events.</summary>
+    /// <summary>Groups detected issues by cause, not by changes in the readings.</summary>
     private static (string? Category, string? Culprit) Bottleneck(ServiceMessage sample)
     {
         if (IncidentPresentation.Cause(sample) is { } cause) return (cause.Category, cause.Culprit);

@@ -56,13 +56,15 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
 * **Live status**: left-click the tray icon for the current bottleneck and next step, any **Not responding** warning,
   then **Last incident** (click it to open its report). The bottom graphs show the last minute of RAM use and the
-  CPU use. These two graphs never switch resources. Labels stay grey. Values above 80% turn yellow,
-  while 80% and below and unavailable values stay grey. Only the resource name and current percentage
+  CPU use. These two graphs never switch resources. Labels stay grey. Values that display as 98% or
+  higher turn red. Otherwise, readings above 80% turn yellow and lower or missing readings stay grey.
+  Only the resource name and current percentage
   are labelled, without redundant 0-100% ranges. Move the pointer anywhere across the graph area
-  to preview the readings and diagnosis at that time. The continuous playhead brightens while
-  reviewing and sits at the right edge in subtle grey in Live.
-  Move off the graph to return to Live. Dots mark when Hotspot
-  detected a new or different bottleneck. Click a dot or use the arrow keys to keep a sample selected, then press Esc or End to return to Live.
+  to preview the readings and diagnosis at that time. The continuous playhead runs from the bottleneck
+  lane through both graphs. It brightens while reviewing and sits at the right edge in subtle grey in Live.
+  Move off the graph to return to Live. Above Memory and CPU, a dot marks a one-sample bottleneck and
+  a line shows how long the same bottleneck lasted. Click a mark or use the arrow keys to keep a sample
+  selected, then press Esc or End to return to Live.
   The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History / Top causes** are underlined page selectors.
@@ -78,7 +80,7 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. The warning follows the diagnosis. **Last incident** stays in a fixed position above the
-  graphs, separated from them by one section gap. Live updates never move the incident row, shift the graphs, or
+  bottleneck lane and graphs. Live updates never move the incident row, shift the graphs, or
   resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

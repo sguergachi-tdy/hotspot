@@ -1279,9 +1279,14 @@ internal static class TrayTests
         var disk = new FindingRow { Category = "disk", Culprit = "Windows drive", Detail = "Requests averaged 70 ms." };
         var current = Sample(57, 55);
         using var flyout = new FlyoutForm { TopMost = true };
-        foreach (ServiceMessage sample in new[] { Sample(0, 60, cpu), Sample(1, 61, cpu), Sample(2, 72, disk), Sample(3, 73, disk), Sample(54, 51), current })
+        foreach (ServiceMessage sample in new[]
+        {
+            Sample(0, 60, cpu), Sample(1, 61, cpu), Sample(2, 72, disk), Sample(3, 73, disk),
+            Sample(4, 74, disk), Sample(7, 76, disk), Sample(54, 51), current
+        })
             flyout.RecordSample(sample);
-        flyout.UpdateContent(true, current, [], []);
+        var recent = new ServiceMessage { Type = "incident", Start = start, End = start + 1000, Findings = [cpu] };
+        flyout.UpdateContent(true, current, [recent], []);
         Rectangle area = Screen.PrimaryScreen!.WorkingArea;
         flyout.ShowNear(new Point(area.Right, area.Bottom));
         Application.DoEvents();
@@ -1289,9 +1294,10 @@ internal static class TrayTests
         var memory = (Sparkline)Get(flyout, "_memory")!;
         var diagnosis = (DiagnosisView)Get(flyout, "_diagnosis")!;
         var samples = (List<ServiceMessage>)Get(flyout, "_samples")!;
-        var events = (List<long>)Get(flyout, "_bottlenecks")!;
-        Check(events.SequenceEqual(new long[] { start, start + 2000 }),
-            "a sustained bottleneck gets one dot, a different bottleneck gets another, and quiet samples get none");
+        var events = (List<BottleneckRun>)Get(flyout, "_bottlenecks")!;
+        BottleneckRun Run(int from, int to) => new(start + from * 1000, start + to * 1000);
+        Check(events.SequenceEqual(new[] { Run(0, 1), Run(2, 4), Run(7, 7) }),
+            "bottleneck runs stop at a change of cause, a recording gap or a healthy sample");
         const uint WmMouseMove = 0x0200, WmMouseLeave = 0x02A3;
         Rectangle Plot(Sparkline graph) =>
             (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(graph, null)!;
@@ -1303,11 +1309,10 @@ internal static class TrayTests
             Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
         }
         void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
-        Point FirstDotCentre()
+        Point LanePoint(int second)
         {
-            Rectangle cpuPlot = Plot(resource);
-            int memoryBottom = resource.PointToClient(memory.PointToScreen(new Point(0, Plot(memory).Bottom))).Y;
-            return new Point(SignalPlot.X(start, samples, cpuPlot), (memoryBottom + cpuPlot.Top) / 2);
+            Rectangle memoryPlot = Plot(memory);
+            return new Point(SignalPlot.X(start + second * 1000, samples, memoryPlot), memoryPlot.Top / 2);
         }
         void CheckGraphLayout(int? second = null)
         {
@@ -1316,21 +1321,24 @@ internal static class TrayTests
             int PlayheadX(Sparkline graph) => second is int time
                 ? SignalPlot.X(start + time * 1000, samples, Plot(graph)) : Plot(graph).Right;
             int x = ramRow.Left + PlayheadX(memory);
-            int playheadTop = ramRow.Top + Plot(memory).Top;
+            Point dot = LanePoint(7);
+            dot.Offset(ramRow.Location);
+            int playheadTop = dot.Y;
+            int inset = second.HasValue ? DarkUi.Scale(2, memory.DeviceDpi) : 0;
             using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
             flyout.DrawToBitmap(frame, flyout.ClientRectangle);
             Color guide = second.HasValue ? DarkUi.Muted : DarkUi.Border;
             int background = DarkUi.Background.ToArgb(), bandColor = DarkUi.Surface.ToArgb();
             Check(x == cpuRow.Left + PlayheadX(resource) &&
                 frame.GetPixel(x, cpuRow.Top).ToArgb() == guide.ToArgb() &&
-                Enumerable.Range(ramRow.Top, playheadTop - ramRow.Top).All(y => frame.GetPixel(x, y).ToArgb() == background) &&
+                Enumerable.Range(ramRow.Top, playheadTop - ramRow.Top - inset).All(y => frame.GetPixel(x, y).ToArgb() == background) &&
                 Enumerable.Range(playheadTop, cpuRow.Bottom - playheadTop).All(y =>
                 {
                     int pixel = frame.GetPixel(x, y).ToArgb();
                     return pixel != background && pixel != bandColor;
                 }) &&
                 (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == background),
-                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead starts at the Memory band and reaches through CPU at {flyout.DeviceDpi} DPI");
+                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead starts at the bottleneck lane and reaches through CPU at {flyout.DeviceDpi} DPI");
             foreach ((Sparkline graph, Rectangle row) in new[] { (memory, ramRow), (resource, cpuRow) })
             {
                 Rectangle band = Plot(graph);
@@ -1350,14 +1358,15 @@ internal static class TrayTests
                 Check(lastLabelPixel >= ramRow.Left && gap > 0 && gap <= DarkUi.Scale(DarkUi.SectionGap, memory.DeviceDpi) &&
                     ramRow.Left + left == cpuRow.Left + Plot(resource).Left,
                     $"both Live plots start just after the Memory label ({gap} px at {flyout.DeviceDpi} DPI)");
-                Point dot = FirstDotCentre();
-                dot.Offset(cpuRow.Location);
-                int gapTop = ramRow.Top + Plot(memory).Bottom;
-                int gapBottom = cpuRow.Top + Plot(resource).Top;
-                int[] markerPixels = Enumerable.Range(gapTop, gapBottom - gapTop)
+                int gapBottom = ramRow.Top + Plot(memory).Top;
+                int[] markerPixels = Enumerable.Range(ramRow.Top, gapBottom - ramRow.Top)
                     .Where(y => NearColour(frame.GetPixel(dot.X, y), DarkUi.Accent)).ToArray();
                 Check(markerPixels.Length > 0 && Math.Abs(markerPixels[0] + markerPixels[^1] + 1 - 2 * dot.Y) <= 2,
-                    $"the bottleneck dot is centred between the two plot bands at {flyout.DeviceDpi} DPI");
+                    $"the bottleneck dot is centred above both plot bands at {flyout.DeviceDpi} DPI");
+                int lineMidpoint = ramRow.Left + (LanePoint(2).X + LanePoint(3).X) / 2;
+                Check(NearColour(frame.GetPixel(lineMidpoint, dot.Y), DarkUi.Accent) &&
+                    frame.GetPixel(ramRow.Left + LanePoint(5).X, dot.Y).ToArgb() == background,
+                    $"a sustained bottleneck draws a line in the dot lane without bridging a recording gap at {flyout.DeviceDpi} DPI");
             }
         }
         Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
@@ -1386,17 +1395,26 @@ internal static class TrayTests
             "moving off the graph immediately resumes current readings");
         CheckGraphLayout();
 
-        Point firstDot = FirstDotCentre();
-        Move(resource, firstDot);
-        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "hovering a bottleneck dot previews the event without clicking");
+        Point firstDot = LanePoint(7);
+        Move(memory, firstDot);
+        Check(memory.AccessibleDescription.Contains("Memory: 76%"), "hovering a one-sample bottleneck dot previews it without clicking");
+        CheckGraphLayout(7);
         SaveScreenshot(flyout, screenshots, "live-bottleneck-hover.png");
-        Mouse(resource, "OnMouseDown", firstDot);
-        Leave(resource);
+        Mouse(memory, "OnMouseDown", firstDot);
+        Leave(memory);
+        Check(memory.AccessibleDescription.Contains("Memory: 76%"), "clicking a one-sample bottleneck dot pins that sample");
+        Key(memory, Keys.Escape);
+        Mouse(memory, "OnMouseDown", LanePoint(3));
+        Leave(memory);
+        Check(memory.AccessibleDescription.Contains("Memory: 73%"), "clicking within a bottleneck line pins the sample under the pointer");
+        Key(memory, Keys.Escape);
+        Mouse(memory, "OnMouseDown", LanePoint(0));
+        Leave(memory);
         Check(diagnosis.AccessibleDescription is { } reviewed && reviewed.Contains("renderer.exe") &&
             reviewed.Contains(IncidentPresentation.When(start)) &&
             !((KillCommand)Get(diagnosis, "_kill")!).Button.Visible &&
             memory.AccessibleDescription.Contains("Memory: 60%"),
-            "clicking an event dot keeps its exact readings selected after leaving and does not offer a historical kill");
+            "clicking a bottleneck line keeps its exact readings selected after leaving and does not offer a historical kill");
         Key(resource, Keys.Escape);
         Check(memory.AccessibleDescription.StartsWith("Live."), "Escape resumes current readings");
         Key(resource, Keys.Left);
@@ -1412,26 +1430,30 @@ internal static class TrayTests
         Leave(memory);
         CheckGraphLayout();
         ChangeDpi(flyout, originalDpi);
-        Mouse(resource, "OnMouseDown", FirstDotCentre());
-        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "the first dot still selects its timestamp after rescaling");
+        Mouse(memory, "OnMouseDown", LanePoint(0));
+        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "the bottleneck line still selects the correct timestamp after rescaling");
         flyout.UpdateContent(true, Sample(60, 58), [], []);
-        Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new long[] { start + 2000 }),
-            "when the selected second ages out, Live resumes without moving its expired event dot to a newer sample");
+        Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new[] { Run(1, 1), Run(2, 4), Run(7, 7) }),
+            "when the selected second ages out, Live resumes and clips the run to its remaining samples");
         flyout.UpdateContent(true, new ServiceMessage
         {
-            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 81, MemoryLoad = 80,
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 81, MemoryLoad = 98,
             HardFaults = 1064, Findings = [new FindingRow { Category = "memory", Culprit = "app.exe", Detail = "Hard page faults: 1064/s." }]
         }, [], []);
         Check(resource.AccessibleName == SignalMetric.Cpu.Label && memory.AccessibleName == SignalMetric.Memory.Label,
             "a paging diagnosis cannot replace either Live graph");
         SaveScreenshot(flyout, screenshots, "live-fixed-cpu-memory.png");
 
-        (int Value, bool Yellow)[] readings = [(79, false), (80, false), (81, true)];
+        (double Value, Color Colour)[] readings =
+        [
+            (79, DarkUi.Muted), (80, DarkUi.Muted), (81, DarkUi.HighUsage), (97.4, DarkUi.HighUsage),
+            (97.5, DarkUi.Danger), (98, DarkUi.Danger), (100, DarkUi.Danger), (double.NaN, DarkUi.Muted)
+        ];
         foreach ((Sparkline graph, SignalMetric metric) in new[]
             { (resource, SignalMetric.Cpu), (memory, SignalMetric.Memory) })
         {
             graph.Focus();
-            foreach ((int value, bool expectedYellow) in readings)
+            foreach ((double value, Color expectedColour) in readings)
                 foreach (int selected in new[] { -1, 0 })
                 {
                     graph.UpdateSignal([new ServiceMessage { Time = start, Cpu = value, MemoryLoad = value }], metric, selected);
@@ -1440,24 +1462,27 @@ internal static class TrayTests
                     int valueLeft = Plot(graph).Right + 1;
                     int labelRight = Plot(graph).Left;
                     int inkLeft = frame.Width;
-                    bool colouredLabel = false, yellowValue = false, greyValue = false;
+                    bool colouredLabel = false, expectedValue = false, wrongValue = false;
                     for (int x = 0; x < frame.Width; x++)
                         for (int y = graph.Padding.Top; y < frame.Height; y++)
                         {
                             Color pixel = frame.GetPixel(x, y);
-                            bool yellow = NearColour(pixel, DarkUi.HighUsage);
-                            if (x < labelRight) colouredLabel |= yellow || NearColour(pixel, DarkUi.Accent);
+                            bool alert = NearColour(pixel, DarkUi.HighUsage) || NearColour(pixel, DarkUi.Danger);
+                            if (x < labelRight) colouredLabel |= alert || NearColour(pixel, DarkUi.Accent);
                             if (x >= valueLeft)
                             {
-                                yellowValue |= yellow;
-                                greyValue |= NearColour(pixel, DarkUi.Muted);
-                                if (yellow || NearColour(pixel, DarkUi.Muted)) inkLeft = Math.Min(inkLeft, x);
+                                bool valueInk = alert || NearColour(pixel, DarkUi.Muted);
+                                if (!valueInk) continue;
+                                bool matches = NearColour(pixel, expectedColour);
+                                expectedValue |= matches;
+                                wrongValue |= !matches;
+                                inkLeft = Math.Min(inkLeft, x);
                             }
                         }
                     Check(inkLeft - Plot(graph).Right <= DarkUi.Scale(3 * DarkUi.Grid, graph.DeviceDpi),
                         $"{metric.Label} {value}% sits close to the playhead ({inkLeft - Plot(graph).Right} px)");
-                    Check(!colouredLabel && yellowValue == expectedYellow && (expectedYellow || greyValue),
-                        $"{metric.Label} labels stay grey when focused, and {value}% is {(expectedYellow ? "yellow" : "grey")} in {(selected < 0 ? "Live" : "preview")}");
+                    Check(!colouredLabel && expectedValue && !wrongValue,
+                        $"{metric.Label} labels stay grey when focused, and the reading for {value} uses {expectedColour} in {(selected < 0 ? "Live" : "preview")}");
                 }
         }
         flyout.Hide();
@@ -1578,9 +1603,10 @@ internal static class TrayTests
                 hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom <= heading.Top,
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill between the bottleneck and Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
+            int itemGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
             Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top >= status.Bottom &&
-                memory.Top + memory.Padding.Top - recentList.Bottom == sectionGap,
-                "the warning stays with the diagnosis and Last incident sits one section gap above the graph");
+                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - sectionGap - itemGap) <= 1,
+                "the warning stays with the diagnosis and Last incident leaves an extra item gap for the bottleneck dots");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");

@@ -421,14 +421,18 @@ internal static class SignalPlot
     }
 }
 
+/// <summary>The first and last recorded samples of one uninterrupted bottleneck.</summary>
+internal readonly record struct BottleneckRun(long Start, long End);
+
 /// <summary>Number and recent trend in one compact row, rather than a disconnected KPI tile.</summary>
 internal sealed class Sparkline : Control
 {
     private const double HighUsagePercent = 80;
+    private const double CriticalUsagePercent = 98;
     private const double FullUsagePercent = 100;
     private readonly bool _startsPlayhead;
     private IReadOnlyList<ServiceMessage> _samples = [];
-    private IReadOnlyList<long> _bottlenecks = [];
+    private IReadOnlyList<BottleneckRun> _bottlenecks = [];
     private SignalMetric _metric = SignalMetric.Cpu;
     private int _selected = -1;
 
@@ -436,10 +440,10 @@ internal sealed class Sparkline : Control
     public event Action<int>? StepRequested;
     /// <summary>Previews the sample under the pointer until it leaves the graph.</summary>
     public event Action<long?>? PreviewRequested;
-    /// <summary>Pins a bottleneck marker, or resumes Live when the requested time is null.</summary>
+    /// <summary>Pins a sample on the bottleneck lane, or resumes Live when the requested time is null.</summary>
     public event Action<long?>? ReviewRequested;
 
-    /// <summary>Initializes a graph that starts the shared playhead at its plot edge or continues it from the row above.</summary>
+    /// <summary>Initializes a graph that starts the shared playhead in the bottleneck lane or continues it from the row above.</summary>
     public Sparkline(bool startsPlayhead)
     {
         _startsPlayhead = startsPlayhead;
@@ -449,7 +453,7 @@ internal sealed class Sparkline : Control
     }
 
     /// <summary>Shows the current reading or the same recorded second as the diagnosis.</summary>
-    public void UpdateSignal(IReadOnlyList<ServiceMessage> samples, SignalMetric metric, int selected, IReadOnlyList<long>? bottlenecks = null)
+    public void UpdateSignal(IReadOnlyList<ServiceMessage> samples, SignalMetric metric, int selected, IReadOnlyList<BottleneckRun>? bottlenecks = null)
     {
         _samples = samples;
         _metric = metric;
@@ -485,7 +489,7 @@ internal sealed class Sparkline : Control
             bool reviewing = _selected >= 0;
             using var cursor = new SolidBrush(reviewing ? DarkUi.Muted : DarkUi.Border);
             int x = reviewing ? SignalPlot.X(_samples[_selected].Time, _samples, plot) : plot.Right;
-            int startY = _startsPlayhead ? plot.Top : 0;
+            int startY = _startsPlayhead ? MarkerY(plot) : 0;
             e.Graphics.FillRectangle(cursor, x, startY, 1, ClientSize.Height - startY);
         }
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -493,18 +497,26 @@ internal sealed class Sparkline : Control
         if (plot.Width > 0 && _bottlenecks.Count > 0)
         {
             int radius = DarkUi.Scale(2, DeviceDpi);
+            int markerY = MarkerY(plot);
             using var dot = new SolidBrush(DarkUi.Accent);
-            foreach (long time in _bottlenecks)
+            using var line = new Pen(DarkUi.Accent, 2 * radius) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            foreach (BottleneckRun run in _bottlenecks)
             {
-                int x = SignalPlot.X(time, _samples, plot);
-                e.Graphics.FillEllipse(dot, x - radius, MarkerY - radius, 2 * radius, 2 * radius);
+                int startX = SignalPlot.X(run.Start, _samples, plot);
+                int endX = SignalPlot.X(run.End, _samples, plot);
+                if (startX == endX)
+                    e.Graphics.FillEllipse(dot, startX - radius, markerY - radius, 2 * radius, 2 * radius);
+                else
+                    e.Graphics.DrawLine(line, startX, markerY, endX, markerY);
             }
         }
         int valueWidth = ValueWidth();
         bool measured = double.IsFinite(value);
+        Color valueColor = !measured ? DarkUi.Muted
+            : Math.Round(value, MidpointRounding.AwayFromZero) >= CriticalUsagePercent ? DarkUi.Danger
+            : value > HighUsagePercent ? DarkUi.HighUsage : DarkUi.Muted;
         DarkUi.Write(e.Graphics, measured ? _metric.Format(value) : "n/a", Font,
-            new Rectangle(Width - valueWidth, y, valueWidth, height),
-            measured && value > HighUsagePercent ? DarkUi.HighUsage : DarkUi.Muted, TextFormatFlags.Right);
+            new Rectangle(Width - valueWidth, y, valueWidth, height), valueColor, TextFormatFlags.Right);
     }
 
     /// <summary>Reserves the same horizontal axis for the trace, cursor, and event dots.</summary>
@@ -520,18 +532,30 @@ internal sealed class Sparkline : Control
     /// <summary>Fits the widest percentage so the value sits close to the playhead.</summary>
     private int ValueWidth() => TextRenderer.MeasureText("100%", Font, Size.Empty, TextFormatFlags.NoPadding).Width;
 
-    /// <summary>Centres event dots in the padding between rows; the equal plot insets above and below cancel out.</summary>
-    private int MarkerY => Padding.Top / 2;
+    /// <summary>Centres the bottleneck lane between Last incident and the Memory band.</summary>
+    private static int MarkerY(Rectangle plot) => plot.Top / 2;
 
-    /// <summary>Uses the drawn position and picks the closest dot when hit areas overlap.</summary>
+    /// <summary>Picks the nearest mark, using the sample under the pointer along a sustained run.</summary>
     private long? MarkerAt(Point point)
     {
         if (_bottlenecks.Count == 0) return null;
         Rectangle plot = PlotBounds();
         int hitRadius = DarkUi.Scale(6, DeviceDpi);
-        if (plot.Width <= 0 || Math.Abs(point.Y - MarkerY) > hitRadius) return null;
-        long closest = _bottlenecks.MinBy(t => Math.Abs(point.X - SignalPlot.X(t, _samples, plot)));
-        return Math.Abs(point.X - SignalPlot.X(closest, _samples, plot)) <= hitRadius ? closest : null;
+        if (plot.Width <= 0 || Math.Abs(point.Y - MarkerY(plot)) > hitRadius) return null;
+        long? closest = null;
+        int bestDistance = hitRadius + 1;
+        foreach (BottleneckRun run in _bottlenecks)
+        {
+            int startX = SignalPlot.X(run.Start, _samples, plot);
+            int endX = SignalPlot.X(run.End, _samples, plot);
+            int x = Math.Clamp(point.X, startX, endX);
+            int distance = Math.Abs(point.X - x);
+            if (distance >= bestDistance) continue;
+            bestDistance = distance;
+            closest = x == startX ? run.Start : x == endX ? run.End : SignalPlot.SampleTimeAt(x, _samples, plot);
+            if (distance == 0) break;
+        }
+        return closest;
     }
 
     /// <summary>The full height of both graph rows, including their spacing, shares the same hover time axis.</summary>
@@ -552,7 +576,7 @@ internal sealed class Sparkline : Control
         PreviewRequested?.Invoke(null);
     }
 
-    /// <summary>Jumps to the recorded bottleneck behind a dot.</summary>
+    /// <summary>Pins the recorded second under a bottleneck mark.</summary>
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
