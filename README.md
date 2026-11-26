@@ -82,8 +82,8 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   glyphs at any DPI. **Last incident** follows the diagnosis, with the non-responsive process or capture
   status below it. **Capture now** and the power action sit side by side in a fixed row aligned
   with the diagnosis text, just above Last incident. Capture stays put when the power action is hidden.
-  If Windows has already saved Best performance but is still using a slower mode, Live explains the
-  difference and offers **Open Power settings** instead of **Set Best performance**.
+  Live hides the power button when Best performance is saved or active. If Windows has saved it but
+  is still using a slower mode, Live explains the difference without showing a button.
   Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

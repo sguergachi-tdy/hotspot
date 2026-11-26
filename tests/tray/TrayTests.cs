@@ -573,9 +573,11 @@ internal static class TrayTests
         flyout.UpdateContent(true, first, [incident], []);
         Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot,
             "Capture now stays put when the power action no longer applies");
+        bool bestPerformanceSaved = new WindowsPowerModeController().IsBestPerformanceConfigured();
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
-        Check(powerAction.Visible && powerAction.Top == capture.Top && capture.Bounds == captureSpot,
-            "Live offers Best performance whenever Windows is below it, without a finding, and Capture now stays put");
+        Check(powerAction.Visible == !bestPerformanceSaved && (!powerAction.Visible || powerAction.Top == capture.Top) &&
+            capture.Bounds == captureSpot,
+            "Live respects the saved power mode even without a finding, and Capture now stays put");
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "max-performance" }, [incident], []);
         Check(!powerAction.Visible, "the power action hides once Windows reports Best performance");
         flyout.UpdateContent(false, null, [incident], []);
@@ -952,12 +954,10 @@ internal static class TrayTests
         var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
         diagnosis.ShowDiagnosis(slowerSample);
         Label savedFeedback = (Label)Get(diagnosis, "_next")!;
-        Check(action.Visible && action.Text == "&Open Power settings" &&
-            savedFeedback.Text == "Best performance saved, but not active.",
-            "Live explains a saved but inactive mode before the user presses the power button");
-        action.PerformClick();
-        Check(controller.OpenSettingsCalls == 1 && controller.SwitchCalls == 1,
-            "the saved but inactive mode opens Settings without writing the same setting again");
+        Check(!action.Visible && savedFeedback.Text == "Best performance saved, but not active.",
+            "Live explains a saved but inactive mode without showing a power button");
+        diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
+        Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
         controller.BestPerformanceConfigured = false;
         diagnosis.ShowDiagnosis(slowerSample);
         Check(action.Visible && action.Text == "&Set Best performance" && savedFeedback.Text.Length == 0,

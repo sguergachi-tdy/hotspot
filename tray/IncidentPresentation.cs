@@ -329,8 +329,6 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
 
-    private bool ShouldOpenPowerSettings => _openPowerSettings || _bestPerformanceConfigured;
-
     /// <summary>Live sizes to its visible diagnosis while reserving window height independently.</summary>
     /// <param name="compact">Uses concise evidence and sizes to the lines currently shown.</param>
     /// <param name="powerModeController">Overrides the default Windows power-mode actions.</param>
@@ -384,10 +382,12 @@ internal sealed class DiagnosisView : UserControl
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
     public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false, bool reviewing = false)
     {
-        bool belowBestPerformance = _captureButton is not null && !reviewing && message is not null &&
-            SlowerPowerModes.Contains(message.PowerMode);
-        bool hasPowerModeFinding = message is not null && (IncidentPresentation.Cause(message)?.Category == "power-mode" ||
-            belowBestPerformance);
+        bool liveView = _captureButton is not null;
+        bool belowBestPerformance = liveView && !reviewing && message is not null && SlowerPowerModes.Contains(message.PowerMode);
+        bool hasPowerModeFinding = message is not null && (!liveView || !reviewing) &&
+            (liveView && !string.IsNullOrEmpty(message.PowerMode)
+                ? belowBestPerformance
+                : IncidentPresentation.Cause(message)?.Category == "power-mode");
         _hasPowerModeFinding = hasPowerModeFinding;
         _bestPerformanceConfigured = belowBestPerformance && _powerModeController.IsBestPerformanceConfigured();
         // Hovering the graph or a brief disconnect must not erase the result of a switch.
@@ -409,7 +409,7 @@ internal sealed class DiagnosisView : UserControl
     private async void SwitchPowerMode()
     {
         if (_switchingPowerMode) return;
-        if (ShouldOpenPowerSettings)
+        if (_openPowerSettings)
         {
             try
             {
@@ -468,7 +468,6 @@ internal sealed class DiagnosisView : UserControl
     {
         ServiceMessage? message = _message;
         bool powerModeFinding = _hasPowerModeFinding;
-        bool openPowerSettings = ShouldOpenPowerSettings;
         bool suspected = message is not null && IncidentPresentation.IsSuspected(message);
         _what.ForeColor = message is not null && (message.Findings.Count > 0 || message.Stall) ? DarkUi.Accent : DarkUi.Muted;
         string heading = _state ?? (message is null ? "Connecting..." : message.Findings.Count == 0 && !message.Stall ? ""
@@ -482,14 +481,15 @@ internal sealed class DiagnosisView : UserControl
             nextStep = "Best performance saved, but not active.";
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
-        _powerModeButton.Visible = powerModeFinding && (_powerModeFeedback is null || _openPowerSettings);
+        _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
+            (_powerModeFeedback is null || _openPowerSettings);
         _powerModeButton.Enabled = !_switchingPowerMode;
         _powerModeButton.Text = _switchingPowerMode ? "Switching..." :
-            openPowerSettings ? OpenPowerSettingsLabel : SetBestPerformanceLabel;
-        _powerModeButton.AccessibleDescription = openPowerSettings
+            _openPowerSettings ? OpenPowerSettingsLabel : SetBestPerformanceLabel;
+        _powerModeButton.AccessibleDescription = _openPowerSettings
             ? "Open Windows Power & battery settings."
             : "Changes Best performance for the current power source only. It may use more battery.";
-        _powerModeButton.AccessibleName = openPowerSettings ? "Open Power settings" : "Set Best performance";
+        _powerModeButton.AccessibleName = _openPowerSettings ? "Open Power settings" : "Set Best performance";
         _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message, _compact ? 1 : int.MaxValue);
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
