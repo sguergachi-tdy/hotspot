@@ -1380,8 +1380,8 @@ internal static class TrayTests
                 $"Live section ink gaps stay within one grid step ({diagnosisGap} and {incidentGap} px at {dpi} DPI)");
             Check(heading.Top == liveDiagnosis.Top + liveDiagnosis.ReservedHeight &&
                 memory.Top == status.Bottom && cpu.Bottom == actions.Top &&
-                capture.PointToScreen(Point.Empty).Y - cpu.PointToScreen(new Point(0, cpu.Height)).Y == DarkUi.Scale(DarkUi.ItemGap, dpi),
-                $"Live uses the reserved diagnosis and warning spaces, with only one action gap at {dpi} DPI");
+                capture.PointToScreen(Point.Empty).Y - cpu.PointToScreen(new Point(0, cpu.Height)).Y == DarkUi.Scale(DarkUi.SectionGap, dpi),
+                $"Live reserves its diagnosis and warning spaces and leaves one section gap above the buttons at {dpi} DPI");
             CheckNoClippedText(flyout, $"Live spacing at {dpi} DPI");
             SaveScreenshot(flyout, screenshots, $"live-spacing-{dpi}.png");
         }

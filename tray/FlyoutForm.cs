@@ -32,7 +32,7 @@ internal sealed class FlyoutForm : DarkWindow
         TabIndex = 3, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
-    private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private ServiceMessage? _liveSample;
     private string? _liveState;
     private HungWindow? _unresponsive;

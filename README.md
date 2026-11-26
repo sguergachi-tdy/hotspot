@@ -84,7 +84,7 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and **Last incident**
   with its status appear above the Memory/CPU graphs.
   The reserved warning row and bottleneck lane provide the spacing before Memory, without an extra
-  section gap. The button row has one 8 px top gap.
+  section gap. The button row has one 16 px top gap.
   **Capture now** and the power action sit side by side in a fixed bottom control strip with no
   divider rule. The row stays put when the power action is hidden.
   Live hides the power button when Best performance is saved or active, without adding a background
