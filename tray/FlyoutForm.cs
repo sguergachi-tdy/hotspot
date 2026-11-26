@@ -8,6 +8,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int LogicalMinimumWidth = 432;
     private const int GraphHeight = 48;
     private const int BottleneckLaneHeight = DarkUi.SectionGap;
+    private const int ActionGap = DarkUi.SectionGap + DarkUi.ItemGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
@@ -32,7 +33,7 @@ internal sealed class FlyoutForm : DarkWindow
         TabIndex = 3, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
-    private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
+    private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, ActionGap, 0, 0) };
     private ServiceMessage? _liveSample;
     private string? _liveState;
     private HungWindow? _unresponsive;
