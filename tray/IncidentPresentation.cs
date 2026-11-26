@@ -307,6 +307,7 @@ internal sealed class DiagnosisView : UserControl
     private readonly Label _clues = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
     private readonly Button _powerModeButton;
+    private Button? _captureButton;
     private readonly IPowerModeController _powerModeController;
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
@@ -324,7 +325,7 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
 
-    /// <summary>Live can put its warning directly after the visible diagnosis while reserving window height independently.</summary>
+    /// <summary>Live sizes to its visible diagnosis while reserving window height independently.</summary>
     /// <param name="compact">Uses concise evidence and sizes to the lines currently shown.</param>
     /// <param name="powerModeController">Overrides the default Windows power-mode actions.</param>
     public DiagnosisView(bool compact = false, IPowerModeController? powerModeController = null)
@@ -361,6 +362,16 @@ internal sealed class DiagnosisView : UserControl
         Controls.Add(_evidence);
         Controls.Add(_who);
         Controls.Add(_what);
+    }
+
+    /// <summary>Places the Live capture action beside contextual power actions below the diagnosis.</summary>
+    public void SetCaptureAction(Button capture)
+    {
+        _captureButton = capture;
+        capture.TabIndex = 1;
+        _powerModeButton.TabIndex = 0;
+        Controls.Add(capture);
+        Arrange();
     }
 
     /// <summary>Updates one ranked diagnosis; saved incident reports keep the full evidence.
@@ -485,14 +496,17 @@ internal sealed class DiagnosisView : UserControl
         int followUpLine = _next.Text.Length > 0 && _clues.Text.Length > 0 && _kill.Line is null
             ? Math.Max(DarkUi.TextHeight(_meta), metaLine - actionGap) : metaLine;
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
+        int actionHeight = _captureButton is not null ? _captureButton.Height : metaLine;
+        int reservedEvidence = _compact ? DarkUi.LineHeight(_evidence.Font, DeviceDpi)
+            : Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
         ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
-            Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
+            reservedEvidence + (_captureButton is not null ? actionGap + actionHeight : 0);
         int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
         {
             bool shown = label.Text.Length > 0;
             label.Visible = shown;
-            if (label == _next && _powerModeButton.Visible)
+            if (_captureButton is null && label == _next && _powerModeButton.Visible)
             {
                 int buttonWidth = PowerModeButtonWidth();
                 int buttonLeft = shown ? width - buttonWidth : 0;
@@ -519,6 +533,14 @@ internal sealed class DiagnosisView : UserControl
             }
             label.SetBounds(0, y, labelWidth, height);
             y += height;
+        }
+        if (_captureButton is not null)
+        {
+            y += actionGap;
+            _captureButton.SetBounds(width - _captureButton.Width, y, _captureButton.Width, actionHeight);
+            if (_powerModeButton.Visible)
+                _powerModeButton.SetBounds(0, y, PowerModeButtonWidth(), actionHeight);
+            y += actionHeight;
         }
         int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;
         if (Height != heightNeeded) Height = heightNeeded;

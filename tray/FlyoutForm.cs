@@ -8,7 +8,7 @@ internal sealed class FlyoutForm : DarkWindow
     private const int LogicalMinimumWidth = 432;
     private const int GraphHeight = 48;
     private const int BottleneckLaneHeight = DarkUi.SectionGap + DarkUi.ItemGap;
-    private const int LastIncidentGap = 2 * DarkUi.SectionGap;
+    private const int LastIncidentGap = DarkUi.SectionGap;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
@@ -17,11 +17,11 @@ internal sealed class FlyoutForm : DarkWindow
         { Dock = DockStyle.Bottom, TabIndex = 4, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
         { Dock = DockStyle.Bottom, TabIndex = 5, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
+    private readonly IncidentList _recent = new() { TabIndex = 2, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
-        TabIndex = 2,
+        TabIndex = 1,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
     private const string RecentText = "Last incident";
@@ -30,7 +30,7 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly KillCommand _hungKill = new();
     private readonly Label _status = new DarkLabel
     {
-        TabIndex = 1, Padding = new Padding(0, 0, 0, DarkUi.SectionGap),
+        TabIndex = 3, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
     private ServiceMessage? _liveSample;
@@ -71,12 +71,12 @@ internal sealed class FlyoutForm : DarkWindow
         _pin = AddTitleAction(DarkUi.PinIcon, "Keep on top", TogglePin);
         _capture = DarkUi.Action("&Capture now", () => CaptureRequested?.Invoke());
         _capture.AccessibleName = "Capture now";
-        _capture.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _capture.Margin = Padding.Empty;
         _capture.ForeColor = DarkUi.Accent;
         _capture.FlatAppearance.BorderSize = 1;
         _capture.FlatAppearance.BorderColor = DarkUi.Accent;
         _capture.Enabled = false;
+        _diagnosis.SetCaptureAction(_capture);
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -93,14 +93,12 @@ internal sealed class FlyoutForm : DarkWindow
         tabs.Controls.AddRange([_liveTab, _historyTab, _causesTab]);
         _navigation = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 32 + DarkUi.SectionGap + DarkUi.Grid, ColumnCount = 2, RowCount = 1,
+            Dock = DockStyle.Top, Height = 32 + DarkUi.SectionGap + DarkUi.Grid, ColumnCount = 1, RowCount = 1,
             // The tab underline is ink at the box edge, unlike text lines with built-in leading; one extra grid step evens the section gap.
             Padding = new Padding(0, 0, 0, DarkUi.SectionGap + DarkUi.Grid)
         };
         _navigation.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _navigation.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _navigation.Controls.Add(tabs, 0, 0);
-        _navigation.Controls.Add(_capture, 1, 0);
         _recentHeading.Font = _meta;
         _recentKill.Button.Font = _meta;
         void RenderRecentHeading() => RenderCommandLine(_recentHeading, _recentKill, RecentText, DarkUi.Muted);
@@ -259,13 +257,13 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
     }
 
-    /// <summary>Keeps the warning next to the diagnosis and anchors Last incident above the graphs.</summary>
+    /// <summary>Anchors Last incident after the diagnosis, followed by the warning and graphs.</summary>
     private void ArrangeLiveDetails()
     {
-        Place(_status, _diagnosis.Bottom);
-        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
+        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _status.Height - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
+        Place(_status, recentTop + _recent.Height);
 
         void Place(Control row, int y)
         {

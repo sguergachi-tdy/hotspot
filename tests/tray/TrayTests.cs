@@ -450,7 +450,8 @@ internal static class TrayTests
         Rectangle headingBounds = recentHeading.Bounds, recentBounds = recentList.Bounds;
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
-            memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Bottom <= recentHeading.Top &&
+            memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Top == recentList.Bottom &&
+            memoryGraph.Top - statusLine.Bottom == DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) &&
             recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
             "a status line appears without moving Last incident, the graphs, or the popup");
         Check(statusLine.Left == memoryGraph.Left && statusLine.Right == memoryGraph.Right,
@@ -465,15 +466,14 @@ internal static class TrayTests
         var capture = (Button)Get(flyout, "_capture")!;
         int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
         Check(new Control[] { liveTab, historyTab, causesTab, capture }.All(c => c.Width % navigationGrid == 0) &&
-            liveTab.PointToScreen(Point.Empty).Y == capture.PointToScreen(Point.Empty).Y,
-            "navigation and capture use measured grid widths and exactly the same top anchor");
+            capture.Parent == diagnosisView && capture.Top > ((Label)Get(diagnosisView, "_clues")!).Bottom,
+            "navigation uses measured grid widths and capture sits below the live diagnosis");
         Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
             "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
-            capture.PointToScreen(Point.Empty).X - causesTab.PointToScreen(new Point(causesTab.Width, 0)).X >= 2 * DarkUi.Grid * flyout.DeviceDpi / 96 &&
             capture.Right == capture.Parent!.ClientSize.Width && capture.FlatAppearance.BorderSize > 0 &&
             liveTab.FlatAppearance.BorderSize == 0 && liveTab.FlatAppearance.CheckedBackColor == DarkUi.Background,
-            "Capture now is a separately grouped right-aligned outlined action, not a third tab");
+            "Capture now is a right-aligned outlined diagnosis action, not a navigation tab");
         int captureRequests = 0;
         flyout.CaptureRequested += () => captureRequests++;
         capture.PerformClick();
@@ -481,8 +481,9 @@ internal static class TrayTests
             "Capture invokes its action without changing the selected page");
         historyTab.PerformClick();
         capture.PerformClick();
-        Check(captureRequests == 2 && historyTab.Checked && !liveTab.Checked,
-            "the same capture action works from History without acting as navigation");
+        Check(captureRequests == 1 && !capture.Visible && historyTab.Checked && !liveTab.Checked,
+            "the contextual capture action is hidden while reviewing History");
+        liveTab.PerformClick();
         PropertyInfo pressed = capture.GetType().GetProperty("Pressed")!, hovered = capture.GetType().GetProperty("Hover")!;
         Mouse(capture, "OnMouseEnter", Point.Empty);
         Mouse(capture, "OnMouseDown", Point.Empty);
@@ -554,6 +555,20 @@ internal static class TrayTests
             "navigation and the complete Capture now label fit at the minimum popup width");
         SaveScreenshot(flyout, screenshots, "live-small.png");
         Check(recentList.Height >= recentList.RowTextHeight, "the minimum popup size still shows the whole recent incident row");
+        var powerSavingLive = new ServiceMessage
+        {
+            Type = "sample", Time = start + 3000, Health = "warn",
+            Findings = [new FindingRow { Category = "power-mode", Culprit = "Power mode", Detail = "Best power efficiency" }]
+        };
+        flyout.UpdateContent(true, powerSavingLive, [incident], []);
+        var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
+        Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
+            powerAction.Right + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) <= capture.Left &&
+            powerAction.Bottom <= diagnosisView.Height - diagnosisView.Padding.Bottom,
+            "contextual power and capture actions share a row below Live and fit at minimum width");
+        SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
+        flyout.UpdateContent(true, first, [incident], []);
+        Check(!powerAction.Visible && capture.Visible, "only Capture now remains when the power action no longer applies");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
         using (var disabled = new Bitmap(capture.Width, capture.Height))
@@ -630,8 +645,9 @@ internal static class TrayTests
         Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 &&
             recentHeading.Bottom == recentList.Top,
             "taller and shorter Live diagnoses leave Last incident, both graphs and the popup in place");
-        Check(memoryGraph.Top - recentList.Bottom == DarkUi.Scale(2 * DarkUi.SectionGap, flyout.DeviceDpi),
-            "Last incident has two section gaps above the bottleneck lane");
+        Check(statusLine.Top == recentList.Bottom &&
+            memoryGraph.Top - recentList.Bottom == statusLine.Height + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
+            "Last incident reserves the warning row below it and one section gap above the bottleneck lane");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
@@ -1602,13 +1618,12 @@ internal static class TrayTests
             int sectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
             SaveScreenshot(flyout, screenshots, "live-not-responding.png");
             Check(status.Visible && heading.Visible && status.ForeColor == DarkUi.Accent && status.Text.StartsWith($"Not responding: {hung.Process}", StringComparison.Ordinal) &&
-                hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom <= heading.Top,
-                $"reopening shows the yellow unresponsive warning and its right-aligned Kill between the bottleneck and Last incident " +
+                hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && heading.Top >= view.Bottom && status.Top == recentList.Bottom,
+                $"reopening shows the yellow unresponsive warning and its right-aligned Kill below Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
-            int gapToPlot = DarkUi.Scale(3 * DarkUi.SectionGap + DarkUi.ItemGap, flyout.DeviceDpi);
-            Check(status.Top - view.Top - next.Bottom == sectionGap && heading.Top >= status.Bottom &&
-                Math.Abs(memory.Top + memory.Padding.Top - recentList.Bottom - gapToPlot) <= 1,
-                "the warning stays with the diagnosis and Last incident leaves room above the bottleneck lane");
+            Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
+                memory.Top - status.Bottom == sectionGap && heading.Bottom == recentList.Top,
+                "the warning has a small gap below Last incident and a section gap above the bottleneck lane");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
