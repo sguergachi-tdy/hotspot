@@ -947,7 +947,7 @@ internal static class TrayTests
         diagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
         Check(!action.Visible, "the power-mode action is hidden for other diagnoses");
 
-        var blockedController = new FakePowerModeController(new(PowerModeSwitchStatus.NotApplied, "Windows didn't apply it."));
+        var blockedController = new FakePowerModeController(new(PowerModeSwitchStatus.NotApplied, "Windows kept a slower mode."));
         using var blockedDiagnosis = new DiagnosisView(powerModeController: blockedController);
         using var blockedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
         blockedDiagnosis.Dock = DockStyle.Fill;
@@ -958,8 +958,15 @@ internal static class TrayTests
         var fallback = (Button)Get(blockedDiagnosis, "_powerModeButton")!;
         fallback.PerformClick();
         Check(fallback.Visible && fallback.Text == "&Open Power settings" &&
-            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows didn't apply it.",
+            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows kept a slower mode.",
             "Windows refusing the mode leaves a clear status and Settings fallback");
+        blockedDiagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] },
+            reviewing: true);
+        blockedDiagnosis.ShowDiagnosis(null);
+        blockedDiagnosis.ShowDiagnosis(powerSaving);
+        Check(fallback.Visible && fallback.Text == "&Open Power settings" &&
+            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows kept a slower mode.",
+            "reviewing a graph point or reconnecting keeps the switch result");
         Label feedback = (Label)Get(blockedDiagnosis, "_next")!;
         Check(TextRenderer.MeasureText(feedback.Text, feedback.Font, Size.Empty,
             TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= feedback.Width,

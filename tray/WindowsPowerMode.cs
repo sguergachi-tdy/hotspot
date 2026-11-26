@@ -62,7 +62,7 @@ internal sealed class WindowsPowerModeController : IPowerModeController
 
             return await observer.WaitForBestPerformanceAsync(ApplyTimeout)
                 ? new(PowerModeSwitchStatus.Applied)
-                : new(PowerModeSwitchStatus.NotApplied, "Windows didn't apply it.");
+                : new(PowerModeSwitchStatus.NotApplied, "Windows kept a slower mode.");
         }
     }
 

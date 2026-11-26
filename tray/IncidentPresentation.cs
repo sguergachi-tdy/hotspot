@@ -319,6 +319,7 @@ internal sealed class DiagnosisView : UserControl
     private string? _state;
     private string? _powerModeFeedback;
     private bool _hasPowerModeFinding;
+    private bool _livePowerModeFinding;
     private bool _reviewing;
     private bool _switchingPowerMode;
     private bool _openPowerSettings;
@@ -382,9 +383,11 @@ internal sealed class DiagnosisView : UserControl
     {
         bool hasPowerModeFinding = message is not null && (IncidentPresentation.Cause(message)?.Category == "power-mode" ||
             _captureButton is not null && !reviewing && SlowerPowerModes.Contains(message.PowerMode));
-        if (hasPowerModeFinding != _hasPowerModeFinding)
+        _hasPowerModeFinding = hasPowerModeFinding;
+        // Hovering the graph or a brief disconnect must not erase the result of a switch.
+        if (!reviewing && message is not null && hasPowerModeFinding != _livePowerModeFinding)
         {
-            _hasPowerModeFinding = hasPowerModeFinding;
+            _livePowerModeFinding = hasPowerModeFinding;
             _powerModeFeedback = null;
             _openPowerSettings = false;
             _powerModeActionVersion++;
