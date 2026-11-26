@@ -446,12 +446,14 @@ internal static class TrayTests
         Check(flyout.Bounds == beforeDpiChange, "returning to the original DPI restores the exact docked bounds");
         int fittedHeight = flyout.Height;
         var statusLine = (Label)Get(flyout, "_status")!;
+        var captureAction = (Button)Get(flyout, "_capture")!;
         int memoryTop = memoryGraph.PointToScreen(Point.Empty).Y;
         Rectangle headingBounds = recentHeading.Bounds, recentBounds = recentList.Bounds;
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
             memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Top == recentList.Bottom &&
-            memoryGraph.Top - statusLine.Bottom == DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) &&
+            captureAction.Top == statusLine.Bottom + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
+            memoryGraph.Top == captureAction.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) &&
             recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
             "a status line appears without moving Last incident, the graphs, or the popup");
         Check(statusLine.Left == memoryGraph.Left && statusLine.Right == memoryGraph.Right,
@@ -466,8 +468,8 @@ internal static class TrayTests
         var capture = (Button)Get(flyout, "_capture")!;
         int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
         Check(new Control[] { liveTab, historyTab, causesTab, capture }.All(c => c.Width % navigationGrid == 0) &&
-            capture.Parent == diagnosisView && capture.Top > ((Label)Get(diagnosisView, "_clues")!).Bottom,
-            "navigation uses measured grid widths and capture sits below the live diagnosis");
+            capture.Parent == (Panel)Get(flyout, "_live")! && capture.Top > recentList.Bottom,
+            "navigation uses measured grid widths and Capture now sits below Last incident");
         Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
             "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
@@ -563,11 +565,14 @@ internal static class TrayTests
         flyout.UpdateContent(true, powerSavingLive, [incident], []);
         var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
+        var livePage = (Panel)Get(flyout, "_live")!;
         Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
+            powerAction.Parent == livePage && capture.Top > recentList.Bottom &&
+            capture.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) == memoryGraph.Top &&
             capture.Left == 0 && capture.Right + actionGap == powerAction.Left &&
             capture.TabIndex < powerAction.TabIndex &&
-            diagnosisView.ClientRectangle.Contains(powerAction.Bounds),
-            "Capture leads the left-aligned action row in visual and keyboard order, and both buttons fit at minimum width");
+            livePage.ClientRectangle.Contains(capture.Bounds) && livePage.ClientRectangle.Contains(powerAction.Bounds),
+            "Capture leads the left-aligned action row below Last incident and above the graphs");
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         Rectangle captureSpot = capture.Bounds;
         flyout.UpdateContent(true, first, [incident], []);
@@ -659,8 +664,9 @@ internal static class TrayTests
             recentHeading.Bottom == recentList.Top,
             "taller and shorter Live diagnoses leave Capture now, Last incident, both graphs and the popup in place");
         Check(statusLine.Top == recentList.Bottom &&
-            memoryGraph.Top - recentList.Bottom == statusLine.Height + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
-            "Last incident reserves the warning row below it and one section gap above the bottleneck lane");
+            capture.Top == statusLine.Bottom + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
+            memoryGraph.Top == capture.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
+            "Last incident reserves its warning row, action row and section gap above the bottleneck lane");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
@@ -954,7 +960,7 @@ internal static class TrayTests
         var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
         diagnosis.ShowDiagnosis(slowerSample);
         Label savedFeedback = (Label)Get(diagnosis, "_next")!;
-        Check(!action.Visible && savedFeedback.Text == "Best performance saved, but not active.",
+        Check(!action.Visible && savedFeedback.Text == "Windows is still using Best power efficiency.",
             "Live explains a saved but inactive mode without showing a power button");
         diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
         Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
@@ -992,7 +998,7 @@ internal static class TrayTests
         SaveScreenshot(blockedHost, screenshots, "power-mode-switch-fallback.png");
         CheckNoClippedText(blockedHost, "power-mode fallback");
 
-        var delayedResult = new TaskCompletionSource<PowerModeSwitchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayedResult = new TaskCompletionSource<PowerModeSwitchResult>();
         var delayedController = new FakePowerModeController(new(PowerModeSwitchStatus.Applied), delayedResult.Task);
         using var delayedDiagnosis = new DiagnosisView(powerModeController: delayedController);
         using var delayedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
@@ -1006,7 +1012,8 @@ internal static class TrayTests
         delayedDiagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
         delayedResult.SetResult(new(PowerModeSwitchStatus.Applied));
         Application.DoEvents();
-        Check(!delayedButton.Visible && ((Label)Get(delayedDiagnosis, "_next")!).Text == "Check its workload or priority.",
+        Check(!delayedButton.Visible &&
+            ((Label)Get(delayedDiagnosis, "_next")!).Text == "Check its workload or priority.",
             "a late switch result does not replace a newer diagnosis");
     }
 
@@ -1663,6 +1670,7 @@ internal static class TrayTests
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             var status = (Label)Get(flyout, "_status")!;
             TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
+            var captureAction = (Button)Get(flyout, "_capture")!;
             var heading = (Label)Get(flyout, "_recentHeading")!;
             var recentList = (IncidentList)Get(flyout, "_recent")!;
             int sectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
@@ -1672,8 +1680,9 @@ internal static class TrayTests
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill below Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-                memory.Top - status.Bottom == sectionGap && heading.Bottom == recentList.Top,
-                "the warning has a small gap below Last incident and a section gap above the bottleneck lane");
+                captureAction.Top > status.Bottom && memory.Top - captureAction.Bottom == sectionGap &&
+                heading.Bottom == recentList.Top,
+                "the warning and action row sit below Last incident and leave a section gap above the graphs");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
@@ -1959,9 +1968,10 @@ internal static class TrayTests
         Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
         int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
         Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");
-        Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
-            b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
-            "action labels are fully visible after DPI scaling");
+        ButtonBase[] clippedActions = Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2 &&
+            b.ClientSize.Width < TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal).ToArray();
+        Check(clippedActions.Length == 0,
+            $"action labels are fully visible after DPI scaling ({string.Join("; ", clippedActions.Select(b => $"{b.AccessibleName}: {b.ClientSize.Width}px wide, text needs {TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal}px"))})");
         Check(Descendants(form).OfType<Button>().Where(b => !DarkUi.IsIconFont(b.Font) && b is not TerminalButton).All(b => b.FlatAppearance.BorderSize > 0),
             "every text action except the bracketed terminal command is an outlined button, distinct from underlined tabs");
         foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))

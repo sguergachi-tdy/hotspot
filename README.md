@@ -81,10 +81,10 @@ See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
   Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
   glyphs at any DPI. **Last incident** follows the diagnosis, with the non-responsive process or capture
-  status below it. **Capture now** and the power action sit side by side in a fixed row aligned
-  with the diagnosis text, just above Last incident. Capture stays put when the power action is hidden.
+  status below it. **Capture now** and the power action sit side by side in a fixed row below Last incident
+  and its status. The row stays put when the power action is hidden.
   Live hides the power button when Best performance is saved or active. If Windows has saved it but
-  is still using a slower mode, Live explains the difference without showing a button.
+  is still using a slower mode, Live says which mode Windows is using without showing a button.
   Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
   All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and

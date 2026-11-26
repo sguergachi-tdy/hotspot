@@ -14,9 +14,9 @@ internal sealed class FlyoutForm : DarkWindow
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
     private readonly Sparkline _memory = new(startsPlayhead: true)
-        { Dock = DockStyle.Bottom, TabIndex = 4, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
+        { Dock = DockStyle.Bottom, TabIndex = 5, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
-        { Dock = DockStyle.Bottom, TabIndex = 5, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+        { Dock = DockStyle.Bottom, TabIndex = 6, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
     private readonly IncidentList _recent = new() { TabIndex = 2, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
@@ -77,6 +77,9 @@ internal sealed class FlyoutForm : DarkWindow
         _capture.FlatAppearance.BorderColor = DarkUi.Accent;
         _capture.Enabled = false;
         _diagnosis.SetCaptureAction(_capture);
+        Button powerModeButton = _diagnosis.PowerModeButton;
+        _capture.TabIndex = 3;
+        powerModeButton.TabIndex = 4;
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -119,6 +122,8 @@ internal sealed class FlyoutForm : DarkWindow
             graph.PreviewRequested += time => { if (!_reviewPinned) ReviewSample(time); };
         }
         VisibleChanged += (_, _) => { if (!Visible) LeaveLive(); };
+        _live.Controls.Add(_capture);
+        _live.Controls.Add(powerModeButton);
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
         _live.Controls.Add(_status);
@@ -257,17 +262,24 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
     }
 
-    /// <summary>Anchors Last incident after the diagnosis, followed by the warning and graphs.</summary>
+    /// <summary>Anchors Last incident and the action row above the graphs, independent of the diagnosis height.</summary>
     private void ArrangeLiveDetails()
     {
-        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _status.Height - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
+        int actionGap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        int actionHeight = _capture.Height;
+        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _status.Height - actionGap -
+            actionHeight - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
         Place(_status, recentTop + _recent.Height);
+        int actionsTop = recentTop + _recent.Height + _status.Height + actionGap;
+        _capture.SetBounds(0, actionsTop, _capture.Width, actionHeight);
+        _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), actionsTop,
+            _diagnosis.PowerModeActionWidth, actionHeight);
 
         void Place(Control row, int y)
         {
-            if (row.Visible) row.SetBounds(0, y, _live.ClientSize.Width, row.Height);
+            row.SetBounds(0, y, _live.ClientSize.Width, row.Height);
         }
     }
 
@@ -281,8 +293,10 @@ internal sealed class FlyoutForm : DarkWindow
         if (_recent.Height != _recent.RowTextHeight) _recent.Height = _recent.RowTextHeight;
         int statusHeight = _status.Padding.Vertical + headingHeight;
         if (_status.Height != statusHeight) _status.Height = statusHeight;
+        int actionGap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
         int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
-            + _recentHeading.Height + _recent.RowTextHeight + DarkUi.Scale(LastIncidentGap, DeviceDpi) + _status.Height;
+            + _recentHeading.Height + _recent.RowTextHeight + DarkUi.Scale(LastIncidentGap, DeviceDpi) +
+            _status.Height + actionGap + _capture.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;

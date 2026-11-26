@@ -329,6 +329,12 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
 
+    /// <summary>The contextual Best performance action, placed by the Live popup beneath Last incident.</summary>
+    public Button PowerModeButton => _powerModeButton;
+
+    /// <summary>Width needed to keep either power action label visible without resizing the popup.</summary>
+    public int PowerModeActionWidth => PowerModeButtonWidth();
+
     /// <summary>Live sizes to its visible diagnosis while reserving window height independently.</summary>
     /// <param name="compact">Uses concise evidence and sizes to the lines currently shown.</param>
     /// <param name="powerModeController">Overrides the default Windows power-mode actions.</param>
@@ -368,7 +374,7 @@ internal sealed class DiagnosisView : UserControl
         Controls.Add(_what);
     }
 
-    /// <summary>Places the Live capture action beside contextual power actions below the diagnosis.</summary>
+    /// <summary>Marks this as Live and attaches its capture action; the popup positions both actions below Last incident.</summary>
     public void SetCaptureAction(Button capture)
     {
         _captureButton = capture;
@@ -478,7 +484,7 @@ internal sealed class DiagnosisView : UserControl
         _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
         string nextStep = powerModeFinding || message is null ? "" : IncidentPresentation.NextStep(message);
         if (_bestPerformanceConfigured && !_switchingPowerMode)
-            nextStep = "Best performance saved, but not active.";
+            nextStep = $"Windows is still using {PowerModeName(message!.PowerMode)}.";
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
         _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
@@ -511,11 +517,10 @@ internal sealed class DiagnosisView : UserControl
         int followUpLine = _next.Text.Length > 0 && _clues.Text.Length > 0 && _kill.Line is null
             ? Math.Max(DarkUi.TextHeight(_meta), metaLine - actionGap) : metaLine;
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
-        int actionHeight = _captureButton is not null ? _captureButton.Height : metaLine;
         int reservedEvidence = _compact ? DarkUi.LineHeight(_evidence.Font, DeviceDpi) + actionGap
             : Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
         ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
-            reservedEvidence + (_captureButton is not null ? actionGap + actionHeight : 0);
+            reservedEvidence;
         int width = ClientSize.Width, y = Padding.Top;
         foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
         {
@@ -549,16 +554,6 @@ internal sealed class DiagnosisView : UserControl
             label.SetBounds(0, y, labelWidth, height);
             y += height;
         }
-        if (_captureButton is not null)
-        {
-            // Pinned to the bottom of the reserved block so the actions stay put as diagnosis lines come and go.
-            y = ReservedHeight - Padding.Bottom - actionHeight;
-            _captureButton.SetBounds(0, y, _captureButton.Width, actionHeight);
-            if (_powerModeButton.Visible)
-                _powerModeButton.SetBounds(
-                    _captureButton.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), y, PowerModeButtonWidth(), actionHeight);
-            y += actionHeight;
-        }
         int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;
         if (Height != heightNeeded) Height = heightNeeded;
     }
@@ -567,11 +562,20 @@ internal sealed class DiagnosisView : UserControl
     private int PowerModeButtonWidth()
     {
         int setWidth = TextRenderer.MeasureText(SetBestPerformanceLabel.Replace("&", "", StringComparison.Ordinal),
-            _powerModeButton.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            _powerModeButton.Font).Width;
         int settingsWidth = TextRenderer.MeasureText(OpenPowerSettingsLabel.Replace("&", "", StringComparison.Ordinal),
-            _powerModeButton.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-        return Math.Max(setWidth, settingsWidth) + _powerModeButton.Padding.Horizontal + DarkUi.Scale(2, DeviceDpi);
+            _powerModeButton.Font).Width;
+        return Math.Max(setWidth, settingsWidth) + _powerModeButton.Padding.Horizontal;
     }
+
+    /// <summary>Turns the collector's mode identifier into the name Windows shows people.</summary>
+    private static string PowerModeName(string mode) => mode switch
+    {
+        "battery-saver" => "Energy saver",
+        "best-efficiency" => "Best power efficiency",
+        "balanced" => "Balanced",
+        _ => "a lower-performance mode"
+    };
 
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>
     protected override void OnLayout(LayoutEventArgs e)
@@ -584,6 +588,6 @@ internal sealed class DiagnosisView : UserControl
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _tip.Dispose(); _kill.Dispose(); _powerModeButton.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+        if (disposing) { _tip.Dispose(); _kill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
     }
 }
