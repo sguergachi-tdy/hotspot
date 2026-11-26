@@ -14,14 +14,14 @@ internal sealed class FlyoutForm : DarkWindow
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
     private readonly DiagnosisView _diagnosis = new(compact: true) { Dock = DockStyle.Top, TabIndex = 0 };
     private readonly Sparkline _memory = new(startsPlayhead: true)
-        { Dock = DockStyle.Bottom, TabIndex = 5, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
+        { TabIndex = 1, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
-        { Dock = DockStyle.Bottom, TabIndex = 6, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new() { TabIndex = 2, Visible = false };
+        { TabIndex = 2, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly IncidentList _recent = new() { TabIndex = 4, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
-        TabIndex = 1,
+        TabIndex = 3,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
     private const string RecentText = "Last incident";
@@ -30,9 +30,11 @@ internal sealed class FlyoutForm : DarkWindow
     private readonly KillCommand _hungKill = new();
     private readonly Label _status = new DarkLabel
     {
-        TabIndex = 3, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
+        TabIndex = 5, Padding = new Padding(0, DarkUi.ItemGap, 0, 0),
         AutoEllipsis = true, ForeColor = DarkUi.Muted, Visible = false
     };
+    private readonly Panel _actions = new() { TabIndex = 6, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
+    private readonly Panel _actionRule = new() { BackColor = DarkUi.Border };
     private ServiceMessage? _liveSample;
     private string? _liveState;
     private HungWindow? _unresponsive;
@@ -78,8 +80,9 @@ internal sealed class FlyoutForm : DarkWindow
         _capture.Enabled = false;
         _diagnosis.SetCaptureAction(_capture);
         Button powerModeButton = _diagnosis.PowerModeButton;
-        _capture.TabIndex = 3;
-        powerModeButton.TabIndex = 4;
+        _actions.Controls.Add(_capture);
+        _actions.Controls.Add(powerModeButton);
+        _actions.Controls.Add(_actionRule);
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -122,8 +125,7 @@ internal sealed class FlyoutForm : DarkWindow
             graph.PreviewRequested += time => { if (!_reviewPinned) ReviewSample(time); };
         }
         VisibleChanged += (_, _) => { if (!Visible) LeaveLive(); };
-        _live.Controls.Add(_capture);
-        _live.Controls.Add(powerModeButton);
+        _live.Controls.Add(_actions);
         _live.Controls.Add(_recent);
         _live.Controls.Add(_recentHeading);
         _live.Controls.Add(_status);
@@ -262,19 +264,20 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
     }
 
-    /// <summary>Anchors Last incident and the action row above the graphs, independent of the diagnosis height.</summary>
+    /// <summary>Keeps the readings above Last incident and a fixed bottom control strip, independent of diagnosis height.</summary>
     private void ArrangeLiveDetails()
     {
-        int actionGap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
         int actionHeight = _capture.Height;
-        int recentTop = _live.ClientSize.Height - _resource.Height - _memory.Height - _status.Height - actionGap -
-            actionHeight - _recent.Height - DarkUi.Scale(LastIncidentGap, DeviceDpi);
+        _actions.SetBounds(0, _live.ClientSize.Height - _actions.Height, _live.ClientSize.Width, _actions.Height);
+        _actionRule.SetBounds(0, 0, _actions.ClientSize.Width, Math.Max(1, DarkUi.Scale(1, DeviceDpi)));
+        int recentTop = _actions.Top - _status.Height - _recent.Height;
         Place(_recentHeading, recentTop - _recentHeading.Height);
         Place(_recent, recentTop);
         Place(_status, recentTop + _recent.Height);
-        int actionsTop = recentTop + _recent.Height + _status.Height + actionGap;
-        _capture.SetBounds(0, actionsTop, _capture.Width, actionHeight);
-        _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), actionsTop,
+        Place(_resource, _recentHeading.Top - DarkUi.Scale(LastIncidentGap, DeviceDpi) - _resource.Height);
+        Place(_memory, _resource.Top - _memory.Height);
+        _capture.SetBounds(0, _actions.Padding.Top, _capture.Width, actionHeight);
+        _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), _capture.Top,
             _diagnosis.PowerModeActionWidth, actionHeight);
 
         void Place(Control row, int y)
@@ -283,7 +286,7 @@ internal sealed class FlyoutForm : DarkWindow
         }
     }
 
-    /// <summary>Sizes the popup once to hold the Live page's largest content: the full diagnosis block, the last incident and the status line are always reserved,
+    /// <summary>Sizes the popup once to hold the Live page's largest content: the diagnosis, incident/status rows and control strip are always reserved,
     /// so live updates only change text and the window never resizes; resizing showed unpainted area for a frame. The taskbar-side edge stays put; History shares the height.</summary>
     private void FitToContent()
     {
@@ -293,10 +296,11 @@ internal sealed class FlyoutForm : DarkWindow
         if (_recent.Height != _recent.RowTextHeight) _recent.Height = _recent.RowTextHeight;
         int statusHeight = _status.Padding.Vertical + headingHeight;
         if (_status.Height != statusHeight) _status.Height = statusHeight;
-        int actionGap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        int actionsHeight = _capture.Height + _actions.Padding.Top;
+        if (_actions.Height != actionsHeight) _actions.Height = actionsHeight;
         int height = Padding.Vertical + _navigation.Height + _diagnosis.ReservedHeight + _memory.Height + _resource.Height
             + _recentHeading.Height + _recent.RowTextHeight + DarkUi.Scale(LastIncidentGap, DeviceDpi) +
-            _status.Height + actionGap + _capture.Height;
+            _status.Height + _actions.Height;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
         height = Math.Min(height, area.Height);
         if (Height == height && MinimumSize.Height == height && MaximumSize.Height == height) return;

@@ -406,11 +406,14 @@ internal static class TrayTests
         var diagnosisView = (DiagnosisView)Get(flyout, "_diagnosis")!;
         var memoryGraph = (Sparkline)Get(flyout, "_memory")!;
         var resourceGraph = (Sparkline)Get(flyout, "_resource")!;
-        Check(((Label)Get(flyout, "_status")!).Visible == false &&
-            diagnosisView.Bottom <= recentList.Top && recentList.Bottom <= memoryGraph.Top && memoryGraph.Bottom <= resourceGraph.Top &&
-            flyout.PointToClient(resourceGraph.PointToScreen(new Point(0, resourceGraph.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
-            "Live puts diagnosis and last incident first, with both trends at the bottom");
+        var actionStrip = (Panel)Get(flyout, "_actions")!;
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
+        Check(((Label)Get(flyout, "_status")!).Visible == false &&
+            diagnosisView.Bottom <= memoryGraph.Top && memoryGraph.Bottom == resourceGraph.Top &&
+            resourceGraph.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) == recentHeading.Top &&
+            recentList.Bottom <= actionStrip.Top &&
+            flyout.PointToClient(actionStrip.PointToScreen(new Point(0, actionStrip.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
+            "Live groups diagnosis and graphs above Last incident, with controls anchored to the bottom");
         using (var frame = new Bitmap(flyout.Width, flyout.Height))
         {
             flyout.DrawToBitmap(frame, new Rectangle(Point.Empty, flyout.Size));
@@ -452,8 +455,8 @@ internal static class TrayTests
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
             memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Top == recentList.Bottom &&
-            captureAction.Top == statusLine.Bottom + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-            memoryGraph.Top == captureAction.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) &&
+            actionStrip.Top == statusLine.Bottom && captureAction.Top == actionStrip.Padding.Top &&
+            captureAction.Bottom == actionStrip.Height &&
             recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
             "a status line appears without moving Last incident, the graphs, or the popup");
         Check(statusLine.Left == memoryGraph.Left && statusLine.Right == memoryGraph.Right,
@@ -468,8 +471,10 @@ internal static class TrayTests
         var capture = (Button)Get(flyout, "_capture")!;
         int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
         Check(new Control[] { liveTab, historyTab, causesTab, capture }.All(c => c.Width % navigationGrid == 0) &&
-            capture.Parent == (Panel)Get(flyout, "_live")! && capture.Top > recentList.Bottom,
-            "navigation uses measured grid widths and Capture now sits below Last incident");
+            capture.Parent == actionStrip && actionStrip.Top > recentList.Bottom &&
+            diagnosisView.TabIndex < memoryGraph.TabIndex && memoryGraph.TabIndex < resourceGraph.TabIndex &&
+            resourceGraph.TabIndex < recentList.TabIndex && recentList.TabIndex < actionStrip.TabIndex,
+            "measured controls and keyboard order follow diagnosis, graphs, Last incident, then the control strip");
         Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
             "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
@@ -496,10 +501,10 @@ internal static class TrayTests
         Check((bool)liveTab.GetType().GetProperty("Hover")!.GetValue(liveTab)!, "tabs show hover immediately");
         Mouse(liveTab, "OnMouseLeave", Point.Empty);
         liveTab.PerformClick();
-        Control[] leftAligned = [diagnosisView, memoryGraph, resourceGraph, recentList];
+        Control[] leftAligned = [diagnosisView, memoryGraph, resourceGraph, recentList, actionStrip];
         Check(leftAligned.All(c => flyout.PointToClient(c.PointToScreen(Point.Empty)).X == flyout.Padding.Left &&
             flyout.PointToClient(c.PointToScreen(new Point(c.Width, 0))).X == flyout.ClientSize.Width - flyout.Padding.Right),
-            "diagnosis, graphs and recent incident share exact left and right content anchors");
+            "diagnosis, graphs, recent incident and control strip share exact content anchors");
         Check(Descendants((Control)Get(flyout, "_diagnosis")!).OfType<Label>().All(l => l is DarkLabel && l.Left == 0),
             "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2 && memoryGraph.AccessibleName == SignalMetric.Memory.Label &&
@@ -567,12 +572,18 @@ internal static class TrayTests
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         var livePage = (Panel)Get(flyout, "_live")!;
         Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-            powerAction.Parent == livePage && capture.Top > recentList.Bottom &&
-            capture.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi) == memoryGraph.Top &&
+            powerAction.Parent == actionStrip && actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom &&
             capture.Left == 0 && capture.Right + actionGap == powerAction.Left &&
             capture.TabIndex < powerAction.TabIndex &&
-            livePage.ClientRectangle.Contains(capture.Bounds) && livePage.ClientRectangle.Contains(powerAction.Bounds),
-            "Capture leads the left-aligned action row below Last incident and above the graphs");
+            actionStrip.ClientRectangle.Contains(capture.Bounds) && actionStrip.ClientRectangle.Contains(powerAction.Bounds),
+            "Capture leads the side-by-side controls in a fixed bottom strip, and both fit at minimum width");
+        using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
+        {
+            actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
+            Check(stripFrame.GetPixel(0, 0).ToArgb() == DarkUi.Border.ToArgb() &&
+                stripFrame.GetPixel(actionStrip.Width - 1, 0).ToArgb() == DarkUi.Border.ToArgb(),
+                "one subtle full-width rule separates the control strip from the display");
+        }
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         Rectangle captureSpot = capture.Bounds;
         flyout.UpdateContent(true, first, [incident], []);
@@ -647,7 +658,7 @@ internal static class TrayTests
         var edges = new List<Rectangle>();
         EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
         var diagnosisHeights = new HashSet<int>();
-        var actionRows = new HashSet<Rectangle>();
+        var actionRows = new HashSet<(Rectangle Strip, Rectangle Capture)>();
         var lowerRows = new HashSet<(Rectangle Heading, Rectangle Incident, Rectangle Memory)>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
@@ -655,7 +666,7 @@ internal static class TrayTests
         {
             apply();
             diagnosisHeights.Add(diagnosisView.Controls.OfType<Label>().Where(label => label.Visible).Select(label => label.Bottom).DefaultIfEmpty().Max());
-            actionRows.Add(capture.Bounds);
+            actionRows.Add((actionStrip.Bounds, capture.Bounds));
             lowerRows.Add((recentHeading.Bounds, recentList.Bounds, memoryGraph.Bounds));
         }
         flyout.SizeChanged -= recordEdge;
@@ -664,9 +675,9 @@ internal static class TrayTests
             recentHeading.Bottom == recentList.Top,
             "taller and shorter Live diagnoses leave Capture now, Last incident, both graphs and the popup in place");
         Check(statusLine.Top == recentList.Bottom &&
-            capture.Top == statusLine.Bottom + DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-            memoryGraph.Top == capture.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
-            "Last incident reserves its warning row, action row and section gap above the bottleneck lane");
+            actionStrip.Top == statusLine.Bottom && capture.Top == actionStrip.Padding.Top &&
+            recentHeading.Top == resourceGraph.Bottom + DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi),
+            "Last incident sits below the graphs and reserves its warning row above the fixed controls");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
@@ -1671,6 +1682,7 @@ internal static class TrayTests
             var status = (Label)Get(flyout, "_status")!;
             TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
             var captureAction = (Button)Get(flyout, "_capture")!;
+            var actionStrip = (Panel)Get(flyout, "_actions")!;
             var heading = (Label)Get(flyout, "_recentHeading")!;
             var recentList = (IncidentList)Get(flyout, "_recent")!;
             int sectionGap = DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi);
@@ -1680,9 +1692,10 @@ internal static class TrayTests
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill below Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-                captureAction.Top > status.Bottom && memory.Top - captureAction.Bottom == sectionGap &&
+                actionStrip.Top == status.Bottom && captureAction.Top == actionStrip.Padding.Top &&
+                heading.Top == ((Sparkline)Get(flyout, "_resource")!).Bottom + sectionGap &&
                 heading.Bottom == recentList.Top,
-                "the warning and action row sit below Last incident and leave a section gap above the graphs");
+                "the warning stays below Last incident and above the control strip, separate from the graphs");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
