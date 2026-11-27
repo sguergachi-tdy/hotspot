@@ -1369,6 +1369,13 @@ internal static class TrayTests
             Findings = [new FindingRow { Category = "memory", Culprit = "java.exe", Severity = "suspected" }]
         };
         var incident = new ServiceMessage { Type = "incident", Start = sample.Time - 60_000, End = sample.Time, Findings = sample.Findings };
+        var shortDiagnosis = new ServiceMessage { Type = "sample", Time = sample.Time, MemoryLoad = 46, Cpu = 16 };
+        var longDiagnosis = new ServiceMessage
+        {
+            Type = "sample", Time = sample.Time, MemoryLoad = sample.MemoryLoad, Cpu = sample.Cpu, PowerMode = sample.PowerMode,
+            Findings = [.. sample.Findings, new FindingRow { Category = "paging", Culprit = "Paging" }]
+        };
+        var hung = new HungWindow("java.exe", "Unresponsive window", TimeSpan.FromSeconds(12));
         flyout.UpdateContent(true, sample, [incident], []);
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var liveDiagnosis = (DiagnosisView)Get(flyout, "_diagnosis")!;
@@ -1400,6 +1407,19 @@ internal static class TrayTests
                 $"Live leaves 24 logical pixels above the buttons at {dpi} DPI");
             CheckNoClippedText(flyout, $"Live spacing at {dpi} DPI");
             SaveScreenshot(flyout, screenshots, $"live-spacing-{dpi}.png");
+
+            Rectangle bounds = flyout.Bounds, memoryBounds = memory.Bounds, actionBounds = actions.Bounds, headingBounds = heading.Bounds;
+            flyout.UpdateContent(true, shortDiagnosis, [incident], [hung]);
+            Check(status.Visible && status.Top >= liveDiagnosis.Bottom && status.Bottom == heading.Top && heading.Bounds == headingBounds,
+                $"a short diagnosis leaves room for Not responding without moving Last incident at {dpi} DPI");
+            flyout.UpdateContent(true, longDiagnosis, [incident], [hung]);
+            Check(status.Top >= liveDiagnosis.Bottom && status.Bottom == heading.Top &&
+                heading.Top > headingBounds.Top && recent.Bottom <= memory.Top &&
+                flyout.Bounds == bounds && memory.Bounds == memoryBounds && actions.Bounds == actionBounds,
+                $"a diagnosis with a next step and clue still fits Not responding and Last incident without moving the graphs or buttons at {dpi} DPI");
+            CheckNoClippedText(flyout, $"Live unresponsive warning at {dpi} DPI");
+            SaveScreenshot(flyout, screenshots, $"live-warning-spacing-{dpi}.png");
+            flyout.UpdateContent(true, sample, [incident], []);
         }
     }
 
@@ -1694,9 +1714,9 @@ internal static class TrayTests
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 kill.PerformClick();
             }
-            ServiceMessage Live(FindingRow finding) => new()
+            ServiceMessage Live(FindingRow finding, long? time = null) => new()
             {
-                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "bad", MemoryLoad = 92, Findings = [finding]
+                Type = "sample", Time = time ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "bad", MemoryLoad = 92, Findings = [finding]
             };
             using var flyout = new FlyoutForm { TopMost = true };
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
@@ -1751,7 +1771,9 @@ internal static class TrayTests
             var hung = new HungWindow(hungTarget!.Culprit, "Unresponsive window", TimeSpan.FromSeconds(12), hungTarget);
             var recent = new ServiceMessage { Type = "incident", Start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 8000, Findings = [] };
             flyout.Hide();
-            flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [recent], [hung]);
+            var current = Live(Suspect(victim.Id, created));
+            flyout.RecordSample(Live(Suspect(victim.Id, created), current.Time - 1000));
+            flyout.UpdateContent(true, current, [recent], [hung], captureStatus: "Saved capture");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             var status = (Label)Get(flyout, "_status")!;
             TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
@@ -1761,15 +1783,21 @@ internal static class TrayTests
             var recentList = (IncidentList)Get(flyout, "_recent")!;
             SaveScreenshot(flyout, screenshots, "live-not-responding.png");
             Check(status.Visible && heading.Visible && status.ForeColor == DarkUi.Accent && status.Text.StartsWith($"Not responding: {hung.Process}", StringComparison.Ordinal) &&
-                hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && heading.Top >= view.Bottom && status.Top == recentList.Bottom,
-                $"reopening shows the yellow unresponsive warning and its right-aligned Kill below Last incident " +
+                hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom == heading.Top,
+                $"reopening shows the yellow unresponsive warning and its right-aligned Kill before Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
             Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
-                ((Sparkline)Get(flyout, "_memory")!).Top == status.Bottom &&
+                view.TabIndex < status.TabIndex && status.TabIndex < heading.TabIndex &&
                 ((Sparkline)Get(flyout, "_resource")!).Bottom == actionStrip.Top &&
                 captureAction.Top == actionStrip.Padding.Top &&
                 heading.Bottom == recentList.Top,
-                "the warning stays below Last incident and above the graphs, separate from the control strip");
+                "the warning's keyboard order follows its position between the diagnosis and Last incident");
+            memory.Select();
+            Key(memory, Keys.Left);
+            Check(status.Visible && status.Text == "Saved capture" && !hungButton.Visible && status.Top == recentList.Bottom,
+                "reviewing a past sample hides the live warning and restores capture feedback below Last incident");
+            Key(memory, Keys.Right);
+            Check(hungButton.Visible && status.Bottom == heading.Top, "returning to Live restores the warning above Last incident");
             flyout.Width = flyout.MinimumSize.Width;
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
