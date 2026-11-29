@@ -848,18 +848,29 @@ internal static class TrayTests
         CheckCopiedReport(viewer, "Windows drive C: free: 4096 MB (4%). Drive request time: 4 ms.",
             "copied seconds pair Windows drive free space with delay on the same drive");
         var signalsButton = (Button)Get(viewer, "_signalsButton")!;
+        var signalsBar = (Panel)Get(viewer, "_signalsBar")!;
         ServiceMessage? inspected = reportChart.SelectedSample;
+        Check(signalsBar.Visible && signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
+            signalsButton.FlatAppearance.BorderSize == 0 && signalsButton.Parent == signalsBar &&
+            signalsButton.Top == 0 &&
+            Math.Abs(signalsButton.Left - (signalsBar.ClientSize.Width - signalsButton.Width) / 2) <= 1 &&
+            signalsBar.Top == reportChart.Bottom,
+            $"a borderless down arrow sits centred directly below the existing metrics " +
+            $"(button {signalsButton.Bounds}, bar {signalsBar.Bounds}, chart {reportChart.Bounds}, " +
+            $"text {signalsButton.Text}, name {signalsButton.AccessibleName}, border {signalsButton.FlatAppearance.BorderSize})");
         signalsButton.PerformClick();
         Application.DoEvents();
         var expandedMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
-        Check(signalsButton.Text == "&Main signals" && ReferenceEquals(inspected, reportChart.SelectedSample) &&
+        Check(signalsButton.Text == "\uE70E" && signalsButton.AccessibleName == "Show main signals" &&
+            ReferenceEquals(inspected, reportChart.SelectedSample) &&
             expandedMetrics.SequenceEqual([SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory,
                 SignalMetric.KernelRam, SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree]),
             "More signals shows Windows drive free space and the other measures beside wake delay without changing the inspected second");
         CheckNoClippedText(viewer, "More signals at minimum size");
         SaveScreenshot(viewer, screenshots, "incident-more-signals-small.png");
         signalsButton.PerformClick();
-        Check(signalsButton.Text == "&More signals" && ReferenceEquals(inspected, reportChart.SelectedSample) &&
+        Check(signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
+            ReferenceEquals(inspected, reportChart.SelectedSample) &&
             ((SignalMetric[])Get(reportChart, "_metrics")!).SequenceEqual(reportMetrics),
             "Main signals restores the original graphs and keeps the selected time");
         viewer.Close();

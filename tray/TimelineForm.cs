@@ -12,9 +12,12 @@ internal sealed class TimelineForm : DarkWindow
     /// <summary>Visible lines of answer before the box scrolls; enough for the requested cause, evidence and steps.</summary>
     private const int AnswerLines = 9;
     private const string InvestigateText = "&Investigate", StopText = "&Stop";
+    private const string MoreSignalsIcon = "\uE70D", MainSignalsIcon = "\uE70E";
     private readonly Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>> _investigate;
     private readonly Button _investigateButton;
     private readonly Button _signalsButton;
+    private readonly Panel _signalsBar = new() { Dock = DockStyle.Bottom, Height = 32, Visible = false };
+    private readonly Font _signalsIconFont = DarkUi.IconFont();
     private readonly Panel _answerPanel = new() { Dock = DockStyle.Bottom, Visible = false, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private readonly Label _answerHeading = new DarkLabel { Dock = DockStyle.Top, ForeColor = DarkUi.Accent, Text = $"copilot / {CopilotInvestigator.DisplayName}" };
     private readonly TextBox _answer = new()
@@ -57,7 +60,7 @@ internal sealed class TimelineForm : DarkWindow
     {
         _incident = incident;
         // Tall enough for every graph lane at its minimum height, the axis and the clue line; each added lane needs 24 more.
-        MinimumSize = new Size(680, 624);
+        MinimumSize = new Size(680, 656);
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
@@ -67,9 +70,19 @@ internal sealed class TimelineForm : DarkWindow
         _investigateButton = DarkUi.Action(InvestigateText, Investigate);
         _investigateButton.AccessibleDescription = $"Asks {CopilotInvestigator.DisplayName} to explain this incident from its saved measurements";
         actions.Controls.Add(_investigateButton);
-        _signalsButton = DarkUi.Action("&More signals", ToggleSignals);
-        _signalsButton.Visible = _chart.HasMoreSignals;
-        actions.Controls.Add(_signalsButton);
+        _signalsButton = DarkUi.Action(MoreSignalsIcon, ToggleSignals);
+        _signalsButton.Font = _signalsIconFont;
+        _signalsButton.AutoSize = false;
+        _signalsButton.Size = new Size(32, 32);
+        _signalsButton.Margin = Padding.Empty;
+        _signalsButton.Padding = Padding.Empty;
+        _signalsButton.FlatAppearance.BorderSize = 0;
+        _signalsButton.AccessibleName = "Show more signals";
+        _signalsButton.AccessibleDescription = "Show additional measurements below the main incident signals";
+        _signalsBar.Visible = _chart.HasMoreSignals;
+        _signalsBar.Controls.Add(_signalsButton);
+        _signalsBar.Layout += (_, _) => _signalsButton.Location = new Point(
+            Math.Max(0, (_signalsBar.ClientSize.Width - _signalsButton.Width) / 2), 0);
         _answer.Font = Font;
         _answer.HandleCreated += (_, _) =>
         {
@@ -84,6 +97,7 @@ internal sealed class TimelineForm : DarkWindow
         Controls.Add(_chart);
         Controls.Add(_answerPanel);
         Controls.Add(_diagnosis);
+        Controls.Add(_signalsBar);
         Controls.Add(_status);
         Controls.Add(actions);
         _chart.SelectionChanged += UpdateEvidence;
@@ -93,7 +107,15 @@ internal sealed class TimelineForm : DarkWindow
     }
 
     /// <summary>Toggles the expanded resource graphs in the current report.</summary>
-    private void ToggleSignals() => _signalsButton.Text = _chart.ToggleSignalGroup() ? "&Main signals" : "&More signals";
+    private void ToggleSignals()
+    {
+        bool showingMore = _chart.ToggleSignalGroup();
+        _signalsButton.Text = showingMore ? MainSignalsIcon : MoreSignalsIcon;
+        _signalsButton.AccessibleName = showingMore ? "Show main signals" : "Show more signals";
+        _signalsButton.AccessibleDescription = showingMore
+            ? "Return to the main incident signals"
+            : "Show additional measurements below the main incident signals";
+    }
 
     /// <summary>The diagnosis follows the selected second instead of pairing a current actor with unrelated peaks.</summary>
     private void UpdateEvidence()
@@ -256,11 +278,11 @@ internal sealed class TimelineForm : DarkWindow
         base.OnFormClosed(e);
     }
 
-    /// <summary>Releases the progress line's font.</summary>
+    /// <summary>Releases the form-owned fonts and timers.</summary>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _meta.Dispose(); _typing.Dispose(); }
+        if (disposing) { _meta.Dispose(); _signalsIconFont.Dispose(); _typing.Dispose(); }
     }
 
     /// <summary>EM_SETMARGINS with EC_LEFTMARGIN | EC_RIGHTMARGIN: zero inner margins put the answer on the heading's text column.</summary>
