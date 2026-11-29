@@ -131,7 +131,7 @@ internal sealed class TrayContext : ApplicationContext
                 _capturePending = false;
                 _captureStatus = string.IsNullOrEmpty(message.Timeline)
                     ? "Timeline not saved / check Files and collector log"
-                    : $"Saved {IncidentPresentation.When(message.End)}";
+                    : "";
                 if (!string.IsNullOrEmpty(message.Timeline)) ShowTimeline(message);
                 else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, ToolTipIcon.Warning);
             }

@@ -1773,7 +1773,7 @@ internal static class TrayTests
             flyout.Hide();
             var current = Live(Suspect(victim.Id, created));
             flyout.RecordSample(Live(Suspect(victim.Id, created), current.Time - 1000));
-            flyout.UpdateContent(true, current, [recent], [hung], captureStatus: "Saved capture");
+            flyout.UpdateContent(true, current, [recent], [hung], captureStatus: "Capture failed / try again");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             var status = (Label)Get(flyout, "_status")!;
             TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
@@ -1794,8 +1794,8 @@ internal static class TrayTests
                 "the warning's keyboard order follows its position between the diagnosis and Last incident");
             memory.Select();
             Key(memory, Keys.Left);
-            Check(status.Visible && status.Text == "Saved capture" && !hungButton.Visible && status.Top == recentList.Bottom,
-                "reviewing a past sample hides the live warning and restores capture feedback below Last incident");
+            Check(status.Visible && status.Text == "Capture failed / try again" && !hungButton.Visible && status.Top == recentList.Bottom,
+                "reviewing a past sample hides the live warning and preserves capture errors below Last incident");
             Key(memory, Keys.Right);
             Check(hungButton.Visible && status.Bottom == heading.Top, "returning to Live restores the warning above Last incident");
             flyout.Width = flyout.MinimumSize.Width;
@@ -2155,7 +2155,8 @@ internal static class TrayTests
             Check(Pending(tray) && Viewer(tray) is null, "automatic incident does not consume request");
             Invoke(tray, "OnMessage", marked);
             Form? firstViewer = Viewer(tray);
-            Check(!Pending(tray) && firstViewer is { Visible: true }, "saved marked incident opens viewer");
+            Check(!Pending(tray) && firstViewer is { Visible: true } && (string)Get(tray, "_captureStatus")! == "",
+                "saved marked incident opens viewer without a redundant success label");
             Invoke(tray, "OnMessage", marked);
             Check(ReferenceEquals(firstViewer, Viewer(tray)), "unsolicited marked incident does not replace viewer");
 
