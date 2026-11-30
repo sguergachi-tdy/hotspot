@@ -422,9 +422,12 @@ internal static class TrayTests
             Label LabelOf(string name) => (Label)Get(Get(flyout, "_diagnosis")!, name)!;
             int eyebrowGap = InkSpan(frame, flyout, LabelOf("_who")).Top - InkSpan(frame, flyout, LabelOf("_what")).Bottom;
             Rectangle rowName = recentList.RectangleToScreen(new Rectangle(0, 0, recentList.Width / 2, (int)Get(recentList, "_nameLine")!));
+            Rectangle rowDetail = recentList.RectangleToScreen(new Rectangle(0, (int)Get(recentList, "_nameLine")!,
+                recentList.Width / 2, (int)Get(recentList, "_metaLine")!));
             int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
-            Check(headingGap <= DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) + 1 && recentList.Top == recentHeading.Bottom,
-                $"Last incident sits directly above its row without an empty line (ink gap {headingGap}, prior diagnosis gap {eyebrowGap} px)");
+            int detailGap = InkSpan(frame, flyout, rowDetail).Top - InkSpan(frame, flyout, rowName).Bottom;
+            Check(Math.Abs(headingGap - detailGap) <= 1 && recentList.Top == recentHeading.Bottom,
+                $"Last incident uses even line gaps ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
         }
         Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
             recentHeading.Bottom == recentList.Top,

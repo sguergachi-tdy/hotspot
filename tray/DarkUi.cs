@@ -209,10 +209,9 @@ internal static class DarkUi
 
     /// <summary>Paints consistent single-line text with explicit ellipsis, never leaking outside its bounds.</summary>
     public static void Write(Graphics g, string text, Font font, Rectangle bounds, Color color,
-        TextFormatFlags alignment = TextFormatFlags.Left, bool centerVertically = true) =>
+        TextFormatFlags alignment = TextFormatFlags.Left) =>
         TextRenderer.DrawText(g, text, font, bounds, color,
-            alignment | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            (centerVertically ? TextFormatFlags.VerticalCenter : 0));
+            alignment | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
 
     /// <summary>Styles the tray menu and its dropdowns without white native chrome.</summary>
     public static void StyleMenu(ToolStrip menu, Font font)
@@ -251,13 +250,11 @@ internal static class DarkUi
 internal sealed class DarkLabel : Label
 {
     private readonly bool _compact;
-    private readonly bool _bottom;
 
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
-    public DarkLabel(bool compact = false, bool bottom = false)
+    public DarkLabel(bool compact = false)
     {
         _compact = compact;
-        _bottom = bottom;
         DoubleBuffered = true;
     }
 
@@ -284,8 +281,7 @@ internal sealed class DarkLabel : Label
         bool singleLine = bounds.Height < 2 * Font.Height;
         // TextBoxControl drops a partial last line, so wrapped text ends with an ellipsis instead of cut glyphs.
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
-            common | (singleLine
-                ? TextFormatFlags.SingleLine | (_bottom ? TextFormatFlags.Bottom : TextFormatFlags.VerticalCenter)
+            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter
                 : TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl));
     }
 }
@@ -481,7 +477,6 @@ internal abstract class RowList<T> : ListBox where T : class
     private const int RightSlotGap = 16;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly bool _showTime;
-    private readonly bool _textAtTop;
     private readonly Dictionary<int, string> _paintedAges = [];
     private int _nameLine;
     private int _metaLine;
@@ -507,11 +502,9 @@ internal abstract class RowList<T> : ListBox where T : class
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
     /// <param name="accessibleName">Name announced for this list.</param>
     /// <param name="showTime">Whether to paint each row's exact time in its right-hand slot.</param>
-    /// <param name="textAtTop">Whether row text uses the top of each line box.</param>
-    protected RowList(string accessibleName, bool showTime = true, bool textAtTop = false)
+    protected RowList(string accessibleName, bool showTime = true)
     {
         _showTime = showTime;
-        _textAtTop = textAtTop;
         TabStop = true;
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
@@ -618,13 +611,11 @@ internal abstract class RowList<T> : ListBox where T : class
         Color meta = highlighted ? DarkUi.Text : DarkUi.Muted;
         int textRight = right - Scale(RightSlot + RightSlotGap);
         var slot = new Rectangle(right - Scale(RightSlot), y, Scale(RightSlot), _nameLine);
-        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text,
-            centerVertically: !_textAtTop);
-        if (_showTime) DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right, !_textAtTop);
-        DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta,
-            centerVertically: !_textAtTop);
+        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
+        if (_showTime) DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
+        DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta);
         if (row.Age.Length > 0)
-            DarkUi.Write(g, row.Age, _meta, slot with { Y = y + _nameLine, Height = _metaLine }, DarkUi.Muted, TextFormatFlags.Right, !_textAtTop);
+            DarkUi.Write(g, row.Age, _meta, slot with { Y = y + _nameLine, Height = _metaLine }, DarkUi.Muted, TextFormatFlags.Right);
     }
 
     /// <summary>Row bounds from the fixed row height, without a native round trip per row.</summary>
@@ -764,8 +755,7 @@ internal sealed class IncidentList : RowList<ServiceMessage>
 {
     /// <summary>Names the list for assistive technology and optionally moves time display to its parent.</summary>
     /// <param name="showTime">Whether the row paints its exact start time.</param>
-    /// <param name="textAtTop">Whether row text sits at the top of each reserved line.</param>
-    public IncidentList(bool showTime = true, bool textAtTop = false) : base("Incidents", showTime, textAtTop) { }
+    public IncidentList(bool showTime = true) : base("Incidents", showTime) { }
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
     public event Action<ServiceMessage>? OpenIncident { add => Activated += value; remove => Activated -= value; }
