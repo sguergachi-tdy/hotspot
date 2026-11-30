@@ -2,6 +2,13 @@
 
 Prioritize signal over noise. Show what is wrong, the evidence, and a useful action. Omit routine background status and redundant explanations.
 
+## Bottleneck evidence
+
+- Rank findings that can delay the measured late thread ahead of unexplained stalls, unconfirmed resource load, and the wake-delay symptom. Within each group, rank severity first, then the reading relative to its warning threshold.
+- Ordinary CPU contention can explain a normal-priority thread's delay, not the high-priority test thread's delay. Power mode alone, high RAM or commit use, slow storage, and GPU load do not explain a stalled test thread. Keep an unidentified stall visible when no matching mechanism was measured.
+- Name system memory and storage as resources, not a guessed app. The largest allocation and busiest process I/O are supporting context; process I/O includes network and other devices. GPU process readings must match the same adapter and engine as the reported GPU load.
+- Keep extra power, core-type, graphics-memory, thread-switching, kernel-memory, pending-write, and Windows-drive-space clues. Their presence does not establish a cause by itself. Retain the worst measured severity even when the displayed finding list is shortened.
+
 ## Live is glanceable
 
 - Lead with the suspected bottleneck and the app or resource involved. Say when the cause is unknown.

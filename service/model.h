@@ -16,7 +16,7 @@ struct ProcessStat {
   double ioBytesPerSec = 0;     // read + write + other transfer bytes
   uint64_t privateBytes = 0;    // commit charge
   int64_t createTime = 0;       // FILETIME; with pid, identifies this process instance
-  double gpuPercent = 0;        // share of this process's busiest GPU engine
+  double gpuPercent = 0;        // share of the system's busiest GPU engine (the one in Sample::gpuPercent)
 };
 
 /// Kernel DPC/ISR time attributed to one driver over the last interval.
@@ -85,7 +85,7 @@ struct Sample {
 
 enum class Health { Good = 0, Warn = 1, Bad = 2 };
 
-/// A suspected cause, ranked by `score`.
+/// A suspected cause. `score` is severity plus strength past the warning threshold.
 struct Finding {
   std::string category;  // driver, interrupts, cpu, memory, disk, latency, stall
   std::string culprit;   // process/driver name
@@ -99,7 +99,7 @@ struct Finding {
 struct Assessment {
   Health health = Health::Good;
   bool stall = false;
-  std::vector<Finding> findings;  // sorted by score, descending
+  std::vector<Finding> findings;  // findings that can delay the late thread first, then by score, descending
   std::string summary;
 };
 

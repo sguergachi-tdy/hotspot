@@ -34,7 +34,7 @@ struct GpuSummary {
   double busiestPercent = 0;  // the busiest engine's total across processes, capped at 100
   std::string busiestType;    // that engine's type, or empty when nothing was busy
   double memoryAdapterBusy = -1;  // busiest engine on the requested adapter, -1 when not seen
-  /// PID and that process's busiest-engine share, highest first; only processes above zero.
+  /// PID and that process's share of the busiest engine, highest first; only processes above zero on that engine.
   std::vector<std::pair<uint32_t, double>> topProcesses;
 };
 
