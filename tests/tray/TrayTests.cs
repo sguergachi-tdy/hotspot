@@ -426,8 +426,9 @@ internal static class TrayTests
             Check(Math.Abs(eyebrowGap - headingGap) <= DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi),
                 $"Last incident sits as close to its row as the diagnosis eyebrow to its title (ink gaps {headingGap} and {eyebrowGap} px)");
         }
-        Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
-            "the recent incident is labeled as history, directly above its row");
+        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
+            recentHeading.Bottom <= recentList.Top,
+            "the recent incident's exact time follows the Last incident label, directly above its row");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;
         int trayGap = DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi);
@@ -1909,21 +1910,23 @@ internal static class TrayTests
             var command = (KillCommand)Get(flyout, "_recentKill")!;
             TerminalButton kill = command.Button;
             var heading = (Label)Get(flyout, "_recentHeading")!;
-            Check(!kill.Visible && heading.Text == "Last incident", "a last incident whose PID now belongs to another instance offers no kill");
+            Check(!kill.Visible && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)}",
+                "a last incident whose PID now belongs to another instance offers no kill");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
             Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
             Check(kill.Right == heading.ClientSize.Width && kill.Top == heading.Padding.Top && kill.Height == heading.Height - heading.Padding.Vertical,
                 "the kill sits on the heading's text line, flush with the right content edge");
             SaveScreenshot(flyout, screenshots, "recent-kill.png");
             var recent = (Control)Get(flyout, "_recent")!;
-            Check(InkAligned(flyout, kill, recent), $"the closing bracket ends on the incident time's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, recent)})");
+            Check(InkAligned(flyout, kill, recent), $"the closing bracket ends on the incident row's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, recent)})");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
             Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
                 "the first activation prints the exact command in place of the heading");
             SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
             flyout.Hide();
-            Check(!kill.Armed && heading.Text == "Last incident", "hiding the popup cancels an armed kill");
+            Check(!kill.Armed && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)}",
+                "hiding the popup cancels an armed kill and restores the saved time");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             kill.PerformClick();
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());

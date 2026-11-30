@@ -475,6 +475,7 @@ internal abstract class RowList<T> : ListBox where T : class
     private const int RightSlot = 128;
     private const int RightSlotGap = 16;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly bool _showTime;
     private readonly Dictionary<int, string> _paintedAges = [];
     private int _nameLine;
     private int _metaLine;
@@ -498,8 +499,11 @@ internal abstract class RowList<T> : ListBox where T : class
     protected abstract string Narrate(T item);
 
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
-    protected RowList(string accessibleName)
+    /// <param name="accessibleName">Name announced for this list.</param>
+    /// <param name="showTime">Whether to paint each row's exact time in its right-hand slot.</param>
+    protected RowList(string accessibleName, bool showTime = true)
     {
+        _showTime = showTime;
         TabStop = true;
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
@@ -607,7 +611,7 @@ internal abstract class RowList<T> : ListBox where T : class
         int textRight = right - Scale(RightSlot + RightSlotGap);
         var slot = new Rectangle(right - Scale(RightSlot), y, Scale(RightSlot), _nameLine);
         DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
-        DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
+        if (_showTime) DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
         DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta);
         if (row.Age.Length > 0)
             DarkUi.Write(g, row.Age, _meta, slot with { Y = y + _nameLine, Height = _metaLine }, DarkUi.Muted, TextFormatFlags.Right);
@@ -748,8 +752,9 @@ internal abstract class RowList<T> : ListBox where T : class
 /// <summary>Incident rows: culprit and start time, then mechanism, duration and how long ago it started.</summary>
 internal sealed class IncidentList : RowList<ServiceMessage>
 {
-    /// <summary>Names the list for assistive technology.</summary>
-    public IncidentList() : base("Incidents") { }
+    /// <summary>Names the list for assistive technology and optionally moves time display to its parent.</summary>
+    /// <param name="showTime">Whether the row paints its exact start time.</param>
+    public IncidentList(bool showTime = true) : base("Incidents", showTime) { }
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
     public event Action<ServiceMessage>? OpenIncident { add => Activated += value; remove => Activated -= value; }

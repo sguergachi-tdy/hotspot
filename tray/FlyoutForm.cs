@@ -17,7 +17,7 @@ internal sealed class FlyoutForm : DarkWindow
         { TabIndex = 5, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
         { TabIndex = 6, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new() { TabIndex = 3, Visible = false };
+    private readonly IncidentList _recent = new(showTime: false) { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
@@ -106,7 +106,6 @@ internal sealed class FlyoutForm : DarkWindow
         _navigation.Controls.Add(tabs, 0, 0);
         _recentHeading.Font = _meta;
         _recentKill.Button.Font = _meta;
-        void RenderRecentHeading() => RenderCommandLine(_recentHeading, _recentKill, RecentText, DarkUi.Muted);
         _recentKill.Changed += RenderRecentHeading;
         _recentHeading.Controls.Add(_recentKill.Button);
         _recentHeading.SizeChanged += (_, _) => RenderRecentHeading();
@@ -200,6 +199,7 @@ internal sealed class FlyoutForm : DarkWindow
         RenderLive();
         _recent.SetItems(incidents.Take(1));
         bool hasRecent = _recent.Items.Count > 0;
+        RenderRecentHeading();
         _recentHeading.Visible = hasRecent;
         _recent.Visible = hasRecent;
         FindingRow? recentCause = hasRecent ? IncidentPresentation.Cause((ServiceMessage)_recent.Items[0]) : null;
@@ -334,6 +334,15 @@ internal sealed class FlyoutForm : DarkWindow
         string text = unresponsive is null ? _captureStatus : $"Not responding: {unresponsive.Process} / {unresponsive.Duration.TotalSeconds:0}s";
         _status.Visible = showHungStatus || text.Length > 0;
         RenderCommandLine(_status, _hungKill, text, unresponsive is null ? DarkUi.Muted : DarkUi.Accent);
+    }
+
+    /// <summary>Places the saved incident time beside its section label instead of in the row's far-right slot.</summary>
+    private void RenderRecentHeading()
+    {
+        string text = _recent.Items.Count > 0
+            ? $"{RecentText} / {IncidentPresentation.When(((ServiceMessage)_recent.Items[0]).Start)}"
+            : RecentText;
+        RenderCommandLine(_recentHeading, _recentKill, text, DarkUi.Muted);
     }
 
     /// <summary>Shares the line between its text or command result and the right-aligned action.</summary>
