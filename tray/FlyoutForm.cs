@@ -149,6 +149,7 @@ internal sealed class FlyoutForm : DarkWindow
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
+        SetStatusPadding(_showHungStatus);
         RestoreLayout();
     }
 
@@ -329,11 +330,20 @@ internal sealed class FlyoutForm : DarkWindow
         {
             _showHungStatus = showHungStatus;
             _status.TabIndex = showHungStatus ? 1 : 4;
+            SetStatusPadding(showHungStatus);
             _live.PerformLayout();
         }
         string text = unresponsive is null ? _captureStatus : $"Not responding: {unresponsive.Process} / {unresponsive.Duration.TotalSeconds:0}s";
         _status.Visible = showHungStatus || text.Length > 0;
         RenderCommandLine(_status, _hungKill, text, unresponsive is null ? DarkUi.Muted : DarkUi.Accent);
+    }
+
+    /// <summary>Uses the reserved item gap below a Not responding warning and above ordinary capture status.</summary>
+    private void SetStatusPadding(bool warning)
+    {
+        int gap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        var padding = warning ? new Padding(0, 0, 0, gap) : new Padding(0, gap, 0, 0);
+        if (_status.Padding != padding) _status.Padding = padding;
     }
 
     /// <summary>Places the saved incident time beside its section label instead of in the row's far-right slot.</summary>

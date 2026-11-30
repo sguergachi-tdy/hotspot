@@ -1799,16 +1799,19 @@ internal static class TrayTests
                 hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom == heading.Top,
                 $"reopening shows the yellow unresponsive warning and its right-aligned Kill before Last incident " +
                 $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
-            Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
+            Check(status.Padding.Top == 0 &&
+                status.Padding.Bottom == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
                 view.TabIndex < status.TabIndex && status.TabIndex < heading.TabIndex &&
                 ((Sparkline)Get(flyout, "_resource")!).Bottom == actionStrip.Top &&
                 captureAction.Top == actionStrip.Padding.Top &&
                 heading.Bottom == recentList.Top,
-                "the warning's keyboard order follows its position between the diagnosis and Last incident");
+                "the reserved gap follows Not responding, separating the warning from Last incident while keyboard order stays visual");
             memory.Select();
             Key(memory, Keys.Left);
             Check(status.Visible && status.Text == "Capture failed / try again" && !hungButton.Visible && status.Top == recentList.Bottom,
                 "reviewing a past sample hides the live warning and preserves capture errors below Last incident");
+            Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) && status.Padding.Bottom == 0,
+                "capture errors keep their gap above the text below Last incident");
             Key(memory, Keys.Right);
             Check(hungButton.Visible && status.Bottom == heading.Top, "returning to Live restores the warning above Last incident");
             flyout.Width = flyout.MinimumSize.Width;
