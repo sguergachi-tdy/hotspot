@@ -113,6 +113,9 @@ internal static class TrayTests
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
             "unknown finding does not implicate the System process");
+        Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" },
+            new FindingRow { Category = "memory", Culprit = "System memory" }] }) == "Unknown cause",
+            "an unexplained stall ranked first stays the headline over load that cannot explain it");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "memory", Culprit = "system" }] }) == "Process not identified",
             "system-wide pressure without attribution never blames the Windows System process");
         Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "interrupts" }] }).Label == "Core interrupts",

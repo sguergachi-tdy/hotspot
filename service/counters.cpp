@@ -56,19 +56,18 @@ GpuSummary summarizeGpu(const std::vector<GpuEngineUse>& uses, size_t top) {
     perProcessEngine[{use.pid, use.engine}] += use.percent;
   }
   GpuSummary summary;
+  std::wstring_view busiest;
   for (const auto& [name, engine] : engines) {
     if (engine.first > summary.busiestPercent) {
       summary.busiestPercent = engine.first;
       summary.busiestType = toUtf8(engine.second);
+      busiest = name;
     }
   }
   summary.busiestPercent = std::min(summary.busiestPercent, kMaxPercent);
-  std::map<uint32_t, double> perProcess;
   for (const auto& [key, percent] : perProcessEngine) {
-    double& busiest = perProcess[key.first];
-    busiest = std::min(std::max(busiest, percent), kMaxPercent);
+    if (key.second == busiest) summary.topProcesses.emplace_back(key.first, std::min(percent, kMaxPercent));
   }
-  summary.topProcesses.assign(perProcess.begin(), perProcess.end());
   const size_t n = std::min(top, summary.topProcesses.size());
   std::partial_sort(summary.topProcesses.begin(), summary.topProcesses.begin() + static_cast<ptrdiff_t>(n),
                     summary.topProcesses.end(), [](const auto& a, const auto& b) { return a.second > b.second; });

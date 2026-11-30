@@ -157,10 +157,10 @@ void testAnalyzer() {
   CHECK(detail(unranked, "cpu").find("top process not identified") != std::string::npos);
   Sample unrankedMemory = calm;
   unrankedMemory.memoryLoadPercent = 99;
-  CHECK(detail(unrankedMemory, "memory").find("largest user not identified") != std::string::npos);
+  CHECK(detail(unrankedMemory, "memory").find("largest commit not identified") != std::string::npos);
   Sample unrankedDisk = calm;
   unrankedDisk.diskLatencyMs = 100;
-  CHECK(detail(unrankedDisk, "disk").find("top I/O not identified") != std::string::npos);
+  CHECK(detail(unrankedDisk, "disk").find("top process I/O not identified") != std::string::npos);
   Sample paged = calm;
   paged.hardFaultsPerSec = 2300;
   paged.topHardFaults.push_back({42, "hog.exe", 0, 1000});
@@ -326,17 +326,19 @@ void testGpuCounters() {
   CHECK(!parseGpuInstance(L"pid_1_luid_0x0_eng_0_engtype_", 1, use));
   CHECK(!parseGpuInstance(L"pid_99999999999_luid_0x0_eng_0_engtype_3D", 1, use));
 
-  // Task Manager's rules: an engine's load is the sum over processes; a process's GPU is its busiest engine.
+  // Task Manager's rules: an engine's load is the sum over processes. Processes are ranked by their share of that
+  // busiest engine, so process 10's 70% video decode does not outrank its 40% of the 3D engine being reported.
   const std::vector<GpuEngineUse> uses = {
       {10, L"luid_a_eng_0", L"3D", 40}, {11, L"luid_a_eng_0", L"3D", 50},
       {10, L"luid_a_eng_3", L"VideoDecode", 70}, {12, L"luid_a_eng_0", L"3D", 0},
       {11, L"luid_a_eng_0", L"3D", 30},  // a second instance for the same process and engine adds up
+      {13, L"luid_b_eng_0", L"3D", 60},  // the same engine index on another adapter is a different engine
   };
-  const GpuSummary gpu = summarizeGpu(uses, 2);
+  const GpuSummary gpu = summarizeGpu(uses, 3);
   CHECK(gpu.busiestPercent == 100 && gpu.busiestType == "3D");  // 120 capped
   CHECK(gpu.topProcesses.size() == 2);
   CHECK((gpu.topProcesses[0] == std::pair<uint32_t, double>(11, 80)));
-  CHECK((gpu.topProcesses[1] == std::pair<uint32_t, double>(10, 70)));
+  CHECK((gpu.topProcesses[1] == std::pair<uint32_t, double>(10, 40)));
   const GpuSummary idle = summarizeGpu({{10, L"luid_a_eng_0", L"3D", 0}}, 5);
   CHECK(idle.busiestPercent == 0 && idle.busiestType.empty() && idle.topProcesses.empty());
 }
@@ -432,6 +434,71 @@ void testContentionFindings() {
   CHECK(!has(s, "paging"));
 }
 
+/// Load that cannot delay the late thread never becomes the headline cause or the blamed process.
+void testEvidenceRanking() {
+  const auto first = [](const Sample& s) { return assess(s).findings.front(); };
+  const auto find = [](const Assessment& a, const std::string& category) {
+    return std::find_if(a.findings.begin(), a.findings.end(), [&](const Finding& f) { return f.category == category; });
+  };
+
+  // RAM pressure alone does not explain a stall, and the largest allocation is context, not the culprit.
+  Sample ram;
+  ram.normalLatenessMs = limits::kNormalLateStallMs;
+  ram.memoryLoadPercent = limits::kMemoryBadPercent;
+  ram.availableMb = 400;
+  ram.topMemory.push_back({9, "big.exe", 0, 0, 0, 8ull << 30, 133000000000000000});
+  const Assessment unconfirmed = assess(ram);
+  CHECK(unconfirmed.findings.front().category == "stall");
+  const auto memory = find(unconfirmed, "memory");
+  CHECK(memory != unconfirmed.findings.end() && memory->culprit == "System memory" && memory->pid == 0);
+  CHECK(memory->detail.find("largest commit big.exe") != std::string::npos);
+  // Hard faults during that pressure corroborate it: the stall is explained and the faulting process leads.
+  Sample faulting = ram;
+  faulting.hardFaultsPerSec = limits::kHardFaultsWarnPerSec;
+  faulting.topHardFaults.push_back({5, "pager.exe", 0, limits::kHardFaultsWarnPerSec});
+  const Assessment corroborated = assess(faulting);
+  CHECK(find(corroborated, "stall") == corroborated.findings.end());
+  CHECK(corroborated.findings.front().culprit == "pager.exe" && corroborated.findings.front().pid == 5);
+  faulting.memoryLoadPercent = 50;  // the same faults without memory pressure (e.g. mapped files) confirm nothing
+  CHECK(first(faulting).category == "stall");
+
+  // Process I/O counts network and device transfers, so slow storage is never pinned on the busiest process.
+  Sample disk;
+  disk.diskLatencyMs = limits::kDiskLatencyBadMs;
+  disk.diskQueueDepth = 0;
+  disk.topIo.push_back({3, "sync.exe", 0, 0, 50 * 1024.0 * 1024.0});
+  const Finding storage = first(disk);
+  CHECK(storage.category == "disk" && storage.culprit == "Storage" && storage.pid == 0);
+  CHECK(storage.detail.find("top process I/O sync.exe") != std::string::npos && storage.detail.find("all devices") != std::string::npos);
+
+  // Ordinary CPU load delays NORMAL-priority threads; a TIME_CRITICAL thread preempts it, so only the normal stall is explained.
+  Sample cpu;
+  cpu.cpuPercent = limits::kCpuBadPercent;
+  cpu.topCpu.push_back({42, "hog.exe", 80});
+  cpu.normalLatenessMs = limits::kNormalLateStallMs;
+  CHECK(first(cpu).culprit == "hog.exe");
+  cpu.normalLatenessMs = 0;
+  cpu.rtLatenessMs = limits::kRtLateStallMs;
+  CHECK(first(cpu).category == "stall");
+
+  // A busy GPU engine is reported during lag but does not explain a stalled CPU thread.
+  Sample gpu;
+  gpu.normalLatenessMs = limits::kNormalLateStallMs;
+  gpu.gpuPercent = 99;
+  gpu.topGpu.push_back({7, "game.exe", 0, 0, 0, 0, 133000000000000000, 97});
+  const Assessment busyGpu = assess(gpu);
+  CHECK(busyGpu.findings.front().category == "stall" && find(busyGpu, "gpu") != busyGpu.findings.end());
+
+  // During lag a weak mechanism that can delay the late thread outranks severe load that cannot;
+  // without lag, severity still decides.
+  Sample mixed;
+  mixed.memoryLoadPercent = limits::kMemoryBadPercent;
+  mixed.topDrivers.push_back({"usb.sys", 1.5, 0, 1.5, 10});
+  CHECK(first(mixed).category == "memory");
+  mixed.rtLatenessMs = limits::kRtLateWarnMs;
+  CHECK(first(mixed).category == "driver");
+}
+
 }  // namespace
 
 int main() {
@@ -448,6 +515,7 @@ int main() {
   testGpuCounters();
   testGpuAndClockFindings();
   testContentionFindings();
+  testEvidenceRanking();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

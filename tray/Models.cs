@@ -9,7 +9,7 @@ internal sealed class ProcessRow
     public double HardFaults { get; init; }
     public double IoBytes { get; init; }
     public long PrivateBytes { get; init; }
-    /// <summary>Share of this process's busiest GPU engine (GPU list only).</summary>
+    /// <summary>Share of the system's busiest GPU engine, the one in the sample's GPU load (GPU list only).</summary>
     public double Gpu { get; init; }
 }
 

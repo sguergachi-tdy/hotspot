@@ -36,8 +36,9 @@ constexpr double kDiskLatencyWarnMs = 25;
 constexpr double kDiskLatencyBadMs = 100;
 constexpr double kDiskQueueWarn = 4;
 constexpr double kDiskQueueBad = 16;
-// GPU load and CPU clock only explain lag the wake canaries measured: a busy GPU (games, video) or a slow
-// clock while idle is normal by itself, so these raise at most a warning and only while threads wake late.
+// GPU load and CPU clock are reported only while the wake canaries measure lag: a busy GPU (games, video) or a slow
+// clock while idle is normal by itself, so these raise at most a warning. A slow clock can delay any thread's wake;
+// a busy GPU engine cannot, so it is listed as context and never counts as the explanation for a stall.
 constexpr double kGpuWarnPercent = 90;
 constexpr double kCpuClockWarnPercent = 50;
 // Extra evidence requires measured wake delay. Queue length is normalized by logical CPU count;

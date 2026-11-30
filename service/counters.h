@@ -31,11 +31,11 @@ bool parseGpuInstance(std::wstring_view instance, double percent, GpuEngineUse& 
 struct GpuSummary {
   double busiestPercent = 0;  // the busiest engine's total across processes, capped at 100
   std::string busiestType;    // that engine's type, or empty when nothing was busy
-  /// PID and that process's busiest-engine share, highest first; only processes above zero.
+  /// PID and that process's share of the busiest engine, highest first; only processes above zero on that engine.
   std::vector<std::pair<uint32_t, double>> topProcesses;
 };
 
-/// Totals each engine across processes and ranks processes by their busiest engine, keeping at most `top`.
+/// Totals each engine across processes and ranks processes by their share of the busiest one, keeping at most `top`.
 GpuSummary summarizeGpu(const std::vector<GpuEngineUse>& uses, size_t top);
 
 /// Reads the counters once per call. Counters that are unavailable leave their Sample fields at -1.

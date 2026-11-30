@@ -4,9 +4,9 @@ namespace Hotspot.Tray;
 internal static class IncidentPresentation
 {
     private const long MsPerSecond = 1000;
-    /// <summary>Preserves the analyzer's ranked cause, preferring a resource finding over a symptom.</summary>
+    /// <summary>Preserves the analyzer's ranked cause, preferring a resource finding over the wake-delay symptom; an unexplained stall outranks unconfirmed load.</summary>
     public static FindingRow? Cause(ServiceMessage message) =>
-        message.Findings.FirstOrDefault(f => f.Category is not ("latency" or "stall")) ?? message.Findings.FirstOrDefault();
+        message.Findings.FirstOrDefault(f => f.Category != "latency") ?? message.Findings.FirstOrDefault();
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
     public static string Who(ServiceMessage message) => Cause(message) is { } finding
