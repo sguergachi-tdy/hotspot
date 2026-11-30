@@ -79,10 +79,11 @@ internal sealed class TimelineForm : DarkWindow
         _signalsButton.FlatAppearance.BorderSize = 0;
         _signalsButton.AccessibleName = "Show more signals";
         _signalsButton.AccessibleDescription = "Show additional measurements below the main incident signals";
+        _signalsButton.Visible = _chart.HasMoreSignals;
         _signalsBar.Visible = _chart.HasMoreSignals;
-        _signalsBar.Controls.Add(_signalsButton);
-        _signalsBar.Layout += (_, _) => _signalsButton.Location = new Point(
-            Math.Max(0, (_chart.LabelColumnWidth - _signalsButton.Width) / 2), 0);
+        _chart.Controls.Add(_signalsButton);
+        _chart.Layout += (_, _) => _signalsButton.Location = new Point(
+            Math.Max(0, (_chart.LabelColumnWidth - _signalsButton.Width) / 2), _chart.MetricsBottom);
         _answer.Font = Font;
         _answer.HandleCreated += (_, _) =>
         {

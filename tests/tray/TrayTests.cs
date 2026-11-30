@@ -851,12 +851,12 @@ internal static class TrayTests
         var signalsBar = (Panel)Get(viewer, "_signalsBar")!;
         ServiceMessage? inspected = reportChart.SelectedSample;
         Check(signalsBar.Visible && signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
-            signalsButton.FlatAppearance.BorderSize == 0 && signalsButton.Parent == signalsBar &&
-            signalsButton.Top == 0 &&
+            signalsButton.FlatAppearance.BorderSize == 0 && signalsButton.Parent == reportChart &&
+            signalsButton.Top == reportChart.MetricsBottom &&
             Math.Abs(signalsButton.Left - (reportChart.LabelColumnWidth - signalsButton.Width) / 2) <= 1 &&
             signalsBar.Top == reportChart.Bottom,
-            $"a borderless down arrow sits centred below the metric labels, not the graphs " +
-            $"(button {signalsButton.Bounds}, bar {signalsBar.Bounds}, chart {reportChart.Bounds}, " +
+            $"a borderless down arrow sits immediately below the last metric label " +
+            $"(button {signalsButton.Bounds}, chart {reportChart.Bounds}, rows end {reportChart.MetricsBottom}, " +
             $"text {signalsButton.Text}, name {signalsButton.AccessibleName}, border {signalsButton.FlatAppearance.BorderSize})");
         signalsButton.PerformClick();
         Application.DoEvents();

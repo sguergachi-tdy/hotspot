@@ -51,6 +51,8 @@ internal sealed class TimelineChart : Control
         s.ContextSwitchesPerSec >= 0 || s.ModifiedPagesMb >= 0 || double.IsFinite(SignalMetric.DriveFree.Value(s)));
     /// <summary>Width of the label column, for controls placed beneath metric names rather than beneath plots.</summary>
     public int LabelColumnWidth => PlotBounds().Left;
+    /// <summary>Bottom of the final metric row, before the time axis.</summary>
+    public int MetricsBottom => PlotBounds().Bottom;
 
     /// <summary>Loads once, orders actual timestamps, and highlights the finding's signal without hiding other evidence.</summary>
     public TimelineChart(ServiceMessage incident)
