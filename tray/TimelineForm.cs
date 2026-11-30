@@ -78,7 +78,7 @@ internal sealed class TimelineForm : DarkWindow
         _signalsButton.Padding = Padding.Empty;
         _signalsButton.FlatAppearance.BorderSize = 0;
         _signalsButton.AccessibleName = "Show more signals";
-        _signalsButton.AccessibleDescription = "Show additional measurements below the main incident signals";
+        _signalsButton.AccessibleDescription = "Replace the main graph set with the additional measurements";
         _signalsButton.Visible = _chart.HasMoreSignals;
         _signalsBar.Visible = _chart.HasMoreSignals;
         _chart.Controls.Add(_signalsButton);
@@ -115,7 +115,7 @@ internal sealed class TimelineForm : DarkWindow
         _signalsButton.AccessibleName = showingMore ? "Show main signals" : "Show more signals";
         _signalsButton.AccessibleDescription = showingMore
             ? "Return to the main incident signals"
-            : "Show additional measurements below the main incident signals";
+            : "Replace the main graph set with the additional measurements";
     }
 
     /// <summary>The diagnosis follows the selected second instead of pairing a current actor with unrelated peaks.</summary>

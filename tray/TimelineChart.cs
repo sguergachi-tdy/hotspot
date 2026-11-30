@@ -34,8 +34,8 @@ internal sealed class TimelineChart : Control
     ];
     private static readonly SignalMetric[] MoreMetrics =
     [
-        SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory, SignalMetric.KernelRam,
-        SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree
+        SignalMetric.GpuMemory, SignalMetric.KernelRam, SignalMetric.ThreadSwitches,
+        SignalMetric.PendingWrites, SignalMetric.DriveFree
     ];
 
     /// <summary>Raised when evidence and the selected second must change together.</summary>

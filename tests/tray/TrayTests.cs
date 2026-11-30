@@ -863,9 +863,10 @@ internal static class TrayTests
         var expandedMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
         Check(signalsButton.Text == "\uE70E" && signalsButton.AccessibleName == "Show main signals" &&
             ReferenceEquals(inspected, reportChart.SelectedSample) &&
-            expandedMetrics.SequenceEqual([SignalMetric.AppWake, SignalMetric.CriticalWake, SignalMetric.GpuMemory,
-                SignalMetric.KernelRam, SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree]),
-            "More signals shows Windows drive free space and the other measures beside wake delay without changing the inspected second");
+            expandedMetrics.SequenceEqual([SignalMetric.GpuMemory, SignalMetric.KernelRam,
+                SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree]) &&
+            !expandedMetrics.Intersect(reportMetrics).Any(),
+            "More signals replaces every main graph with only the five additional measurements, without changing the inspected second");
         CheckNoClippedText(viewer, "More signals at minimum size");
         SaveScreenshot(viewer, screenshots, "incident-more-signals-small.png");
         signalsButton.PerformClick();
