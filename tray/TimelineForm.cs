@@ -82,7 +82,7 @@ internal sealed class TimelineForm : DarkWindow
         _signalsBar.Visible = _chart.HasMoreSignals;
         _signalsBar.Controls.Add(_signalsButton);
         _signalsBar.Layout += (_, _) => _signalsButton.Location = new Point(
-            Math.Max(0, (_signalsBar.ClientSize.Width - _signalsButton.Width) / 2), 0);
+            Math.Max(0, (_chart.LabelColumnWidth - _signalsButton.Width) / 2), 0);
         _answer.Font = Font;
         _answer.HandleCreated += (_, _) =>
         {

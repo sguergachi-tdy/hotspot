@@ -853,9 +853,9 @@ internal static class TrayTests
         Check(signalsBar.Visible && signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
             signalsButton.FlatAppearance.BorderSize == 0 && signalsButton.Parent == signalsBar &&
             signalsButton.Top == 0 &&
-            Math.Abs(signalsButton.Left - (signalsBar.ClientSize.Width - signalsButton.Width) / 2) <= 1 &&
+            Math.Abs(signalsButton.Left - (reportChart.LabelColumnWidth - signalsButton.Width) / 2) <= 1 &&
             signalsBar.Top == reportChart.Bottom,
-            $"a borderless down arrow sits centred directly below the existing metrics " +
+            $"a borderless down arrow sits centred below the metric labels, not the graphs " +
             $"(button {signalsButton.Bounds}, bar {signalsBar.Bounds}, chart {reportChart.Bounds}, " +
             $"text {signalsButton.Text}, name {signalsButton.AccessibleName}, border {signalsButton.FlatAppearance.BorderSize})");
         signalsButton.PerformClick();
