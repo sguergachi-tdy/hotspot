@@ -410,7 +410,7 @@ internal static class TrayTests
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
         var statusLine = (Label)Get(flyout, "_status")!;
         Check(!statusLine.Visible && diagnosisView.Bottom <= recentHeading.Top &&
-            recentHeading.Bottom <= recentList.Top && recentList.Bottom == statusLine.Top &&
+            recentHeading.Bottom == recentList.Top && recentList.Bottom == statusLine.Top &&
             statusLine.Bottom == memoryGraph.Top && memoryGraph.Bottom == resourceGraph.Top &&
             resourceGraph.Bottom == actionStrip.Top &&
             recentList.Bottom <= actionStrip.Top &&
@@ -423,11 +423,11 @@ internal static class TrayTests
             int eyebrowGap = InkSpan(frame, flyout, LabelOf("_who")).Top - InkSpan(frame, flyout, LabelOf("_what")).Bottom;
             Rectangle rowName = recentList.RectangleToScreen(new Rectangle(0, 0, recentList.Width / 2, (int)Get(recentList, "_nameLine")!));
             int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
-            Check(Math.Abs(eyebrowGap - headingGap) <= DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi),
-                $"Last incident sits as close to its row as the diagnosis eyebrow to its title (ink gaps {headingGap} and {eyebrowGap} px)");
+            Check(headingGap <= DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) + 1 && recentList.Top == recentHeading.Bottom,
+                $"Last incident sits directly above its row without an empty line (ink gap {headingGap}, prior diagnosis gap {eyebrowGap} px)");
         }
         Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
-            recentHeading.Bottom <= recentList.Top,
+            recentHeading.Bottom == recentList.Top,
             "the recent incident's exact time follows the Last incident label, directly above its row");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;

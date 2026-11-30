@@ -17,9 +17,9 @@ internal sealed class FlyoutForm : DarkWindow
         { TabIndex = 5, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
         { TabIndex = 6, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new(showTime: false) { TabIndex = 3, Visible = false };
+    private readonly IncidentList _recent = new(showTime: false, textAtTop: true) { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
-    private readonly Label _recentHeading = new DarkLabel
+    private readonly Label _recentHeading = new DarkLabel(bottom: true)
     {
         TabIndex = 2,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
