@@ -19,7 +19,7 @@ if ($CopyToDesktop) {
 
 # Never publish over the running app or include stale files from an earlier package.
 $staging = Join-Path $PSScriptRoot 'obj\installer-build'
-$publish = Join-Path $PSScriptRoot 'obj\installer-publish'
+$payload = Join-Path $PSScriptRoot 'obj\installer-publish'
 $releases = Join-Path $PSScriptRoot 'Releases'
 $repoUrl = 'https://github.com/sguergachi-tdy/hotspot'
 if ($Publish) {
@@ -46,21 +46,21 @@ try {
         if ($LASTEXITCODE -ne 0) { Write-Warning 'No earlier GitHub release downloaded; publishing a full package only.' }
     }
 
-    if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+    if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
     & dotnet publish tray\HotspotTray.csproj -c Release -p:Platform=x64 -p:Version=$Version `
-        -r win-x64 --self-contained true -o $publish --nologo -v quiet
+        -r win-x64 --self-contained true -o $payload --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'Self-contained tray publish failed.' }
-    Copy-Item -LiteralPath (Join-Path $staging 'hotspotd.exe') -Destination $publish
+    Copy-Item -LiteralPath (Join-Path $staging 'hotspotd.exe') -Destination $payload
 
     & dotnet tool run vpk -- pack --skip-updates --yes --packId Hotspot.Desktop --packTitle Hotspot --packAuthors Hotspot `
-        --packVersion $Version --packDir $publish --mainExe HotspotTray.exe --runtime win-x64 `
+        --packVersion $Version --packDir $payload --mainExe HotspotTray.exe --runtime win-x64 `
         --icon (Join-Path $PSScriptRoot 'assets\hotspot.ico') --outputDir $releases
     if ($LASTEXITCODE -ne 0) { throw 'Velopack installer packaging failed.' }
 
     $installer = Join-Path $releases 'Hotspot.Desktop-win-Setup.exe'
     if (-not (Test-Path -LiteralPath $installer)) { throw "Installer not found: $installer" }
     & (Join-Path $PSScriptRoot 'tests\installer-smoke.ps1') `
-        -Package (Join-Path $releases "Hotspot.Desktop-$Version-full.nupkg") -Payload $publish
+        -Package (Join-Path $releases "Hotspot.Desktop-$Version-full.nupkg") -Payload $payload
     if ($Publish) {
         & dotnet tool run vpk -- upload github --repoUrl $repoUrl --token $token --outputDir $releases --publish `
             --tag "v$Version" --releaseName "Hotspot $Version" --targetCommitish $commit
