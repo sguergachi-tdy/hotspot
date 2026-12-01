@@ -25,6 +25,7 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { TrayLog.Write($"unobserved task exception: {e.Exception}"); e.SetObserved(); };
 
         ApplicationConfiguration.Initialize();
+        using var updater = new AppUpdater();
         using var context = new TrayContext();
         Application.Run(context);
         TrayLog.Write("tray exited");
