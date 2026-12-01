@@ -511,7 +511,8 @@ internal static class TrayTests
         ChangeDpi(flyout, movedDpi);
         Application.DoEvents();
         int movedGap = DarkUi.Scale(DarkUi.Grid, movedDpi);
-        Check(flyout.DeviceDpi == movedDpi && flyout.Width == Math.Min(DarkUi.Scale(480, movedDpi), trayArea.Width) &&
+        Check(flyout.DeviceDpi == movedDpi &&
+            flyout.Width == Math.Min(Math.Max(DarkUi.Scale(480, movedDpi), flyout.MinimumSize.Width), trayArea.Width) &&
             flyout.Right == trayArea.Right - movedGap && trayArea.Contains(flyout.Bounds),
             "a DPI change from a monitor disconnect rebuilds the popup's width at the new DPI and re-docks it above the tray");
         CheckNoClippedText(flyout, "Live after DPI change");
@@ -644,6 +645,7 @@ internal static class TrayTests
         bool bestPerformanceSaved = new WindowsPowerModeController().IsBestPerformanceConfigured();
         flyout.UpdateContent(true, powerSavingLive, [incident], []);
         var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
+        var taskManager = (Button)Get(flyout, "_taskManager")!;
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         var livePage = (Panel)Get(flyout, "_live")!;
         Check(powerAction.Visible == !bestPerformanceSaved &&
@@ -653,6 +655,11 @@ internal static class TrayTests
             actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom && capture.Left == 0 &&
             capture.TabIndex < powerAction.TabIndex && actionStrip.ClientRectangle.Contains(capture.Bounds),
             "Capture stays first in the fixed strip, and an unneeded power action is hidden");
+        Check(taskManager.Visible && taskManager.Top == capture.Top && taskManager.Height == capture.Height &&
+            taskManager.Right == actionStrip.ClientSize.Width && powerAction.Right + actionGap <= taskManager.Left &&
+            powerAction.TabIndex < taskManager.TabIndex &&
+            taskManager.Width >= TextRenderer.MeasureText("Task Manager", taskManager.Font).Width + taskManager.Padding.Horizontal,
+            $"Task Manager fits at the right of the bottom row at minimum width (power ends at {powerAction.Right}, Task Manager starts at {taskManager.Left})");
         using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
         {
             actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
@@ -662,9 +669,10 @@ internal static class TrayTests
         }
         SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
         Rectangle captureSpot = capture.Bounds;
+        Rectangle taskManagerSpot = taskManager.Bounds;
         flyout.UpdateContent(true, first, [incident], []);
-        Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot,
-            "Capture now stays put when the power action no longer applies");
+        Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot && taskManager.Bounds == taskManagerSpot,
+            "Capture now and Task Manager stay put when the power action no longer applies");
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
         Check(powerAction.Visible == !bestPerformanceSaved && (!powerAction.Visible || powerAction.Top == capture.Top) &&
             capture.Bounds == captureSpot,
@@ -673,6 +681,11 @@ internal static class TrayTests
         Check(!powerAction.Visible, "the power action hides once Windows reports Best performance");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
+        int taskManagerRequests = 0;
+        flyout.TaskManagerRequested += () => taskManagerRequests++;
+        taskManager.PerformClick();
+        Check(taskManager.Visible && taskManager.Enabled && taskManagerRequests == 1,
+            "Task Manager remains available and requests a launch when the collector is offline");
         using (var disabled = new Bitmap(capture.Width, capture.Height))
         {
             capture.DrawToBitmap(disabled, capture.ClientRectangle);

@@ -43,6 +43,7 @@ internal sealed class FlyoutForm : DarkWindow
     private bool _reviewPinned;
     private readonly TableLayoutPanel _navigation;
     private readonly Button _capture;
+    private readonly Button _taskManager;
     private readonly Button _pin;
     private readonly List<ServiceMessage> _samples = [];
     private readonly List<BottleneckRun> _bottlenecks = [];
@@ -59,6 +60,8 @@ internal sealed class FlyoutForm : DarkWindow
     public event Action<ServiceMessage>? IncidentClicked;
     /// <summary>Raised by Capture; the tray owns the request lifecycle.</summary>
     public event Action? CaptureRequested;
+    /// <summary>Raised when the user asks to open Windows Task Manager.</summary>
+    public event Action? TaskManagerRequested;
     /// <summary>Raised by history's saved-files action.</summary>
     public event Action? CapturesFolderRequested;
     /// <summary>Raised once history's Clear has been confirmed; the tray asks the collector to delete incidents.</summary>
@@ -80,8 +83,12 @@ internal sealed class FlyoutForm : DarkWindow
         _capture.Enabled = false;
         _diagnosis.SetCaptureAction(_capture);
         Button powerModeButton = _diagnosis.PowerModeButton;
+        _taskManager = DarkUi.Action("Task &Manager", () => TaskManagerRequested?.Invoke());
+        _taskManager.Margin = Padding.Empty;
+        _taskManager.TabIndex = 2;
         _actions.Controls.Add(_capture);
         _actions.Controls.Add(powerModeButton);
+        _actions.Controls.Add(_taskManager);
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -166,15 +173,23 @@ internal sealed class FlyoutForm : DarkWindow
     {
         _screen = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == _screen?.DeviceName) ?? Screen.PrimaryScreen;
         Rectangle area = (_screen ?? Screen.FromControl(this)).WorkingArea;
-        int width = Math.Min(Px(LogicalWidth), area.Width);
-        MinimumSize = new Size(Math.Min(Px(LogicalMinimumWidth), width), MinimumSize.Height);
         MaximumSize = new Size(area.Width, MaximumSize.Height);
+        MinimumSize = new Size(MinimumPopupWidth(area), MinimumSize.Height);
+        int width = Math.Min(Math.Max(Px(LogicalWidth), MinimumSize.Width), area.Width);
         if (Width != width) Width = width;
         FitToContent();
         if (!Visible || _userMoving || _screen is null) return;
         Rectangle docked = DockedBounds(_screen);
         if (Bounds != docked) Bounds = docked;
         PaintNow();
+    }
+
+    /// <summary>Keeps all three bottom actions on one line at the current display scale.</summary>
+    private int MinimumPopupWidth(Rectangle area)
+    {
+        int actionsWidth = _capture.GetPreferredSize(Size.Empty).Width + _diagnosis.PowerModeActionWidth +
+            _taskManager.GetPreferredSize(Size.Empty).Width + 2 * Px(DarkUi.ItemGap);
+        return Math.Min(area.Width, Math.Max(Px(LogicalMinimumWidth), Padding.Horizontal + actionsWidth));
     }
 
     /// <summary>Tracks the user's drag, so a DPI change while crossing monitors resizes the popup without snapping it back to the tray.</summary>
@@ -286,6 +301,7 @@ internal sealed class FlyoutForm : DarkWindow
         _capture.SetBounds(0, _actions.Padding.Top, _capture.Width, actionHeight);
         _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), _capture.Top,
             _diagnosis.PowerModeActionWidth, actionHeight);
+        _taskManager.SetBounds(_actions.ClientSize.Width - _taskManager.Width, _capture.Top, _taskManager.Width, actionHeight);
 
         void Place(Control row, int y)
         {
@@ -472,7 +488,7 @@ internal sealed class FlyoutForm : DarkWindow
     {
         if (_screen is null) return;
         Rectangle area = _screen.WorkingArea;
-        MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+        MinimumSize = new Size(MinimumPopupWidth(area), Math.Min(MinimumSize.Height, area.Height));
         FitToContent();
         Rectangle docked = DockedBounds(_screen);
         if (Bounds != docked) Bounds = docked;

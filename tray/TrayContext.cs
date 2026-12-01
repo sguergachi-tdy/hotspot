@@ -77,6 +77,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _flyout.IncidentClicked += ShowTimeline;
         _flyout.CaptureRequested += CaptureNow;
+        _flyout.TaskManagerRequested += OpenTaskManager;
         _flyout.CapturesFolderRequested += OpenCapturesFolder;
         _flyout.ClearRequested += ClearIncidents;
         _hotkey = new HotkeyWindow(CaptureNow);
@@ -320,6 +321,21 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (_connection.Send($"mode {mode}")) return;
         _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Could not change the recording mode. Wait for the collector to reconnect and try again.", ToolTipIcon.Warning);
+    }
+
+    /// <summary>Opens Windows Task Manager without depending on the collector connection.</summary>
+    private void OpenTaskManager()
+    {
+        try
+        {
+            string taskManager = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
+            using Process? process = Process.Start(new ProcessStartInfo(taskManager) { UseShellExecute = true });
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            TrayLog.Write($"open Task Manager failed: {e.Message}");
+            _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Couldn't open Windows Task Manager.", ToolTipIcon.Warning);
+        }
     }
 
     /// <summary>Opens the folder of the last capture, else the service's or console-mode captures folder.</summary>
