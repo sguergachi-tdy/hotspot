@@ -26,7 +26,7 @@ internal static class Program
 
         ApplicationConfiguration.Initialize();
         using var updater = new AppUpdater();
-        using var context = new TrayContext();
+        using var context = new TrayContext(updater);
         Application.Run(context);
         TrayLog.Write("tray exited");
         return ExitUserClosed;

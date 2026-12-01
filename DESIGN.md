@@ -2,6 +2,10 @@
 
 Prioritize signal over noise. Show what is wrong, the evidence, and a useful action. Omit routine background status and redundant explanations.
 
+## Tray menu
+
+- **Check for updates** checks GitHub Releases on demand and reports whether Hotspot is up to date, an update is ready, or the check failed. It shares any check already in progress. Manual and background checks leave monitoring running. Downloaded updates install on the next start. Checking for updates requires a copy managed by the updater.
+
 ## Bottleneck evidence
 
 - Rank findings that can delay the measured late thread ahead of unexplained stalls, unconfirmed resource load, and the wake-delay symptom. Within each group, rank severity first, then the reading relative to its warning threshold.

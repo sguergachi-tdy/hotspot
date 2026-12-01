@@ -3,6 +3,8 @@ extern alias TrayApp;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Velopack;
+using Velopack.Locators;
 
 namespace Hotspot.Tray;
 
@@ -32,6 +34,7 @@ internal static class TrayTests
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
             RunInstallerChecks();
+            RunUpdateChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
             RunPowerModeActionChecks(args.FirstOrDefault());
             RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
@@ -46,6 +49,52 @@ internal static class TrayTests
             if (Directory.Exists(logRoot)) Directory.Delete(logRoot, recursive: true);
         }
         return 0;
+    }
+
+    /// <summary>Checks that concurrent requests share a download and manual requests receive the outcome.</summary>
+    private static void RunUpdateChecks()
+    {
+        var manager = new TestUpdateManager(new TestVelopackLocator("Hotspot.Desktop", "1.1.0", Path.GetTempPath()));
+        using var updater = new AppUpdater(manager);
+
+        manager.Response = Task.FromException<UpdateInfo?>(new HttpRequestException("GitHub unavailable"));
+        Check(updater.CheckAsync().GetAwaiter().GetResult().Failed, "a failed request does not report up to date");
+        manager.Response = Task.FromResult<UpdateInfo?>(null);
+        var current = updater.CheckAsync().GetAwaiter().GetResult();
+        Check(!current.Failed && current.Message.Contains("1.1.0") && current.Message.Contains("up to date"),
+            "a successful retry reports the current version when no update is available");
+
+        var response = new TaskCompletionSource<UpdateInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.Response = response.Task;
+        var first = updater.CheckAsync();
+        var second = updater.CheckAsync();
+        Check(ReferenceEquals(first, second), "another update request joins the in-progress check");
+        var release = new VelopackAsset { Version = SemanticVersion.Parse("1.1.1") };
+        response.SetResult(new UpdateInfo(release, false));
+        var downloaded = second.GetAwaiter().GetResult();
+        Check(!downloaded.Failed && downloaded.Message.Contains("1.1.1") && downloaded.Message.Contains("next time"),
+            "a downloaded update names the version and tells the user when it installs");
+        manager.Response = Task.FromResult<UpdateInfo?>(new UpdateInfo(
+            release with { Version = SemanticVersion.Parse("1.1.1") }, false));
+        Check(updater.CheckAsync().GetAwaiter().GetResult() == downloaded && manager.DownloadCount == 1,
+            "an already downloaded update is reported without another download");
+    }
+
+    private sealed class TestUpdateManager(TestVelopackLocator locator) : UpdateManager(locator: locator)
+    {
+        private VelopackAsset? _pending;
+        public override VelopackAsset? UpdatePendingRestart => _pending;
+        public Task<UpdateInfo?> Response { get; set; } = Task.FromResult<UpdateInfo?>(null);
+        public int DownloadCount { get; private set; }
+
+        public override Task<UpdateInfo?> CheckForUpdatesAsync() => Response;
+
+        public override Task DownloadUpdatesAsync(UpdateInfo updates, Action<int>? progress = null, CancellationToken cancelToken = default)
+        {
+            DownloadCount++;
+            _pending = updates.TargetFullRelease;
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Verifies the compact dark UI, honest evidence, accessible history, and synchronized chart inspection.</summary>

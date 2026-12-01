@@ -1,7 +1,12 @@
+using System.Text.Json;
 using Velopack;
+using Velopack.Exceptions;
 using Velopack.Sources;
 
 namespace Hotspot.Tray;
+
+/// <summary>What the tray should tell the user after a manual update check.</summary>
+internal readonly record struct UpdateCheckResult(string Message, bool Failed = false);
 
 /// <summary>
 /// Checks the GitHub releases of the public Hotspot repository shortly after start and then periodically, and
@@ -14,41 +19,57 @@ internal sealed class AppUpdater : IDisposable
     private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
 
-    private readonly UpdateManager _manager = new(new GithubSource(RepositoryUrl, null, false));
+    private readonly UpdateManager _manager;
+    private readonly object _gate = new();
     private readonly System.Threading.Timer? _timer;
-    private int _checking;
+    private Task<UpdateCheckResult>? _check;
+
+    /// <summary>Only copies managed by Velopack can download and apply updates.</summary>
+    public bool CanCheck => _manager.IsInstalled;
 
     /// <summary>Schedules update checks when this copy was installed by the Hotspot installer.</summary>
-    public AppUpdater()
+    public AppUpdater(UpdateManager? manager = null)
     {
-        if (!_manager.IsInstalled) return;
+        _manager = manager ?? new UpdateManager(new GithubSource(RepositoryUrl, null, false));
+        if (!CanCheck) return;
         _timer = new System.Threading.Timer(_ => _ = CheckAsync(), null, FirstCheckDelay, CheckInterval);
     }
 
-    /// <summary>Downloads the newest release if one exists; a network or GitHub failure is logged and retried at the next interval.</summary>
-    private async Task CheckAsync()
+    /// <summary>Checks and downloads once, sharing any check already started by the timer or the menu.</summary>
+    public Task<UpdateCheckResult> CheckAsync()
     {
-        if (Interlocked.Exchange(ref _checking, 1) == 1) return;
+        lock (_gate)
+        {
+            if (_check is { IsCompleted: false }) return _check;
+            return _check = Task.Run(CheckCoreAsync);
+        }
+    }
+
+    /// <summary>Checks GitHub and stages a newer version without interrupting monitoring.</summary>
+    private async Task<UpdateCheckResult> CheckCoreAsync()
+    {
         try
         {
             UpdateInfo? update = await _manager.CheckForUpdatesAsync().ConfigureAwait(false);
             if (update is null)
             {
                 TrayLog.Write($"update check: {_manager.CurrentVersion} is the latest release");
-                return;
+                return new($"Hotspot {_manager.CurrentVersion} is up to date.");
             }
-            string version = update.TargetFullRelease.Version.ToString();
-            if (_manager.UpdatePendingRestart?.Version.ToString() == version) return;
-            await _manager.DownloadUpdatesAsync(update).ConfigureAwait(false);
-            TrayLog.Write($"update {version} downloaded; installs when Hotspot next starts");
+            var version = update.TargetFullRelease.Version;
+            if (_manager.UpdatePendingRestart?.Version != version)
+            {
+                await _manager.DownloadUpdatesAsync(update).ConfigureAwait(false);
+                TrayLog.Write($"update {version} downloaded; installs when Hotspot next starts");
+            }
+            return new($"Hotspot {version} is ready. It will install the next time Hotspot starts.");
         }
-        catch (Exception e)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException
+            or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or FormatException
+            or AcquireLockFailedException or ChecksumFailedException or NotInstalledException)
         {
-            TrayLog.Write($"update check failed: {e.Message}");
-        }
-        finally
-        {
-            Volatile.Write(ref _checking, 0);
+            TrayLog.Write($"update check failed: {e}");
+            return new("Couldn't check for or download updates. Try again later.", Failed: true);
         }
     }
 
