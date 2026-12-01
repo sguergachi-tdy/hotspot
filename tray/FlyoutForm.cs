@@ -24,6 +24,7 @@ internal sealed class FlyoutForm : DarkWindow
         TabIndex = 2,
         Text = RecentText, ForeColor = DarkUi.Muted, Visible = false
     };
+    private readonly ToolTip _recentAgeTip = new() { UseAnimation = false, UseFading = false };
     private const string RecentText = "Last incident";
     /// <summary>Kills the last incident's suspect from its heading line while that exact instance is still running.</summary>
     private readonly KillCommand _recentKill = new();
@@ -363,14 +364,19 @@ internal sealed class FlyoutForm : DarkWindow
         if (_status.Padding != padding) _status.Padding = padding;
     }
 
-    /// <summary>Places the saved incident time and relative age beside its section label.</summary>
+    /// <summary>Keeps the saved time visible and exposes the relative age on hover.</summary>
     private void RenderRecentHeading()
     {
-        string text = _recent.Items.Count > 0
-            ? $"{RecentText} / {IncidentPresentation.When(((ServiceMessage)_recent.Items[0]).Start)} / " +
-              IncidentPresentation.Age(((ServiceMessage)_recent.Items[0]).Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
-            : RecentText;
+        var incident = _recent.Items.Count > 0 ? (ServiceMessage)_recent.Items[0] : null;
+        string text = incident is null ? RecentText : $"{RecentText} / {IncidentPresentation.When(incident.Start)}";
         RenderCommandLine(_recentHeading, _recentKill, text, DarkUi.Muted);
+        string age = incident is not null && _recentKill.Line is null
+            ? IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : "";
+        if ((_recentAgeTip.GetToolTip(_recentHeading) ?? "") != age)
+        {
+            _recentAgeTip.SetToolTip(_recentHeading, age);
+            _recentHeading.AccessibleDescription = age;
+        }
     }
 
     /// <summary>Shares the line between its text or command result and the right-aligned action.</summary>
@@ -529,6 +535,6 @@ internal sealed class FlyoutForm : DarkWindow
     {
         if (disposing) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.Dispose(disposing);
-        if (disposing) { _meta.Dispose(); _recentKill.Dispose(); _hungKill.Dispose(); }
+        if (disposing) { _meta.Dispose(); _recentAgeTip.Dispose(); _recentKill.Dispose(); _hungKill.Dispose(); }
     }
 }

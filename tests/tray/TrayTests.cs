@@ -483,6 +483,7 @@ internal static class TrayTests
         using var flyout = new FlyoutForm();
         for (int i = 0; i < 60; i++)
             flyout.RecordSample(new ServiceMessage { Time = start - 60000 + i * 1000, Cpu = i < 35 ? 9 + i % 12 : 85 + i % 10, NormalLateMs = i < 35 ? 2 : 65 + i % 7 * 12 });
+        long beforeRecentRender = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         flyout.UpdateContent(true, first, [incident], []);
         Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 60, "live trends collect while hidden and stay bounded to the last minute");
         flyout.RecordSample(first);
@@ -496,6 +497,7 @@ internal static class TrayTests
         var resourceGraph = (Sparkline)Get(flyout, "_resource")!;
         var actionStrip = (Panel)Get(flyout, "_actions")!;
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
+        var recentAgeTip = (ToolTip)Get(flyout, "_recentAgeTip")!;
         var statusLine = (Label)Get(flyout, "_status")!;
         Check(!statusLine.Visible && diagnosisView.Bottom <= recentHeading.Top &&
             recentHeading.Bottom == recentList.Top && recentList.Bottom == statusLine.Top &&
@@ -515,12 +517,15 @@ internal static class TrayTests
             int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
             int detailGap = InkSpan(frame, flyout, rowDetail).Top - InkSpan(frame, flyout, rowName).Bottom;
             Check(Math.Abs(headingGap - detailGap) <= DarkUi.Scale(2, flyout.DeviceDpi) && recentList.Top == recentHeading.Bottom,
-                $"Last incident keeps balanced line gaps despite the age label's descender ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
+                $"Last incident keeps balanced line gaps ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
         }
-        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)} / " +
-            $"{IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}" &&
-            recentHeading.Bottom == recentList.Top,
-            "the recent incident's exact time and relative age follow the Last incident label");
+        long ageCheckedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string? hoverAge = recentAgeTip.GetToolTip(recentHeading);
+        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
+            (hoverAge == IncidentPresentation.Age(incident.Start, ageCheckedAt) ||
+             hoverAge == IncidentPresentation.Age(incident.Start, beforeRecentRender)) &&
+            recentHeading.AccessibleDescription == hoverAge,
+            "Last incident shows the exact time with its relative age in the tooltip and accessible description");
         var paintedRecentAges = (Dictionary<int, string>)Get(recentList, "_paintedAges")!;
         Check(paintedRecentAges.TryGetValue(0, out string? recentAge) && recentAge.Length == 0,
             "the recent incident's relative age is no longer repeated on the row's far right");
@@ -798,6 +803,9 @@ internal static class TrayTests
         {
             apply();
             CheckNoClippedText(flyout, $"Live {name}");
+            if (name == "no incidents")
+                Check(!recentHeading.Visible && string.IsNullOrEmpty(recentAgeTip.GetToolTip(recentHeading)),
+                    "no previous hover age remains when there are no incidents");
             if (name == "finding then quiet") SaveScreenshot(flyout, screenshots, "live-quiet.png");
             if (name == "long values") SaveScreenshot(flyout, screenshots, "live-long.png");
         }
@@ -2214,8 +2222,9 @@ internal static class TrayTests
             var command = (KillCommand)Get(flyout, "_recentKill")!;
             TerminalButton kill = command.Button;
             var heading = (Label)Get(flyout, "_recentHeading")!;
-            Check(!kill.Visible && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)} / " +
-                IncidentPresentation.Age(now - 8000, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+            string timestamp = $"Last incident / {IncidentPresentation.When(now - 8000)}";
+            var ageTip = (ToolTip)Get(flyout, "_recentAgeTip")!;
+            Check(!kill.Visible && heading.Text == timestamp,
                 "a last incident whose PID now belongs to another instance offers no kill");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
             Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
@@ -2225,16 +2234,16 @@ internal static class TrayTests
             var recent = (Control)Get(flyout, "_recent")!;
             int killRight = kill.PointToScreen(new Point(kill.Width, 0)).X;
             int rowRight = recent.PointToScreen(new Point(recent.ClientSize.Width, 0)).X;
-            Check(killRight == rowRight, "the recent-incident kill stays aligned with the row's right edge after the age moves into the heading");
+            Check(killRight == rowRight, "the recent-incident kill stays aligned with the row's right edge");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
-            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
+            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text &&
+                string.IsNullOrEmpty(ageTip.GetToolTip(heading)) && !victim.HasExited,
                 "the first activation prints the exact command in place of the heading");
             SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
             flyout.Hide();
-            Check(!kill.Armed && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)} / " +
-                IncidentPresentation.Age(now - 8000, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
-                "hiding the popup cancels an armed kill and restores the saved time");
+            Check(!kill.Armed && heading.Text == timestamp && ageTip.GetToolTip(heading) is { Length: > 0 },
+                "hiding the popup cancels an armed kill and restores the saved time and its tooltip");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             kill.PerformClick();
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
