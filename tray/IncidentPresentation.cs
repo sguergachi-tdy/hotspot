@@ -9,10 +9,23 @@ internal static class IncidentPresentation
         message.Findings.FirstOrDefault(f => f.Category is not ("latency" or "stall")) ?? message.Findings.FirstOrDefault();
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
-    public static string Who(ServiceMessage message) => Cause(message) is { } finding
-        ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
-            ? finding.BlamesProcess ? "Process not identified" : "Cause not identified" : finding.Culprit
-        : message.Stall ? "Unknown cause" : "No bottleneck detected";
+    public static string Who(ServiceMessage message)
+    {
+        FindingRow? finding = Cause(message);
+        if (finding is null) return message.Stall ? "Unknown cause" : "No bottleneck detected";
+        string culprit = finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
+            ? finding.BlamesProcess ? "Process not identified" : "Cause not identified" : finding.Culprit;
+        return finding.Category == "disk" && finding.BlamesProcess && double.IsFinite(finding.ProcessIoSharePercent) &&
+            finding.ProcessIoSharePercent is >= 0 and <= 100
+            ? $"{culprit} ({finding.ProcessIoSharePercent:0}%)" : culprit;
+    }
+
+    /// <summary>Explains that the storage percentage is an activity clue, not proof of disk-delay causation.</summary>
+    public static string WhoTooltip(ServiceMessage message) =>
+        Cause(message) is { Category: "disk", ProcessIoSharePercent: >= 0 and <= 100 } finding &&
+        double.IsFinite(finding.ProcessIoSharePercent)
+            ? "Read/write rates are process I/O counters, not disk-only. The % is its share of measured process I/O; activity is not proof it caused the delay."
+            : Who(message);
 
     /// <summary>Names the mechanism, not the top process's activity.</summary>
     public static string What(ServiceMessage message) => Cause(message)?.Category switch
@@ -194,7 +207,7 @@ internal sealed class DiagnosisView : UserControl
         _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
         _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
-        _tip.SetToolTip(_who, _who.Text);
+        _tip.SetToolTip(_who, message is null ? _who.Text : IncidentPresentation.WhoTooltip(message));
         _tip.SetToolTip(_evidence, _evidence.Text);
         AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
         Arrange();
