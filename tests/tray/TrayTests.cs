@@ -1442,9 +1442,10 @@ internal static class TrayTests
         var thirty = Enumerable.Range(1, 30).Select(i =>
             Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe")).ToArray();
         host.UpdateContent(true, null, thirty, []);
-        Check(advice.Text.Contains("CPU") && advice.Font.Size > view.Font.Size && evidence.Text.Contains("incidents") &&
+        Check(advice.Text.Contains("CPU") && advice.Font.Bold && advice.Font.Size > evidence.Font.Size &&
+            evidence.ForeColor == DarkUi.Muted && evidence.Text.Contains("incidents") &&
             evidence.Top >= advice.Bottom && evidence.Bottom < causes.Top,
-            "a recommendation is larger than its incident evidence, which remains visible below it");
+            "a recommendation has a larger, bold title with muted incident evidence below it");
         CheckNoClippedText(host, "Main Bottleneck recommendation");
         SaveScreenshot(host, screenshots, "main-bottleneck-advice.png");
         foreach (int dpi in new[] { 96, 120 })

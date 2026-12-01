@@ -150,12 +150,13 @@ internal sealed class CauseList : RowList<TopCause>
 /// <summary>Ranks every saved incident's culprit; choosing one shows its incidents in History.</summary>
 internal sealed class TopCausesView : UserControl
 {
+    private const float SuggestionTitlePt = 14;
     private readonly CauseList _list = new();
     private readonly Label _status = new DarkLabel { Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Label _mainHeading = new DarkLabel { Text = "Main Bottleneck", ForeColor = DarkUi.Accent };
     private readonly Label _mainAdvice = new DarkLabel { ForeColor = DarkUi.Text };
     private readonly Label _mainEvidence = new DarkLabel { ForeColor = DarkUi.Muted };
-    private readonly Font _suggestionFont = DarkUi.Mono(DarkUi.BodyPt + 2);
+    private readonly Font _suggestionFont = DarkUi.Mono(SuggestionTitlePt, FontStyle.Bold);
     private readonly HashSet<(long Start, long End, bool Marked)> _known = [];
     private readonly List<CauseSample> _samples = [];
     private List<ServiceMessage> _live = [];
