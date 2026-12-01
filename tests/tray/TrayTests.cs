@@ -578,7 +578,8 @@ internal static class TrayTests
             "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
         Check(Descendants(flyout).OfType<Sparkline>().Count() == 2 && memoryGraph.AccessibleName == SignalMetric.Memory.Label &&
             resourceGraph.AccessibleName == SignalMetric.Cpu.Label, "Live always graphs RAM and CPU");
-        Check(((Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!).Height == DarkUi.Scale(24, flyout.DeviceDpi),
+        Label liveEvidence = (Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!;
+        Check(liveEvidence.Height == DarkUi.LineHeight(liveEvidence.Font, flyout.DeviceDpi),
             "one-line evidence keeps the next step directly beneath it without an empty line");
         Check(diagnosisView.Controls.OfType<Label>().All(l => l.Visible == (l.Text.Length > 0)) &&
             diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Max(l => l.Bottom) <= diagnosisView.Height - diagnosisView.Padding.Bottom,
