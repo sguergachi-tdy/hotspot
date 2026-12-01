@@ -2099,11 +2099,11 @@ internal static class TrayTests
             var topMemory = (Label)Get(view, "_topProcess")!;
             var command = (KillCommand)Get(view, "_topMemoryKill")!;
             TerminalButton kill = command.Button;
-            string topMemoryReading = $"Top memory user: {12.5:0.#}% of RAM / ping.exe";
+            string topMemoryReading = $"Top memory user: ping.exe ({12.5:0.#}%)";
             Check(who.Text == "System memory" && next.Text == "Close apps you don't need." &&
                 topMemory.Text == topMemoryReading &&
                 kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}",
-                "memory pressure names the largest app and shows the share of RAM it uses now, not its allocated share");
+                "memory pressure names the largest app and shows its current RAM share in parentheses");
             SaveScreenshot(flyout, screenshots, "top-memory-kill.png");
             int captionWidth = TextRenderer.MeasureText("Top memory user:", topMemory.Font, Size.Empty,
                 TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;

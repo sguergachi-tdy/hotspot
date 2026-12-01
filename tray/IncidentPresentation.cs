@@ -45,14 +45,15 @@ internal static class IncidentPresentation
         {
             const double smallestReading = 0.1;
             string reading = value is > 0 and < smallestReading ? $"<{smallestReading:0.#}" : $"{value:0.#}";
-            usage = $"{reading}% of {(memory ? "RAM" : "CPU")}";
+            usage = memory ? $"({reading}%)" : $"{reading}% of CPU";
         }
         if (!memory && process.Pid > 0 && process.Pid == cause?.Pid)
             return (usage.Length > 0 ? prefix + usage : "", -1);
 
         string name = string.IsNullOrWhiteSpace(process.Name) ? $"PID {process.Pid}" : process.Name;
+        if (memory) return ($"{prefix}{name}{(usage.Length > 0 ? $" {usage}" : "")}", prefix.Length);
         if (usage.Length > 0) prefix += $"{usage} / ";
-        return (prefix + name, memory ? prefix.Length : -1);
+        return (prefix + name, -1);
     }
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
