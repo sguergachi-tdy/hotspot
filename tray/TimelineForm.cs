@@ -8,6 +8,7 @@ internal sealed class TimelineForm : DarkWindow
     private readonly ServiceMessage _incident;
     private readonly TimelineChart _chart;
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
+    private readonly Action<string> _copyToClipboard;
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     /// <summary>Visible lines of answer before the box scrolls; enough for the requested cause, evidence and steps.</summary>
     private const int AnswerLines = 9;
@@ -55,10 +56,13 @@ internal sealed class TimelineForm : DarkWindow
     /// <summary>Keeps the useful incident graphs, removes the Windows frame and verbose duplicated evidence.</summary>
     /// <param name="incident">The incident to report.</param>
     /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
-    public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null)
+    /// <param name="copyToClipboard">Writes the finished report to the clipboard; defaults to the Windows clipboard.</param>
+    public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null,
+        Action<string>? copyToClipboard = null)
         : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 648))
     {
         _incident = incident;
+        _copyToClipboard = copyToClipboard ?? (text => Clipboard.SetText(text));
         // Tall enough for every graph lane at its minimum height, the axis and the clue line; each added lane needs 24 more.
         MinimumSize = new Size(680, 656);
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
@@ -322,7 +326,7 @@ internal sealed class TimelineForm : DarkWindow
                 IncidentPresentation.ResourceReadings(current);
         try
         {
-            Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
+            _copyToClipboard($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
                 $"{scope}\r\nSuspected findings, not proof of cause:\r\n{findings}\r\n{signals}\r\nTimeline: {_incident.Timeline}");
             SetStatus("Report copied", DarkUi.Muted);
         }

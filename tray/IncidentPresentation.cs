@@ -13,6 +13,19 @@ internal static class IncidentPresentation
     public static FindingRow? Cause(ServiceMessage message) =>
         message.Findings.FirstOrDefault(f => f.Category != "latency") ?? message.Findings.FirstOrDefault();
 
+    /// <summary>Turns the largest private-memory process into a guarded kill target, not a diagnosed cause.</summary>
+    public static FindingRow? TopMemoryTarget(ServiceMessage message) =>
+        message.TopMemory.FirstOrDefault() is { } process
+            ? new FindingRow
+            {
+                Category = "memory",
+                Culprit = process.Name,
+                Pid = process.Pid,
+                Created = process.Created,
+                Detail = $"Private memory: {process.PrivateBytes / (1024 * 1024):N0} MB."
+            }
+            : null;
+
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
     public static string Who(ServiceMessage message) => Cause(message) is { } finding
         ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
@@ -293,7 +306,7 @@ internal sealed record SignalMetric(string Label, Func<ServiceMessage, double> V
 }
 
 /// <summary>One diagnosis: mechanism, implicated actor, measured evidence, and a short reversible next step.
-/// Live, a suspect attributed to one specific process also gets a terminal-style kill command that must be confirmed.</summary>
+/// Live also shows a guarded kill command for the largest private-memory process when memory pressure is the diagnosis.</summary>
 internal sealed class DiagnosisView : UserControl
 {
     /// <summary>Evidence wraps to at most this many lines; longer text ends in an ellipsis.</summary>
@@ -308,6 +321,8 @@ internal sealed class DiagnosisView : UserControl
     private readonly Label _next = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly Label _clues = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
+    private readonly KillCommand _topMemoryKill = new();
+    private readonly Label _topMemoryUser = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly Button _powerModeButton;
     private Button? _captureButton;
     private readonly IPowerModeController _powerModeController;
@@ -357,6 +372,8 @@ internal sealed class DiagnosisView : UserControl
         _next.Font = _meta;
         _clues.Font = _meta;
         _kill.Button.Font = _meta;
+        _topMemoryKill.Button.Font = _meta;
+        _topMemoryUser.Font = _meta;
         _powerModeButton.AccessibleDescription =
             "Changes Best performance for the current power source only. It may use more battery.";
         _what.ForeColor = DarkUi.Accent;
@@ -364,9 +381,12 @@ internal sealed class DiagnosisView : UserControl
         _next.ForeColor = DarkUi.Muted;
         _clues.ForeColor = DarkUi.Muted;
         _kill.Changed += Render;
-        VisibleChanged += (_, _) => { if (!Visible) _kill.Disarm(); };
+        _topMemoryKill.Changed += Render;
+        VisibleChanged += (_, _) => { if (!Visible) { _kill.Disarm(); _topMemoryKill.Disarm(); } };
         Controls.Add(_powerModeButton);
         Controls.Add(_kill.Button);
+        Controls.Add(_topMemoryKill.Button);
+        Controls.Add(_topMemoryUser);
         Controls.Add(_clues);
         Controls.Add(_next);
         Controls.Add(_evidence);
@@ -411,6 +431,10 @@ internal sealed class DiagnosisView : UserControl
         _reviewing = reviewing;
         // SetTarget re-renders through Changed.
         _kill.SetTarget(live && message is not null ? IncidentPresentation.Cause(message) : null);
+        FindingRow? topMemory = message is not null && IncidentPresentation.Cause(message)?.Category == "memory"
+            ? IncidentPresentation.TopMemoryTarget(message) : null;
+        _topMemoryKill.SetTarget(live && topMemory is { } target &&
+            ProcessKiller.CanTarget(target) && ProcessKiller.IsRunning(target) ? target : null);
     }
 
     /// <summary>Switches the active source, or opens Settings when Windows cannot apply the mode.</summary>
@@ -489,6 +513,14 @@ internal sealed class DiagnosisView : UserControl
             ? "" : IncidentPresentation.NextStep(message);
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
+        bool showTopMemory = _compact && message is not null &&
+            IncidentPresentation.Cause(message)?.Category == "memory";
+        ProcessRow? topMemory = showTopMemory ? message!.TopMemory.FirstOrDefault() : null;
+        _topMemoryUser.Text = !showTopMemory ? "" : _topMemoryKill.Line ??
+            $"Top memory user: {(topMemory is null ? "Not identified" :
+                string.IsNullOrWhiteSpace(topMemory.Name) ? $"PID {topMemory.Pid}" : topMemory.Name)}";
+        _topMemoryUser.AccessibleDescription = _topMemoryUser.Text;
+        _topMemoryUser.ForeColor = _topMemoryKill.Line is not null ? _topMemoryKill.LineColor : DarkUi.Muted;
         _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
             (_powerModeFeedback is null || _openPowerSettings);
         _powerModeButton.Enabled = !_switchingPowerMode;
@@ -502,9 +534,10 @@ internal sealed class DiagnosisView : UserControl
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         _tip.SetToolTip(_next, _next.Text);
+        _tip.SetToolTip(_topMemoryUser, _topMemoryUser.Text);
         _tip.SetToolTip(_clues, _clues.Text);
         AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text,
-                _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
+                _topMemoryUser.Text, _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
             .Where(text => text.Length > 0).Select(text => text.TrimEnd('.')));
         Arrange();
     }
@@ -516,15 +549,16 @@ internal sealed class DiagnosisView : UserControl
     {
         int metaLine = DarkUi.LineHeight(_meta, DeviceDpi);
         int actionGap = DarkUi.Scale(DarkUi.Grid / 2, DeviceDpi);
-        int followUpLine = _next.Text.Length > 0 && _clues.Text.Length > 0 && _kill.Line is null
+        int followUpLine = _next.Text.Length > 0 && _clues.Text.Length > 0 && _kill.Line is null && _topMemoryKill.Line is null
             ? Math.Max(DarkUi.TextHeight(_meta), metaLine - actionGap) : metaLine;
         int wrappedEvidence = MaxEvidenceLines * Math.Max(_evidence.Font.Height, DarkUi.TextHeight(_evidence.Font)) + actionGap;
         int reservedEvidence = _compact ? DarkUi.LineHeight(_evidence.Font, DeviceDpi) + actionGap
             : Math.Max(MaxEvidenceLines * DarkUi.LineHeight(_evidence.Font, DeviceDpi), wrappedEvidence + actionGap);
-        ReservedHeight = Padding.Vertical + 3 * metaLine + DarkUi.LineHeight(_nameFont, DeviceDpi) +
+        ReservedHeight = Padding.Vertical + (_compact ? 4 * metaLine - actionGap : 3 * metaLine) +
+            DarkUi.LineHeight(_nameFont, DeviceDpi) +
             reservedEvidence;
         int width = ClientSize.Width, y = Padding.Top;
-        foreach (Label label in (Label[])[_what, _who, _evidence, _next, _clues])
+        foreach (Label label in (Label[])[_what, _who, _evidence, _next, _topMemoryUser, _clues])
         {
             bool shown = label.Text.Length > 0;
             label.Visible = shown;
@@ -540,18 +574,19 @@ internal sealed class DiagnosisView : UserControl
                 continue;
             }
             if (!shown) continue;
-            if (label == _next && _evidence.Text.Length > 0) y += actionGap;
+            if (label == _next && _evidence.Text.Length > 0 && !_compact) y += actionGap;
             bool wraps = !_compact && label == _evidence && (label.Text.Contains('\n') || width > 0 &&
                 TextRenderer.MeasureText(label.Text, label.Font, Size.Empty,
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > width);
             int height = label == _next || label == _clues ? followUpLine
                 : wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);
             int labelWidth = width;
-            if (label == _who && _kill.Button.Visible)
+            KillCommand? lineCommand = label == _who ? _kill : label == _topMemoryUser ? _topMemoryKill : null;
+            if (lineCommand is not null && lineCommand.Button.Visible)
             {
-                _kill.Button.FitTo(height);
-                _kill.Button.Location = new Point(width - _kill.Button.Width, y);
-                labelWidth = Math.Max(0, _kill.Button.Left - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
+                lineCommand.Button.FitTo(height);
+                lineCommand.Button.Location = new Point(width - lineCommand.Button.Width, y);
+                labelWidth = Math.Max(0, lineCommand.Button.Left - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
             }
             label.SetBounds(0, y, labelWidth, height);
             y += height;
@@ -581,6 +616,6 @@ internal sealed class DiagnosisView : UserControl
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _tip.Dispose(); _kill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+        if (disposing) { _tip.Dispose(); _kill.Dispose(); _topMemoryKill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
     }
 }

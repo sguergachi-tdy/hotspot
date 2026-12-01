@@ -9,6 +9,8 @@ internal sealed class ProcessRow
     public double HardFaults { get; init; }
     public double IoBytes { get; init; }
     public long PrivateBytes { get; init; }
+    /// <summary>Process creation time, used with the PID to identify the exact process instance.</summary>
+    public long Created { get; init; }
     /// <summary>Share of the system's busiest GPU engine, the one in the sample's GPU load (GPU list only).</summary>
     public double Gpu { get; init; }
 }

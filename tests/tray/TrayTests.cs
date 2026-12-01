@@ -40,6 +40,7 @@ internal static class TrayTests
             RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
             RunLiveReviewChecks(args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
+            RunTopMemoryChecks(args.FirstOrDefault());
             Check(File.Exists(TrayLog.FilePath), "handler log lines land in the private test log");
             Console.WriteLine($"{_checks} tray checks passed");
         }
@@ -135,6 +136,10 @@ internal static class TrayTests
             double.IsNaN(SignalMetric.CpuLimit.Value(oldSample)) && double.IsNaN(SignalMetric.CpuQueue.Value(oldSample)) &&
             double.IsNaN(SignalMetric.PageTraffic.Value(oldSample)) && oldSample.CpuLimitFlags == -1,
             "older captures keep CPU limits, per-core usage, queues and page traffic unavailable");
+        var topMemorySample = ServiceConnection.Parse(
+            """{"type":"sample","topMemory":[{"pid":99,"name":"memory-user.exe","privateBytes":123,"created":456}]}""");
+        Check(topMemorySample is not null && topMemorySample.TopMemory is [{ Pid: 99, Name: "memory-user.exe", PrivateBytes: 123, Created: 456 }],
+            "the top memory process keeps its creation time when read from the collector");
         var contention = ServiceConnection.Parse("""
             {"type":"sample","maxCoreCpu":99,"cpuPerformanceLimit":70,"cpuLimitFlags":2,
              "processorQueue":24,"logicalProcessors":8,"pagesInput":1000,"pagesOutput":500}
@@ -478,12 +483,16 @@ internal static class TrayTests
                 recentList.Width / 2, (int)Get(recentList, "_metaLine")!));
             int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
             int detailGap = InkSpan(frame, flyout, rowDetail).Top - InkSpan(frame, flyout, rowName).Bottom;
-            Check(Math.Abs(headingGap - detailGap) <= 1 && recentList.Top == recentHeading.Bottom,
-                $"Last incident uses even line gaps ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
+            Check(Math.Abs(headingGap - detailGap) <= DarkUi.Scale(2, flyout.DeviceDpi) && recentList.Top == recentHeading.Bottom,
+                $"Last incident keeps balanced line gaps despite the age label's descender ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
         }
-        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
+        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)} / " +
+            $"{IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}" &&
             recentHeading.Bottom == recentList.Top,
-            "the recent incident's exact time follows the Last incident label, directly above its row");
+            "the recent incident's exact time and relative age follow the Last incident label");
+        var paintedRecentAges = (Dictionary<int, string>)Get(recentList, "_paintedAges")!;
+        Check(paintedRecentAges.TryGetValue(0, out string? recentAge) && recentAge.Length == 0,
+            "the recent incident's relative age is no longer repeated on the row's far right");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;
         int trayGap = DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi);
@@ -769,7 +778,10 @@ internal static class TrayTests
                 WindowsDriveLatencyMs = i < 30 ? 4 : 32,
                 Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
-        using var viewer = new TimelineForm(incident);
+        string copiedReport = "";
+        using var viewer = new TimelineForm(incident, copyToClipboard: text => copiedReport = text);
+        void CheckCopied(string expected, string description) =>
+            CheckCopiedReport(viewer, () => copiedReport, expected, description);
         viewer.Show();
         Application.DoEvents();
         CheckDarkWindow(viewer);
@@ -892,16 +904,16 @@ internal static class TrayTests
         Check(smallPlot.Bottom + 4 * grid <= reportChart.Height, "smallest report retains every graph row and the time axis");
         Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
-        CheckCopiedReport(viewer, "Suspected findings, not proof", "copy report preserves diagnostic qualification");
+        CheckCopied("Suspected findings, not proof", "copy report preserves diagnostic qualification");
         Key(reportChart, Keys.Home);
-        CheckCopiedReport(viewer, "paging not measured", "copied reports identify an unavailable paging rate");
-        CheckCopiedReport(viewer, "CPU limit 70% of nominal", "copied seconds include measured CPU limits");
-        CheckCopiedReport(viewer, "Busiest CPU core (logical) 99%", "copied seconds identify the busiest logical CPU core");
-        CheckCopiedReport(viewer, "24 ready threads", "copied seconds include the instantaneous CPU queue");
-        CheckCopiedReport(viewer, "pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
-        CheckCopiedReport(viewer, "GPU memory 512 of 4096 MB (same GPU engine busy: 4%); kernel RAM 1650 MB / 16000 MB total; " +
+        CheckCopied("paging not measured", "copied reports identify an unavailable paging rate");
+        CheckCopied("CPU limit 70% of nominal", "copied seconds include measured CPU limits");
+        CheckCopied("Busiest CPU core (logical) 99%", "copied seconds identify the busiest logical CPU core");
+        CheckCopied("24 ready threads", "copied seconds include the instantaneous CPU queue");
+        CheckCopied("pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
+        CheckCopied("GPU memory 512 of 4096 MB (same GPU engine busy: 4%); kernel RAM 1650 MB / 16000 MB total; " +
             "thread switches 6000/s; pending writes 200 MB (average write delay: 4 ms)", "copied seconds include all four added readings");
-        CheckCopiedReport(viewer, "Windows drive C: free: 4096 MB (4%). Drive request time: 4 ms.",
+        CheckCopied("Windows drive C: free: 4096 MB (4%). Drive request time: 4 ms.",
             "copied seconds pair Windows drive free space with delay on the same drive");
         var signalsButton = (Button)Get(viewer, "_signalsButton")!;
         var signalsBar = (Panel)Get(viewer, "_signalsBar")!;
@@ -986,28 +998,11 @@ internal static class TrayTests
     }
 
     /// <summary>Checks the real copy action while tolerating brief contention on Windows' shared clipboard.</summary>
-    private static void CheckCopiedReport(TimelineForm viewer, string expected, string description)
+    private static void CheckCopiedReport(TimelineForm viewer, Func<string> copiedText, string expected, string description)
     {
-        const int maxAttempts = 10, retryDelayMs = 100;
-        ExternalException? lastError = null;
-        for (int attempt = 0; attempt < maxAttempts; attempt++)
-        {
-            typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
-            try
-            {
-                if (((Label)Get(viewer, "_status")!).Text.StartsWith("Report copied", StringComparison.Ordinal))
-                {
-                    string text = Clipboard.GetText();
-                    lastError = null;
-                    if (text.Contains(expected)) { Check(true, description); return; }
-                }
-                else lastError = new ExternalException("Clipboard was busy while copying the report.");
-            }
-            catch (ExternalException error) { lastError = error; }
-            if (attempt + 1 < maxAttempts) Thread.Sleep(retryDelayMs);
-        }
-        if (lastError is not null) throw new InvalidOperationException("The shared clipboard remained busy during the copy-report check.", lastError);
-        Check(false, description);
+        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
+        Check(((Label)Get(viewer, "_status")!).Text.StartsWith("Report copied", StringComparison.Ordinal) &&
+            copiedText().Contains(expected), description);
     }
 
     /// <summary>Checks the power-mode action, source-specific setter selection, and Windows Settings fallback without changing system power settings.</summary>
@@ -1204,7 +1199,10 @@ internal static class TrayTests
             contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s") &&
             contention.Contains("p-cores/e-cores -1/-1% power mode unknown"),
             "Copilot receives the measured limit, busiest core, normalized queue context, separate page traffic and core-type/power context");
-        using var viewer = new TimelineForm(incident, Fake);
+        string copiedReport = "";
+        using var viewer = new TimelineForm(incident, Fake, text => copiedReport = text);
+        void CheckCopied(string expected, string description) =>
+            CheckCopiedReport(viewer, () => copiedReport, expected, description);
         viewer.Show();
         Application.DoEvents();
         var button = (Button)Get(viewer, "_investigateButton")!;
@@ -1279,7 +1277,7 @@ internal static class TrayTests
         Until(() => status.Text.StartsWith("investigate:"));
         Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
             "a failure shows its first line in the status color for errors");
-        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation failure");
+        CheckCopied("Suspected findings", "copying still works after an investigation failure");
         Check(status.Text.Contains("Not signed in to Copilot") && status.ForeColor == DarkUi.Danger,
             "copy confirmation does not hide the investigation failure");
         SaveScreenshot(viewer, screenshots, "investigate-fault.png");
@@ -1290,7 +1288,7 @@ internal static class TrayTests
         Until(() => progress.Phase == ScanPhase.Fault);
         Check(status.Text == "Investigation timed out / select Investigate to retry",
             "a timeout explains what happened and how to retry");
-        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation timeout");
+        CheckCopied("Suspected findings", "copying still works after an investigation timeout");
         Check(status.Text.Contains("Investigation timed out") && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
             "copy confirmation retains the timeout reason and fault state");
         Click(button);
@@ -1798,7 +1796,7 @@ internal static class TrayTests
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
             Check(evidence.Text == "RAM at 92%" && evidence.Height == DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
-                next.Top == evidence.Bottom + DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
+                next.Top == evidence.Bottom && !rest.Contains(';'),
                 "Live RAM evidence shows just the percentage on one line");
             Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
                 "a live suspect attributed to one process offers a named, accessible kill command");
@@ -1943,6 +1941,75 @@ internal static class TrayTests
         }
     }
 
+    /// <summary>Verifies the top memory user is named, spaced evenly, and only its exact live process can be killed.</summary>
+    private static void RunTopMemoryChecks(string? screenshots)
+    {
+        const int KillTimeoutMs = 5000;
+        using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
+        {
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        try
+        {
+            long created = victim.StartTime.ToFileTimeUtc();
+            ProcessRow User(long instance) => new()
+            {
+                Pid = victim.Id, Name = "ping.exe", Created = instance, PrivateBytes = 512L * 1024 * 1024
+            };
+            ServiceMessage Live(long instance, bool includeUser = true) => new()
+            {
+                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "warn", MemoryLoad = 92,
+                Findings = [new FindingRow { Category = "memory", Culprit = "System memory", Detail = "RAM 92% used (1203 MB free)." }],
+                TopMemory = includeUser ? [User(instance)] : []
+            };
+
+            using var flyout = new FlyoutForm { TopMost = true };
+            flyout.UpdateContent(true, Live(created), [], []);
+            flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            Application.DoEvents();
+            var view = (DiagnosisView)Get(flyout, "_diagnosis")!;
+            var who = (Label)Get(view, "_who")!;
+            var evidence = (Label)Get(view, "_evidence")!;
+            var next = (Label)Get(view, "_next")!;
+            var topMemory = (Label)Get(view, "_topMemoryUser")!;
+            var command = (KillCommand)Get(view, "_topMemoryKill")!;
+            TerminalButton kill = command.Button;
+            Check(who.Text == "System memory" && next.Text == "Close apps you don't need." &&
+                topMemory.Text == "Top memory user: ping.exe" &&
+                kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}",
+                "memory pressure keeps System memory as the cause and names the largest app with a guarded Kill action beneath the recommendation");
+            Check(next.Top == evidence.Bottom && topMemory.Top == next.Bottom &&
+                kill.Top == topMemory.Top && kill.Right == view.ClientSize.Width &&
+                topMemory.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
+                "evidence, recommendation, and top memory user use even adjoining line spacing");
+            SaveScreenshot(flyout, screenshots, "top-memory-kill.png");
+            CheckNoClippedText(flyout, "top memory user");
+
+            flyout.UpdateContent(true, Live(created + 1), [], []);
+            Check(topMemory.Text == "Top memory user: ping.exe" && !kill.Visible,
+                "a reused PID keeps the process name as context but hides Kill");
+            flyout.UpdateContent(true, Live(created, includeUser: false), [], []);
+            Check(topMemory.Text == "Top memory user: Not identified" && !kill.Visible,
+                "missing process data is stated plainly and never offers Kill");
+
+            flyout.UpdateContent(true, Live(created), [], []);
+            kill.PerformClick();
+            Check(kill.Armed && topMemory.Text == $"$ kill -9 {victim.Id} ping.exe" && !victim.HasExited,
+                "the first Kill click only prints the exact command and waits for confirmation");
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            kill.PerformClick();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            Check(victim.WaitForExit(KillTimeoutMs) && topMemory.Text == $"killed {victim.Id} ping.exe",
+                "confirming the top-memory action ends that exact process and reports the result");
+            flyout.Hide();
+        }
+        finally
+        {
+            if (!victim.HasExited) victim.Kill();
+        }
+    }
+
     /// <summary>Verifies Last incident offers to kill its suspect only while that exact instance runs, from the heading line, and really ends it.</summary>
     private static void RunRecentKillChecks(string? screenshots)
     {
@@ -1968,7 +2035,8 @@ internal static class TrayTests
             var command = (KillCommand)Get(flyout, "_recentKill")!;
             TerminalButton kill = command.Button;
             var heading = (Label)Get(flyout, "_recentHeading")!;
-            Check(!kill.Visible && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)}",
+            Check(!kill.Visible && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)} / " +
+                IncidentPresentation.Age(now - 8000, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                 "a last incident whose PID now belongs to another instance offers no kill");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
             Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
@@ -1976,14 +2044,17 @@ internal static class TrayTests
                 "the kill sits on the heading's text line, flush with the right content edge");
             SaveScreenshot(flyout, screenshots, "recent-kill.png");
             var recent = (Control)Get(flyout, "_recent")!;
-            Check(InkAligned(flyout, kill, recent), $"the closing bracket ends on the incident row's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, recent)})");
+            int killRight = kill.PointToScreen(new Point(kill.Width, 0)).X;
+            int rowRight = recent.PointToScreen(new Point(recent.ClientSize.Width, 0)).X;
+            Check(killRight == rowRight, "the recent-incident kill stays aligned with the row's right edge after the age moves into the heading");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
             Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
                 "the first activation prints the exact command in place of the heading");
             SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
             flyout.Hide();
-            Check(!kill.Armed && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)}",
+            Check(!kill.Armed && heading.Text == $"Last incident / {IncidentPresentation.When(now - 8000)} / " +
+                IncidentPresentation.Age(now - 8000, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                 "hiding the popup cancels an armed kill and restores the saved time");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             kill.PerformClick();

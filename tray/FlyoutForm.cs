@@ -17,7 +17,7 @@ internal sealed class FlyoutForm : DarkWindow
         { TabIndex = 5, Height = GraphHeight + BottleneckLaneHeight, Padding = new Padding(0, BottleneckLaneHeight, 0, 0) };
     private readonly Sparkline _resource = new(startsPlayhead: false)
         { TabIndex = 6, Height = GraphHeight + DarkUi.ItemGap, Padding = new Padding(0, DarkUi.ItemGap, 0, 0) };
-    private readonly IncidentList _recent = new(showTime: false) { TabIndex = 3, Visible = false };
+    private readonly IncidentList _recent = new(showTime: false, showAge: false) { TabIndex = 3, Visible = false };
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly Label _recentHeading = new DarkLabel
     {
@@ -347,11 +347,12 @@ internal sealed class FlyoutForm : DarkWindow
         if (_status.Padding != padding) _status.Padding = padding;
     }
 
-    /// <summary>Places the saved incident time beside its section label instead of in the row's far-right slot.</summary>
+    /// <summary>Places the saved incident time and relative age beside its section label.</summary>
     private void RenderRecentHeading()
     {
         string text = _recent.Items.Count > 0
-            ? $"{RecentText} / {IncidentPresentation.When(((ServiceMessage)_recent.Items[0]).Start)}"
+            ? $"{RecentText} / {IncidentPresentation.When(((ServiceMessage)_recent.Items[0]).Start)} / " +
+              IncidentPresentation.Age(((ServiceMessage)_recent.Items[0]).Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
             : RecentText;
         RenderCommandLine(_recentHeading, _recentKill, text, DarkUi.Muted);
     }

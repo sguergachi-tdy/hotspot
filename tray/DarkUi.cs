@@ -755,7 +755,10 @@ internal sealed class IncidentList : RowList<ServiceMessage>
 {
     /// <summary>Names the list for assistive technology and optionally moves time display to its parent.</summary>
     /// <param name="showTime">Whether the row paints its exact start time.</param>
-    public IncidentList(bool showTime = true) : base("Incidents", showTime) { }
+    /// <param name="showAge">Whether the row paints its relative start time.</param>
+    public IncidentList(bool showTime = true, bool showAge = true) : base("Incidents", showTime) => _showAge = showAge;
+
+    private readonly bool _showAge;
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
     public event Action<ServiceMessage>? OpenIncident { add => Activated += value; remove => Activated -= value; }
@@ -764,7 +767,7 @@ internal sealed class IncidentList : RowList<ServiceMessage>
     protected override RowText Describe(ServiceMessage incident) => new(
         IncidentPresentation.Who(incident), IncidentPresentation.When(incident.Start),
         $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-        IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        _showAge ? IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : "");
 
     /// <inheritdoc/>
     protected override bool SameItem(ServiceMessage a, ServiceMessage b) => a.Start == b.Start && a.End == b.End && a.Marked == b.Marked;

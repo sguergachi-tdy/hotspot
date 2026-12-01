@@ -397,6 +397,10 @@ void testGpuAndClockFindings() {
   CHECK(json.find("\"gpu\":99.00") != std::string::npos && json.find("\"gpuEngine\":\"3d\"") != std::string::npos);
   CHECK(json.find("\"cpuPerformance\":30.00") != std::string::npos);
   CHECK(json.find("\"topGpu\":[{\"pid\":7,\"name\":\"game.exe\"") != std::string::npos);
+  Sample memoryUser;
+  memoryUser.topMemory.push_back({99, "memory-user.exe", 0, 0, 0, 123, 456});
+  const std::string memoryJson = sampleToJson(memoryUser, assess(memoryUser), {});
+  CHECK(memoryJson.find("\"privateBytes\":123,\"created\":456") != std::string::npos);
 }
 
 /// New evidence requires measured lag; unavailable counters and idle power saving must not fabricate a thermal cause.
