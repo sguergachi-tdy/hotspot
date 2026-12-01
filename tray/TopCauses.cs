@@ -7,6 +7,9 @@ internal sealed record TopCause(string Name, string Mechanism, int Count, long T
 internal readonly record struct CauseSample(string Name, string Mechanism, long Start, long DurationMs,
     string Category = "", string Detail = "");
 
+/// <summary>Advice and its supporting incident count, displayed separately when available.</summary>
+internal readonly record struct BottleneckAdviceText(string Text, string Evidence = "", bool Prominent = false);
+
 /// <summary>Ranks recurring and high-impact causes across every saved incident.</summary>
 internal static class CauseRanking
 {
@@ -34,12 +37,12 @@ internal static class BottleneckAdvice
     private const int MinimumIncidents = 30;
 
     /// <summary>Explains the recorded incident count and, when supported, the leading possible improvement.</summary>
-    public static string Describe(IReadOnlyCollection<CauseSample> samples, bool loaded, bool complete)
+    public static BottleneckAdviceText Describe(IReadOnlyCollection<CauseSample> samples, bool loaded, bool complete)
     {
-        if (!loaded) return "Loading saved incidents...";
-        if (!complete) return $"Saved history unavailable or incomplete. {samples.Count} incidents available.";
+        if (!loaded) return new("Loading saved incidents...");
+        if (!complete) return new($"Saved history unavailable or incomplete. {samples.Count} incidents available.");
         if (samples.Count < MinimumIncidents)
-            return $"Collecting more samples to identify top system bottleneck... {samples.Count} of {MinimumIncidents} incidents";
+            return new($"Collecting more samples to identify top system bottleneck... {samples.Count} of {MinimumIncidents} incidents");
 
         var groups = samples.GroupBy(Category).Select(g => new
         {
@@ -48,7 +51,7 @@ internal static class BottleneckAdvice
             Count = g.Count()
         }).OrderByDescending(g => g.Duration).ToArray();
         if (groups.Length > 1 && groups[0].Duration == groups[1].Duration)
-            return $"No clear main bottleneck across {samples.Count} incidents. Check the causes below.";
+            return new($"No clear main bottleneck across {samples.Count} incidents. Check the causes below.");
 
         var leading = groups[0];
         string suggestion = leading.Category switch
@@ -63,7 +66,8 @@ internal static class BottleneckAdvice
             "disk" => "Check storage activity before replacing the drive.",
             _ => "The saved incidents don't identify a hardware upgrade. Check the causes below."
         };
-        return $"{suggestion} {leading.Count} of {samples.Count} incidents / {IncidentPresentation.Span(leading.Duration)} total.";
+        return new(suggestion, $"{leading.Count} of {samples.Count} incidents / {IncidentPresentation.Span(leading.Duration)} total.",
+            leading.Category is "ram" or "paging" or "cpu-core" or "cpu-queue" or "cpu" or "gpu" or "gpu-memory" or "disk");
     }
 
     /// <summary>Keeps RAM use distinct from commit and hard faults, which do not by themselves establish a RAM shortage.</summary>
@@ -150,6 +154,8 @@ internal sealed class TopCausesView : UserControl
     private readonly Label _status = new DarkLabel { Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Label _mainHeading = new DarkLabel { Text = "Main Bottleneck", ForeColor = DarkUi.Accent };
     private readonly Label _mainAdvice = new DarkLabel { ForeColor = DarkUi.Text };
+    private readonly Label _mainEvidence = new DarkLabel { ForeColor = DarkUi.Muted };
+    private readonly Font _suggestionFont = DarkUi.Mono(DarkUi.BodyPt + 2);
     private readonly HashSet<(long Start, long End, bool Marked)> _known = [];
     private readonly List<CauseSample> _samples = [];
     private List<ServiceMessage> _live = [];
@@ -171,6 +177,7 @@ internal sealed class TopCausesView : UserControl
         Dock = DockStyle.Fill;
         Controls.Add(_mainHeading);
         Controls.Add(_mainAdvice);
+        Controls.Add(_mainEvidence);
         Controls.Add(_list);
         Controls.Add(_status);
         _list.Activated += cause => CauseChosen?.Invoke(cause.Name);
@@ -181,12 +188,26 @@ internal sealed class TopCausesView : UserControl
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
-        if (_list is null || _status is null || _mainHeading is null || _mainAdvice is null) return;
+        if (_list is null || _status is null || _mainHeading is null || _mainAdvice is null || _mainEvidence is null) return;
         int line = DarkUi.LineHeight(Font, DeviceDpi);
         int gap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
         _mainHeading.SetBounds(0, 0, ClientSize.Width, line);
-        _mainAdvice.SetBounds(0, _mainHeading.Bottom, ClientSize.Width, 3 * line);
-        int top = _mainAdvice.Bottom + gap;
+        int width = Math.Max(1, ClientSize.Width);
+        int adviceHeight = Math.Max(DarkUi.LineHeight(_mainAdvice.Font, DeviceDpi),
+            TextRenderer.MeasureText(_mainAdvice.Text, _mainAdvice.Font, new Size(width, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height);
+        _mainAdvice.SetBounds(0, _mainHeading.Bottom, ClientSize.Width, adviceHeight);
+        bool hasEvidence = _mainEvidence.Text.Length > 0;
+        _mainEvidence.Visible = hasEvidence;
+        if (hasEvidence)
+        {
+            int evidenceHeight = Math.Max(line,
+                TextRenderer.MeasureText(_mainEvidence.Text, _mainEvidence.Font, new Size(width, int.MaxValue),
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height);
+            _mainEvidence.SetBounds(0, _mainAdvice.Bottom, ClientSize.Width, evidenceHeight);
+        }
+        int top = Math.Max(_mainHeading.Bottom + 3 * line,
+            hasEvidence ? _mainEvidence.Bottom : _mainAdvice.Bottom) + gap;
         int height = Math.Max(0, ClientSize.Height - top - _status.Height);
         _list.FitRows(new Rectangle(0, top, ClientSize.Width, height));
         _status.SetBounds(0, _list.Bottom, ClientSize.Width, _status.Height);
@@ -257,7 +278,10 @@ internal sealed class TopCausesView : UserControl
     private void Rebuild()
     {
         _list.SetItems(CauseRanking.Rank(_samples));
-        _mainAdvice.Text = BottleneckAdvice.Describe(_samples, _loaded, _complete);
+        BottleneckAdviceText advice = BottleneckAdvice.Describe(_samples, _loaded, _complete);
+        _mainAdvice.Font = advice.Prominent ? _suggestionFont : null;
+        _mainAdvice.Text = advice.Text;
+        _mainEvidence.Text = advice.Evidence;
         PerformLayout();
         _status.Text = _samples.Count == 0 ? _loaded ? "No causes yet" : "Loading..."
             : $"{_samples.Count} {(_samples.Count == 1 ? "incident" : "incidents")} since {IncidentPresentation.When(_samples.Min(s => s.Start))}"
@@ -266,4 +290,11 @@ internal sealed class TopCausesView : UserControl
 
     /// <summary>Moves keyboard focus to the ranked list.</summary>
     public void FocusList() => _list.Focus();
+
+    /// <summary>Releases the font used for the recommendation.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _suggestionFont.Dispose();
+    }
 }

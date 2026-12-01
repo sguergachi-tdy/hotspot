@@ -265,13 +265,13 @@ internal static class TrayTests
         CauseSample Sample(string category, string detail = "", long duration = 1_000) =>
             new("system", category, start, duration, category, detail);
         var ram = Enumerable.Repeat(Sample("memory", "RAM is 92% full."), 30).ToArray();
-        Check(BottleneckAdvice.Describe(ram[..29], true, true).Contains("29 of 30 incidents") &&
-            BottleneckAdvice.Describe(ram, true, true).StartsWith("More RAM may help.") &&
-            BottleneckAdvice.Describe(ram, true, true).Contains("30 of 30 incidents"),
+        Check(BottleneckAdvice.Describe(ram[..29], true, true).Text.Contains("29 of 30 incidents") &&
+            BottleneckAdvice.Describe(ram, true, true) is { Text: "More RAM may help.", Prominent: true } ramAdvice &&
+            ramAdvice.Evidence.Contains("30 of 30 incidents"),
             "the card waits for 30 distinct incidents before suggesting RAM from recorded RAM pressure");
-        Check(BottleneckAdvice.Describe(ram, false, true) == "Loading saved incidents..." &&
-            BottleneckAdvice.Describe(ram, true, false).Contains("Saved history unavailable") &&
-            BottleneckAdvice.Describe(ram[..29], true, false).Contains("29 incidents available"),
+        Check(BottleneckAdvice.Describe(ram, false, true).Text == "Loading saved incidents..." &&
+            BottleneckAdvice.Describe(ram, true, false).Text.Contains("Saved history unavailable") &&
+            BottleneckAdvice.Describe(ram[..29], true, false).Text.Contains("29 incidents available"),
             "loading or incomplete history never produces a hardware suggestion");
         foreach (var (category, expected) in new[]
         {
@@ -279,14 +279,14 @@ internal static class TrayTests
             ("gpu", "faster GPU"), ("gpu-memory", "more graphics memory"), ("paging", "More RAM"),
             ("disk", "Check storage activity"), ("driver", "don't identify a hardware upgrade")
         })
-            Check(BottleneckAdvice.Describe(Enumerable.Repeat(Sample(category), 30).ToArray(), true, true).Contains(expected),
+            Check(BottleneckAdvice.Describe(Enumerable.Repeat(Sample(category), 30).ToArray(), true, true).Text.Contains(expected),
                 $"{category} uses an evidence-appropriate system suggestion");
-        Check(!BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Hard page faults: 900/s."), 30).ToArray(), true, true).Contains("More RAM") &&
-            !BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Commit charge is 99% of its limit."), 30).ToArray(), true, true).Contains("More RAM"),
+        Check(!BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Hard page faults: 900/s."), 30).ToArray(), true, true).Text.Contains("More RAM") &&
+            !BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Commit charge is 99% of its limit."), 30).ToArray(), true, true).Text.Contains("More RAM"),
             "hard faults and commit usage alone do not claim that more RAM is needed");
         var mixed = Enumerable.Repeat(Sample("cpu"), 29).Append(Sample("driver", duration: 30_000)).ToArray();
-        Check(BottleneckAdvice.Describe(mixed, true, true).Contains("don't identify a hardware upgrade") &&
-            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true).Contains("No clear main bottleneck"),
+        Check(BottleneckAdvice.Describe(mixed, true, true).Text.Contains("don't identify a hardware upgrade") &&
+            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true).Text.Contains("No clear main bottleneck"),
             "longer unsupported incidents and tied causes are not replaced with a convenient hardware recommendation");
         string logDirectory = Directory.CreateTempSubdirectory("hotspot-log").FullName;
         try
@@ -1397,6 +1397,7 @@ internal static class TrayTests
         var causes = (CauseList)Get(view, "_list")!;
         var status = (Label)Get(view, "_status")!;
         var advice = (Label)Get(view, "_mainAdvice")!;
+        var evidence = (Label)Get(view, "_mainEvidence")!;
         string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
         Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
@@ -1441,12 +1442,31 @@ internal static class TrayTests
         var thirty = Enumerable.Range(1, 30).Select(i =>
             Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe")).ToArray();
         host.UpdateContent(true, null, thirty, []);
-        Check(advice.Text.Contains("CPU") && !advice.Text.Contains("Collecting"),
-            "reaching 30 saved causes replaces the collecting message with a possible CPU improvement");
+        Check(advice.Text.Contains("CPU") && advice.Font.Size > view.Font.Size && evidence.Text.Contains("incidents") &&
+            evidence.Top >= advice.Bottom && evidence.Bottom < causes.Top,
+            "a recommendation is larger than its incident evidence, which remains visible below it");
         CheckNoClippedText(host, "Main Bottleneck recommendation");
         SaveScreenshot(host, screenshots, "main-bottleneck-advice.png");
+        foreach (int dpi in new[] { 96, 120 })
+        {
+            if (host.DeviceDpi != dpi) ChangeDpi(host, dpi);
+            foreach (string category in new[] { "cpu-core", "gpu" })
+            {
+                view.Clear();
+                var incidents = Enumerable.Range(1, 30).Select(i => new ServiceMessage
+                {
+                    Type = "incident", Start = start - i * 120_000L, End = start - i * 120_000L + 1000,
+                    Findings = [new FindingRow { Category = category }]
+                }).ToArray();
+                host.UpdateContent(true, null, incidents, []);
+                Application.DoEvents();
+                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom && evidence.Bottom < causes.Top,
+                    $"the {category} recommendation and its evidence fit without overlap at {dpi} DPI");
+                CheckNoClippedText(host, $"Main Bottleneck {category} at {dpi} DPI");
+            }
+        }
         view.Clear();
-        Check(causes.Count == 0 && advice.Text.Contains("0 of 30 incidents"),
+        Check(causes.Count == 0 && advice.Text.Contains("0 of 30 incidents") && advice.Font.Size == view.Font.Size && !evidence.Visible,
             "clearing history clears the card and the ranked incidents");
         host.Hide();
     }

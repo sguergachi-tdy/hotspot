@@ -33,4 +33,4 @@ Prioritize signal over noise. Show what is wrong, the evidence, and a useful act
 
 ## Top causes
 
-- Show Main Bottleneck above the ranked incidents. Count the same distinct saved incidents as the list; until 30, show progress. After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the card too.
+- Show Main Bottleneck above the ranked incidents. Make a supported suggestion larger than its incident count and duration, which appear below it. Count the same distinct saved incidents as the list; until 30, show progress. After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the card too.
