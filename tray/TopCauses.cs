@@ -131,7 +131,7 @@ internal static class IncidentLog
 internal sealed class CauseList : RowList<TopCause>
 {
     /// <summary>Names the list for assistive technology.</summary>
-    public CauseList() : base("Causes") { }
+    public CauseList() : base("Top Bottleneck", accentHighlight: false) { }
 
     /// <inheritdoc/>
     protected override RowText Describe(TopCause cause) => new(
@@ -153,9 +153,10 @@ internal sealed class TopCausesView : UserControl
     private const float SuggestionTitlePt = 14;
     private readonly CauseList _list = new();
     private readonly Label _status = new DarkLabel { Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
-    private readonly Label _mainHeading = new DarkLabel { Text = "Main Bottleneck", ForeColor = DarkUi.Accent };
+    private readonly Label _mainHeading = new DarkLabel { Text = "Current System Bottleneck", ForeColor = DarkUi.Accent };
     private readonly Label _mainAdvice = new DarkLabel { ForeColor = DarkUi.Text };
     private readonly Label _mainEvidence = new DarkLabel { ForeColor = DarkUi.Muted };
+    private readonly Label _rankingHeading = new DarkLabel { Text = "Top Bottleneck", ForeColor = DarkUi.Accent };
     private readonly Font _suggestionFont = DarkUi.Mono(SuggestionTitlePt, FontStyle.Bold);
     private readonly HashSet<(long Start, long End, bool Marked)> _known = [];
     private readonly List<CauseSample> _samples = [];
@@ -179,6 +180,7 @@ internal sealed class TopCausesView : UserControl
         Controls.Add(_mainHeading);
         Controls.Add(_mainAdvice);
         Controls.Add(_mainEvidence);
+        Controls.Add(_rankingHeading);
         Controls.Add(_list);
         Controls.Add(_status);
         _list.Activated += cause => CauseChosen?.Invoke(cause.Name);
@@ -189,7 +191,8 @@ internal sealed class TopCausesView : UserControl
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
-        if (_list is null || _status is null || _mainHeading is null || _mainAdvice is null || _mainEvidence is null) return;
+        if (_list is null || _status is null || _mainHeading is null || _mainAdvice is null ||
+            _mainEvidence is null || _rankingHeading is null) return;
         int line = DarkUi.LineHeight(Font, DeviceDpi);
         int gap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
         _mainHeading.SetBounds(0, 0, ClientSize.Width, line);
@@ -207,8 +210,10 @@ internal sealed class TopCausesView : UserControl
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height);
             _mainEvidence.SetBounds(0, _mainAdvice.Bottom, ClientSize.Width, evidenceHeight);
         }
-        int top = Math.Max(_mainHeading.Bottom + 3 * line,
+        int rankingTop = Math.Max(_mainHeading.Bottom + 2 * line,
             hasEvidence ? _mainEvidence.Bottom : _mainAdvice.Bottom) + gap;
+        _rankingHeading.SetBounds(0, rankingTop, ClientSize.Width, line);
+        int top = _rankingHeading.Bottom;
         int height = Math.Max(0, ClientSize.Height - top - _status.Height);
         _list.FitRows(new Rectangle(0, top, ClientSize.Width, height));
         _status.SetBounds(0, _list.Bottom, ClientSize.Width, _status.Height);

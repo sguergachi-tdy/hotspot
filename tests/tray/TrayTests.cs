@@ -1379,7 +1379,9 @@ internal static class TrayTests
         };
         ServiceMessage[] live =
         [
-            Live(start, start + 1000, "new.exe"), Live(start + 10_000, start + 15_000, "live.exe"),
+            Live(start, start + 1000, "new.exe"),
+            new() { Type = "incident", Start = start + 10_000, End = start + 15_000, Timeline = timeline,
+                Findings = [new FindingRow { Category = "memory", Culprit = "System memory", Detail = "RAM 92% used." }] },
             new() { Type = "incident", Start = incident.Start, End = incident.End, Marked = true, Timeline = timeline, Findings = incident.Findings },
         ];
         using var host = new FlyoutForm();
@@ -1398,13 +1400,19 @@ internal static class TrayTests
         var status = (Label)Get(view, "_status")!;
         var advice = (Label)Get(view, "_mainAdvice")!;
         var evidence = (Label)Get(view, "_mainEvidence")!;
+        var currentHeading = (Label)Get(view, "_mainHeading")!;
+        var rankingHeading = (Label)Get(view, "_rankingHeading")!;
         string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
-        Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
+        Check(names.SequenceEqual(["System memory", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
         Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
             "a short ranking keeps the incident summary directly beneath its last row");
-        Check(advice.Text.Contains("5 of 30 incidents") && advice.Bottom < causes.Top,
-            "Main Bottleneck counts the same deduplicated incidents as Top causes");
+        Check(advice.Text.Contains("5 of 30 incidents"),
+            "Current System Bottleneck counts the same deduplicated incidents as Top causes");
+        var headings = view.Controls.OfType<Label>().Where(label => label.Visible && label.ForeColor == DarkUi.Accent);
+        Check(headings.Select(label => label.Text).SequenceEqual(["Current System Bottleneck", "Top Bottleneck"]) &&
+            currentHeading.Bottom == advice.Top && advice.Bottom < rankingHeading.Top && rankingHeading.Bottom == causes.Top,
+            "yellow headings label the recommendation and the ranked causes separately");
         int repaints = 0;
         causes.Invalidated += (_, _) => repaints++;
         host.UpdateContent(true, null, live, []);
@@ -1412,7 +1420,32 @@ internal static class TrayTests
         CheckDarkWindow(host);
         SaveScreenshot(host, screenshots, "top-causes.png");
         CheckNoClippedText(host, "Top causes");
-        causes.SelectedIndex = names.ToList().IndexOf("new.exe");
+        int memoryIndex = Array.IndexOf(names, "System memory");
+        int newIndex = Array.IndexOf(names, "new.exe");
+        Rectangle memoryRow = causes.GetItemRectangle(memoryIndex);
+        void CheckMemoryInk(Color background, string state)
+        {
+            using var frame = new Bitmap(causes.Width, causes.Height);
+            causes.DrawToBitmap(frame, causes.ClientRectangle);
+            bool white = false, yellow = false;
+            for (int y = memoryRow.Top; y < memoryRow.Top + causes.RowTextHeight / 2; y++)
+                for (int x = 0; x < causes.Width / 2; x++)
+                {
+                    int ink = frame.GetPixel(x, y).ToArgb();
+                    white |= ink == DarkUi.Text.ToArgb();
+                    yellow |= ink == DarkUi.Accent.ToArgb();
+                }
+            Check(white && !yellow && frame.GetPixel(causes.Width / 2, memoryRow.Top).ToArgb() == background.ToArgb(),
+                $"{state} shades the System memory row without making its name yellow");
+        }
+        causes.SelectedIndex = newIndex;
+        Mouse(causes, "OnMouseMove", new Point(10, memoryRow.Top + 5));
+        CheckMemoryInk(DarkUi.Surface, "hovering");
+        Mouse(causes, "OnMouseLeave", Point.Empty);
+        causes.SelectedIndex = memoryIndex;
+        causes.Focus();
+        CheckMemoryInk(DarkUi.Border, "keyboard focus");
+        causes.SelectedIndex = newIndex;
         Key(causes, Keys.Enter);
         var history = (IncidentHistoryView)Get(host, "_history")!;
         var historyList = (IncidentList)Get(history, "_list")!;
@@ -1444,9 +1477,9 @@ internal static class TrayTests
         host.UpdateContent(true, null, thirty, []);
         Check(advice.Text.Contains("CPU") && advice.Font.Bold && advice.Font.Size > evidence.Font.Size &&
             evidence.ForeColor == DarkUi.Muted && evidence.Text.Contains("incidents") &&
-            evidence.Top >= advice.Bottom && evidence.Bottom < causes.Top,
+            evidence.Top >= advice.Bottom && evidence.Bottom < rankingHeading.Top,
             "a recommendation has a larger, bold title with muted incident evidence below it");
-        CheckNoClippedText(host, "Main Bottleneck recommendation");
+        CheckNoClippedText(host, "Current System Bottleneck recommendation");
         SaveScreenshot(host, screenshots, "main-bottleneck-advice.png");
         foreach (int dpi in new[] { 96, 120 })
         {
@@ -1461,9 +1494,9 @@ internal static class TrayTests
                 }).ToArray();
                 host.UpdateContent(true, null, incidents, []);
                 Application.DoEvents();
-                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom && evidence.Bottom < causes.Top,
+                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom && evidence.Bottom < rankingHeading.Top,
                     $"the {category} recommendation and its evidence fit without overlap at {dpi} DPI");
-                CheckNoClippedText(host, $"Main Bottleneck {category} at {dpi} DPI");
+                CheckNoClippedText(host, $"Current System Bottleneck {category} at {dpi} DPI");
             }
         }
         view.Clear();

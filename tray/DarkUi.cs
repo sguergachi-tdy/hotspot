@@ -502,6 +502,7 @@ internal abstract class RowList<T> : ListBox where T : class
     private const int RightSlotGap = 16;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     private readonly bool _showTime;
+    private readonly bool _accentHighlight;
     private readonly Dictionary<int, string> _paintedAges = [];
     private int _nameLine;
     private int _metaLine;
@@ -527,9 +528,11 @@ internal abstract class RowList<T> : ListBox where T : class
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
     /// <param name="accessibleName">Name announced for this list.</param>
     /// <param name="showTime">Whether to paint each row's exact time in its right-hand slot.</param>
-    protected RowList(string accessibleName, bool showTime = true)
+    /// <param name="accentHighlight">Whether to colour active row names instead of shading their backgrounds.</param>
+    protected RowList(string accessibleName, bool showTime = true, bool accentHighlight = true)
     {
         _showTime = showTime;
+        _accentHighlight = accentHighlight;
         TabStop = true;
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
@@ -632,11 +635,18 @@ internal abstract class RowList<T> : ListBox where T : class
     {
         RowText row = Describe((T)Items[index]);
         _paintedAges[index] = row.Age;
-        bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
+        bool focused = index == SelectedIndex && Focused;
+        bool highlighted = index == _hoverIndex || focused;
+        if (highlighted && !_accentHighlight)
+        {
+            using var shade = new SolidBrush(focused ? DarkUi.Border : DarkUi.Surface);
+            g.FillRectangle(shade, 0, y, right, RowTextHeight);
+        }
         Color meta = highlighted ? DarkUi.Text : DarkUi.Muted;
         int textRight = right - Scale(RightSlot + RightSlotGap);
         var slot = new Rectangle(right - Scale(RightSlot), y, Scale(RightSlot), _nameLine);
-        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
+        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine),
+            highlighted && _accentHighlight ? DarkUi.Accent : DarkUi.Text);
         if (_showTime) DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
         DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta);
         if (row.Age.Length > 0)
