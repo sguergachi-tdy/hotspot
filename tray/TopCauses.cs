@@ -194,7 +194,7 @@ internal sealed class TopCausesView : UserControl
         if (_list is null || _status is null || _mainHeading is null || _mainAdvice is null ||
             _mainEvidence is null || _rankingHeading is null) return;
         int line = DarkUi.LineHeight(Font, DeviceDpi);
-        int gap = DarkUi.Scale(DarkUi.ItemGap, DeviceDpi);
+        int gap = DarkUi.Scale(DarkUi.SectionGap, DeviceDpi);
         _mainHeading.SetBounds(0, 0, ClientSize.Width, line);
         int width = Math.Max(1, ClientSize.Width);
         int adviceHeight = Math.Max(DarkUi.LineHeight(_mainAdvice.Font, DeviceDpi),

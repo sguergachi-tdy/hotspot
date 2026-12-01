@@ -1418,9 +1418,14 @@ internal static class TrayTests
         Check(advice.Text.Contains("5 of 30 incidents"),
             "Current System Bottleneck counts the same deduplicated incidents as Top causes");
         var headings = view.Controls.OfType<Label>().Where(label => label.Visible && label.ForeColor == DarkUi.Accent);
+        int contentBottom = evidence.Visible ? evidence.Bottom : advice.Bottom;
+        int minimumContentBottom = currentHeading.Bottom + 2 * DarkUi.LineHeight(view.Font, view.DeviceDpi);
+        int recommendationGap = rankingHeading.Top - Math.Max(contentBottom, minimumContentBottom);
         Check(headings.Select(label => label.Text).SequenceEqual(["Current System Bottleneck", "Top Bottleneck"]) &&
-            currentHeading.Bottom == advice.Top && advice.Bottom < rankingHeading.Top && rankingHeading.Bottom == causes.Top,
-            "yellow headings label the recommendation and the ranked causes separately");
+            currentHeading.Bottom == advice.Top &&
+            recommendationGap == DarkUi.Scale(DarkUi.SectionGap, view.DeviceDpi) &&
+            rankingHeading.Bottom == causes.Top,
+            "yellow headings label each group, with a section-sized gap before the ranked causes");
         int repaints = 0;
         causes.Invalidated += (_, _) => repaints++;
         host.UpdateContent(true, null, live, []);
@@ -1502,7 +1507,8 @@ internal static class TrayTests
                 }).ToArray();
                 host.UpdateContent(true, null, incidents, []);
                 Application.DoEvents();
-                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom && evidence.Bottom < rankingHeading.Top,
+                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom &&
+                    evidence.Bottom + DarkUi.Scale(DarkUi.SectionGap, view.DeviceDpi) == rankingHeading.Top,
                     $"the {category} recommendation and its evidence fit without overlap at {dpi} DPI");
                 CheckNoClippedText(host, $"Current System Bottleneck {category} at {dpi} DPI");
             }
