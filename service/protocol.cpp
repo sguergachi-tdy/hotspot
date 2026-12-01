@@ -34,6 +34,7 @@ void writeFindings(JsonWriter& w, const std::vector<Finding>& findings) {
         .field("severity", healthName(f.severity))
         .field("pid", f.pid)
         .field("created", f.createTime)
+        .field("processIoSharePercent", f.processIoSharePercent)
         .endObject();
   }
   w.endArray();

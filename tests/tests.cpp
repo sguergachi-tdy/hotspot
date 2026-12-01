@@ -166,6 +166,17 @@ void testAnalyzer() {
   Sample unrankedDisk = calm;
   unrankedDisk.diskLatencyMs = 100;
   CHECK(detail(unrankedDisk, "disk").find("Top process I/O: not identified.") != std::string::npos);
+  Sample attributedDisk = unrankedDisk;
+  attributedDisk.topIo.push_back({42, "copy.exe", 0, 0, 500, 0, 133000000000000000, 0, -1, 37.5,
+                                  1.5 * 1024 * 1024, 0.3 * 1024 * 1024});
+  const Assessment storage = assess(attributedDisk);
+  const auto diskFinding = std::find_if(storage.findings.begin(), storage.findings.end(),
+                                        [](const Finding& f) { return f.category == "disk"; });
+  CHECK(diskFinding != storage.findings.end() && diskFinding->culprit == "copy.exe" &&
+        diskFinding->processIoSharePercent == 37.5);
+  CHECK(diskFinding != storage.findings.end() && diskFinding->detail.find("read 1.5 MB/s, write 0.3 MB/s") != std::string::npos);
+  CHECK(diskFinding != storage.findings.end() &&
+        sampleToJson(attributedDisk, storage, {}).find("\"processIoSharePercent\":37.50") != std::string::npos);
   Sample paged = calm;
   paged.hardFaultsPerSec = 2300;
   paged.topHardFaults.push_back({42, "hog.exe", 0, 1000});
@@ -632,14 +643,14 @@ void testEvidenceRanking() {
   faulting.memoryLoadPercent = 50;  // the same faults without memory pressure (e.g. mapped files) confirm nothing
   CHECK(first(faulting).category == "stall");
 
-  // Process I/O counts network and device transfers, so slow storage is never pinned on the busiest process.
+  // Storage delay names the busiest I/O process, but its counters include network and device transfers.
   Sample disk;
   disk.diskLatencyMs = limits::kDiskLatencyBadMs;
   disk.diskQueueDepth = 0;
   disk.topIo.push_back({3, "sync.exe", 0, 0, 50 * 1024.0 * 1024.0});
   const Finding storage = first(disk);
-  CHECK(storage.category == "disk" && storage.culprit == "Storage" && storage.pid == 0);
-  CHECK(storage.detail.find("Top process I/O: sync.exe") != std::string::npos && storage.detail.find("all devices") != std::string::npos);
+  CHECK(storage.category == "disk" && storage.culprit == "sync.exe" && storage.pid == 3);
+  CHECK(storage.detail.find("Top process I/O: read") != std::string::npos && storage.detail.find("all devices") != std::string::npos);
 
   // Ordinary CPU load delays NORMAL-priority threads; a TIME_CRITICAL thread preempts it, so only the normal stall is explained.
   Sample cpu;

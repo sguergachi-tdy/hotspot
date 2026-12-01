@@ -57,10 +57,23 @@ internal static class IncidentPresentation
     }
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
-    public static string Who(ServiceMessage message) => Cause(message) is { } finding
-        ? finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
-            ? finding.BlamesProcess ? "Process not identified" : "Cause not identified" : finding.Culprit
-        : message.Stall ? "Unknown cause" : "No bottleneck detected";
+    public static string Who(ServiceMessage message)
+    {
+        FindingRow? finding = Cause(message);
+        if (finding is null) return message.Stall ? "Unknown cause" : "No bottleneck detected";
+        string culprit = finding.Culprit == "unknown" ? "Unknown cause" : finding.Culprit == "system"
+            ? finding.BlamesProcess ? "Process not identified" : "Cause not identified" : finding.Culprit;
+        return finding.Category == "disk" && finding.BlamesProcess && double.IsFinite(finding.ProcessIoSharePercent) &&
+            finding.ProcessIoSharePercent is >= 0 and <= 100
+            ? $"{culprit} ({finding.ProcessIoSharePercent:0}%)" : culprit;
+    }
+
+    /// <summary>Explains that the storage percentage is an activity clue, not proof of disk-delay causation.</summary>
+    public static string WhoTooltip(ServiceMessage message) =>
+        Cause(message) is { Category: "disk", ProcessIoSharePercent: >= 0 and <= 100 } finding &&
+        double.IsFinite(finding.ProcessIoSharePercent)
+            ? "Read/write rates are process I/O counters, not disk-only. The % is its share of measured process I/O; activity is not proof it caused the delay."
+            : Who(message);
 
     /// <summary>Names the mechanism, not the top process's activity.</summary>
     public static string What(ServiceMessage message) =>
@@ -571,7 +584,7 @@ internal sealed class DiagnosisView : UserControl
             : "Changes Best performance for the current power source only. It may use more battery.";
         _powerModeButton.AccessibleName = _openPowerSettings ? "Open Power settings" : "Set Best performance";
         _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message, _compact ? 1 : int.MaxValue);
-        _tip.SetToolTip(_who, _who.Text);
+        _tip.SetToolTip(_who, message is null ? _who.Text : IncidentPresentation.WhoTooltip(message));
         _tip.SetToolTip(_evidence, _evidence.Text);
         _tip.SetToolTip(_next, _next.Text);
         _tip.SetToolTip(_topProcess, _topProcess.Text);

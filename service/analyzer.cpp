@@ -126,11 +126,14 @@ void checkMemory(const Sample& s, std::vector<Candidate>& out) {
 void checkDisk(const Sample& s, std::vector<Candidate>& out) {
   const Health h = std::max(grade(s.diskLatencyMs, limits::kDiskLatencyWarnMs, limits::kDiskLatencyBadMs),
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
-  const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
-  add(out, h, Reach::None, "disk", "Storage",
-      std::format("Disk latency: {:.0f} ms. Queue: {:.0f}. Top process I/O: {}.", s.diskLatencyMs,
-                  s.diskQueueDepth, topContext(s.topIo, std::format("{:.1f} MB/s (all devices)", topMbps))),
+  const std::string processIo = s.topIo.empty() ? "not identified" :
+      std::format("read {:.1f} MB/s, write {:.1f} MB/s (all devices)", s.topIo.front().ioReadBytesPerSec / kBytesPerMb,
+                  s.topIo.front().ioWriteBytesPerSec / kBytesPerMb);
+  const size_t before = out.size();
+  addProcess(out, h, Reach::None, "disk", s.topIo,
+      std::format("Disk latency: {:.0f} ms. Queue: {:.0f}. Top process I/O: {}.", s.diskLatencyMs, s.diskQueueDepth, processIo),
       std::max(overWarn(s.diskLatencyMs, limits::kDiskLatencyWarnMs), overWarn(s.diskQueueDepth, limits::kDiskQueueWarn)));
+  if (out.size() > before && !s.topIo.empty()) out.back().finding.processIoSharePercent = s.topIo.front().ioSharePercent;
 }
 
 /// True when a thread woke late enough to report supporting resource and clock readings.

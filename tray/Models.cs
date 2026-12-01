@@ -39,6 +39,8 @@ internal sealed class FindingRow
     public int Pid { get; init; }
     /// <summary>The blamed instance's creation time as a FILETIME; with <see cref="Pid"/> it rules out a reused PID.</summary>
     public long Created { get; init; }
+    /// <summary>Share of measured process I/O counters for a storage finding; -1 when unavailable.</summary>
+    public double ProcessIoSharePercent { get; init; } = -1;
 
     /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
     public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu" or "hung-window";

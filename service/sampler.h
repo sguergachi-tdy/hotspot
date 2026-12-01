@@ -51,6 +51,8 @@ class SystemSampler {
     uint64_t cpuTime = 0;
     uint64_t hardFaults = 0;
     uint64_t ioBytes = 0;
+    uint64_t ioReadBytes = 0;
+    uint64_t ioWriteBytes = 0;
   };
   struct Disk {
     UniqueHandle handle;

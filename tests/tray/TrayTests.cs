@@ -218,6 +218,27 @@ internal static class TrayTests
         Check(IncidentPresentation.Evidence(Memory("RAM  99% used (    64 MB free); largest user not identified")) ==
             "RAM is 99% full (64 MB free).", "unattributed RAM evidence does not show a process value or an empty line");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
+        var storageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe","detail":"Disk latency: 60 ms. Queue: 0. Top process I/O: read 1.2 MB/s, write 0.4 MB/s (all devices).",
+             "processIoSharePercent":42.5}]}
+            """)!;
+        Check(IncidentPresentation.Who(storageFinding) == "copy.exe (43%)" &&
+            IncidentPresentation.WhoTooltip(storageFinding).Contains("not disk-only") &&
+            IncidentPresentation.WhoTooltip(storageFinding).Contains("not proof"),
+            "storage findings show process I/O share in parentheses and clarify it does not prove disk-delay causation");
+        Check(IncidentPresentation.Evidence(storageFinding) == "Disk latency: 60 ms. Queue: 0. Top process I/O: read 1.2 MB/s, write 0.4 MB/s (all devices).",
+            "the Storage-delay incident details retain the measured process read and write rates");
+        var oldStorageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe"}]}
+            """)!;
+        Check(IncidentPresentation.Who(oldStorageFinding) == "copy.exe",
+            "older storage findings without a measured process share keep their original culprit label");
+        Check(IncidentPresentation.Who(new ServiceMessage
+        {
+            Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", ProcessIoSharePercent = 42.5 }]
+        }) == "render-worker.exe", "process I/O share is shown only for storage findings");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
         Check(IncidentPresentation.LiveTopProcess(new ServiceMessage { TopCpu = first.TopCpu,
             Findings = [new FindingRow { Category = "cpu-core", Culprit = "Core 3" }] }).Text == "Top CPU user: 88% of CPU / render-worker.exe",
