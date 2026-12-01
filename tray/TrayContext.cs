@@ -157,6 +157,7 @@ internal sealed class TrayContext : ApplicationContext
         else if (message.Type == "cleared")
         {
             _incidents.Clear();
+            _flyout.ClearCauses();
             _clearPending = false;
             _timeline?.Close(); // Its timeline file has just been deleted.
             _captureStatus = "Incidents cleared";

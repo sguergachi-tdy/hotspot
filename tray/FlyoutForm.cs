@@ -404,6 +404,9 @@ internal sealed class FlyoutForm : DarkWindow
         _history.FocusSearch();
     }
 
+    /// <summary>Clears the Top causes history when the collector confirms deletion.</summary>
+    public void ClearCauses() => _causes.Clear();
+
     /// <summary>Keeps navigation local instead of creating another top-level window; Top causes re-reads the saved log each time it opens.</summary>
     private void ShowPage(Control page)
     {

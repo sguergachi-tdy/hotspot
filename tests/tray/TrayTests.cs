@@ -262,6 +262,32 @@ internal static class TrayTests
         Check(CauseRanking.Sample(new ServiceMessage { Type = "incident", Marked = true, TopCpu = first.TopCpu }) is null &&
             CauseRanking.Sample(incident) is { Name: "render-worker.exe" },
             "a capture with nothing measured implicates no cause");
+        CauseSample Sample(string category, string detail = "", long duration = 1_000) =>
+            new("system", category, start, duration, category, detail);
+        var ram = Enumerable.Repeat(Sample("memory", "RAM is 92% full."), 30).ToArray();
+        Check(BottleneckAdvice.Describe(ram[..29], true, true).Contains("29 of 30 incidents") &&
+            BottleneckAdvice.Describe(ram, true, true).StartsWith("More RAM may help.") &&
+            BottleneckAdvice.Describe(ram, true, true).Contains("30 of 30 incidents"),
+            "the card waits for 30 distinct incidents before suggesting RAM from recorded RAM pressure");
+        Check(BottleneckAdvice.Describe(ram, false, true) == "Loading saved incidents..." &&
+            BottleneckAdvice.Describe(ram, true, false).Contains("Saved history unavailable") &&
+            BottleneckAdvice.Describe(ram[..29], true, false).Contains("29 incidents available"),
+            "loading or incomplete history never produces a hardware suggestion");
+        foreach (var (category, expected) in new[]
+        {
+            ("cpu", "faster CPU"), ("cpu-core", "faster single-core"), ("cpu-queue", "more cores"),
+            ("gpu", "faster GPU"), ("gpu-memory", "more graphics memory"), ("paging", "More RAM"),
+            ("disk", "Check storage activity"), ("driver", "don't identify a hardware upgrade")
+        })
+            Check(BottleneckAdvice.Describe(Enumerable.Repeat(Sample(category), 30).ToArray(), true, true).Contains(expected),
+                $"{category} uses an evidence-appropriate system suggestion");
+        Check(!BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Hard page faults: 900/s."), 30).ToArray(), true, true).Contains("More RAM") &&
+            !BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Commit charge is 99% of its limit."), 30).ToArray(), true, true).Contains("More RAM"),
+            "hard faults and commit usage alone do not claim that more RAM is needed");
+        var mixed = Enumerable.Repeat(Sample("cpu"), 29).Append(Sample("driver", duration: 30_000)).ToArray();
+        Check(BottleneckAdvice.Describe(mixed, true, true).Contains("don't identify a hardware upgrade") &&
+            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true).Contains("No clear main bottleneck"),
+            "longer unsupported incidents and tied causes are not replaced with a convenient hardware recommendation");
         string logDirectory = Directory.CreateTempSubdirectory("hotspot-log").FullName;
         try
         {
@@ -273,8 +299,9 @@ internal static class TrayTests
             File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl"), [Line(start - Day, "new.exe"), "{not json", "", Line(start, "new.exe")]);
             Directory.CreateDirectory(Path.Combine(logDirectory, "captures"));
             var (saved, complete) = IncidentLog.Load(logDirectory);
-            Check(complete && saved.Select(i => IncidentPresentation.Who(i)).SequenceEqual(["old.exe", "new.exe", "new.exe"]),
-                "the saved log reads the rotated file first and skips malformed lines");
+            Check(!complete && saved.Select(i => IncidentPresentation.Who(i)).SequenceEqual(["old.exe", "new.exe", "new.exe"]),
+                "the saved log reads the rotated file first and reports incomplete history when a line is malformed");
+            File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl"), [Line(start - Day, "new.exe"), Line(start, "new.exe")]);
             Check(IncidentLog.FindDirectory([new ServiceMessage { Timeline = Path.Combine(logDirectory, "captures", "t.jsonl") }]) == logDirectory,
                 "the log is found beside a known timeline's captures folder");
             RunTopCausesChecks(logDirectory, incident, start, screenshots);
@@ -1369,11 +1396,14 @@ internal static class TrayTests
         while ((bool)Get(view, "_loading")! && timer.ElapsedMilliseconds < LoadTimeoutMs) Application.DoEvents();
         var causes = (CauseList)Get(view, "_list")!;
         var status = (Label)Get(view, "_status")!;
+        var advice = (Label)Get(view, "_mainAdvice")!;
         string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
         Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
         Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
             "a short ranking keeps the incident summary directly beneath its last row");
+        Check(advice.Text.Contains("5 of 30 incidents") && advice.Bottom < causes.Top,
+            "Main Bottleneck counts the same deduplicated incidents as Top causes");
         int repaints = 0;
         causes.Invalidated += (_, _) => repaints++;
         host.UpdateContent(true, null, live, []);
@@ -1408,6 +1438,16 @@ internal static class TrayTests
             CheckNoClippedText(host, "Full Top causes");
             SaveScreenshot(host, screenshots, $"top-causes-full-{dpi}.png");
         }
+        var thirty = Enumerable.Range(1, 30).Select(i =>
+            Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe")).ToArray();
+        host.UpdateContent(true, null, thirty, []);
+        Check(advice.Text.Contains("CPU") && !advice.Text.Contains("Collecting"),
+            "reaching 30 saved causes replaces the collecting message with a possible CPU improvement");
+        CheckNoClippedText(host, "Main Bottleneck recommendation");
+        SaveScreenshot(host, screenshots, "main-bottleneck-advice.png");
+        view.Clear();
+        Check(causes.Count == 0 && advice.Text.Contains("0 of 30 incidents"),
+            "clearing history clears the card and the ranked incidents");
         host.Hide();
     }
 

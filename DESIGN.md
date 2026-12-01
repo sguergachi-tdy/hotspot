@@ -30,3 +30,7 @@ Prioritize signal over noise. Show what is wrong, the evidence, and a useful act
 - Put Capture now first and the power-mode action beside it in a fixed bottom control strip with no divider rule. Put Task Manager at the right edge, available even when monitoring is offline. Keep Capture now and Task Manager in place when the power action is hidden. Hide the power action and its recommendation if Best performance is already saved for the active source, including while reviewing an incident. Do not add a background power-mode status sentence or replace another diagnosis's useful next step with one.
 - Size title-bar pin and close glyphs to match the app title text while preserving their existing click-target size.
 - In the incident viewer, replace the main measurements with only the five additional measurements when the user presses the down arrow. Pressing the up arrow restores the main set. Keep the arrow borderless, immediately below the last metric label on the left, and give it a plain screen-reader name.
+
+## Top causes
+
+- Show Main Bottleneck above the ranked incidents. Count the same distinct saved incidents as the list; until 30, show progress. After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the card too.
