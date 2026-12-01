@@ -9,6 +9,7 @@ namespace Hotspot.Tray;
 internal static class IncidentPresentation
 {
     private const long MsPerSecond = 1000;
+    private const long BytesPerMb = 1024 * 1024;
     /// <summary>Preserves the analyzer's ranked cause, preferring a resource finding over the wake-delay symptom; an unexplained stall outranks unconfirmed load.</summary>
     public static FindingRow? Cause(ServiceMessage message) =>
         message.Findings.FirstOrDefault(f => f.Category != "latency") ?? message.Findings.FirstOrDefault();
@@ -22,9 +23,37 @@ internal static class IncidentPresentation
                 Culprit = process.Name,
                 Pid = process.Pid,
                 Created = process.Created,
-                Detail = $"Private memory: {process.PrivateBytes / (1024 * 1024):N0} MB."
+                Detail = $"Private memory: {process.PrivateBytes / BytesPerMb:N0} MB."
             }
             : null;
+
+    /// <summary>Shows the relevant top process's measured share without changing the suspected cause.</summary>
+    public static (string Text, int MemoryNameStart) LiveTopProcess(ServiceMessage message)
+    {
+        FindingRow? cause = Cause(message);
+        bool memory = cause?.Category == "memory";
+        if (!memory && cause?.Category is not ("cpu" or "cpu-core" or "cpu-queue")) return ("", -1);
+        ProcessRow? process = (memory ? message.TopMemory : message.TopCpu).FirstOrDefault();
+        if (process is null) return (memory ? "Top memory user: Not identified" : "", -1);
+
+        double? percent = !memory ? process.Cpu
+            : process.PrivateWorkingSetBytes >= 0 && message.TotalMemoryMb > 0 && double.IsFinite(message.TotalMemoryMb)
+                ? 100.0 * process.PrivateWorkingSetBytes / BytesPerMb / message.TotalMemoryMb : null;
+        string prefix = memory ? "Top memory user: " : "Top CPU user: ";
+        string usage = "";
+        if (percent is double value && value is >= 0 and <= 100)
+        {
+            const double smallestReading = 0.1;
+            string reading = value is > 0 and < smallestReading ? $"<{smallestReading:0.#}" : $"{value:0.#}";
+            usage = $"{reading}% of {(memory ? "RAM" : "CPU")}";
+        }
+        if (!memory && process.Pid > 0 && process.Pid == cause?.Pid)
+            return (usage.Length > 0 ? prefix + usage : "", -1);
+
+        string name = string.IsNullOrWhiteSpace(process.Name) ? $"PID {process.Pid}" : process.Name;
+        if (usage.Length > 0) prefix += $"{usage} / ";
+        return (prefix + name, memory ? prefix.Length : -1);
+    }
 
     /// <summary>Names the implicated process or driver; an unexplained stall never acquires a guessed culprit.</summary>
     public static string Who(ServiceMessage message) => Cause(message) is { } finding
@@ -322,7 +351,7 @@ internal sealed class DiagnosisView : UserControl
     private readonly Label _clues = new DarkLabel(compact: true) { AutoEllipsis = true };
     private readonly KillCommand _kill = new();
     private readonly KillCommand _topMemoryKill = new();
-    private readonly Label _topMemoryUser = new DarkLabel(compact: true) { AutoEllipsis = true };
+    private readonly DarkLabel _topProcess = new(compact: true) { AutoEllipsis = true };
     private readonly Button _powerModeButton;
     private Button? _captureButton;
     private readonly IPowerModeController _powerModeController;
@@ -340,6 +369,8 @@ internal sealed class DiagnosisView : UserControl
     private bool _switchingPowerMode;
     private bool _openPowerSettings;
     private long _powerModeActionVersion;
+    private int _topMemoryNameStart = -1;
+    private bool _topProcessHovered;
 
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
@@ -373,7 +404,8 @@ internal sealed class DiagnosisView : UserControl
         _clues.Font = _meta;
         _kill.Button.Font = _meta;
         _topMemoryKill.Button.Font = _meta;
-        _topMemoryUser.Font = _meta;
+        _topMemoryKill.Button.HoverColor = DarkUi.Accent;
+        _topProcess.Font = _meta;
         _powerModeButton.AccessibleDescription =
             "Changes Best performance for the current power source only. It may use more battery.";
         _what.ForeColor = DarkUi.Accent;
@@ -382,11 +414,20 @@ internal sealed class DiagnosisView : UserControl
         _clues.ForeColor = DarkUi.Muted;
         _kill.Changed += Render;
         _topMemoryKill.Changed += Render;
+        _topProcess.MouseEnter += (_, _) => { _topProcessHovered = true; UpdateTopMemoryHighlight(); };
+        _topProcess.MouseLeave += (_, _) => { _topProcessHovered = false; UpdateTopMemoryHighlight(); };
+        _topProcess.VisibleChanged += (_, _) =>
+        {
+            if (!_topProcess.Visible) _topProcessHovered = false;
+            UpdateTopMemoryHighlight();
+        };
+        _topMemoryKill.Button.MouseEnter += (_, _) => UpdateTopMemoryHighlight();
+        _topMemoryKill.Button.MouseLeave += (_, _) => UpdateTopMemoryHighlight();
         VisibleChanged += (_, _) => { if (!Visible) { _kill.Disarm(); _topMemoryKill.Disarm(); } };
         Controls.Add(_powerModeButton);
         Controls.Add(_kill.Button);
         Controls.Add(_topMemoryKill.Button);
-        Controls.Add(_topMemoryUser);
+        Controls.Add(_topProcess);
         Controls.Add(_clues);
         Controls.Add(_next);
         Controls.Add(_evidence);
@@ -513,14 +554,12 @@ internal sealed class DiagnosisView : UserControl
             ? "" : IncidentPresentation.NextStep(message);
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
-        bool showTopMemory = _compact && message is not null &&
-            IncidentPresentation.Cause(message)?.Category == "memory";
-        ProcessRow? topMemory = showTopMemory ? message!.TopMemory.FirstOrDefault() : null;
-        _topMemoryUser.Text = !showTopMemory ? "" : _topMemoryKill.Line ??
-            $"Top memory user: {(topMemory is null ? "Not identified" :
-                string.IsNullOrWhiteSpace(topMemory.Name) ? $"PID {topMemory.Pid}" : topMemory.Name)}";
-        _topMemoryUser.AccessibleDescription = _topMemoryUser.Text;
-        _topMemoryUser.ForeColor = _topMemoryKill.Line is not null ? _topMemoryKill.LineColor : DarkUi.Muted;
+        string? topMemoryKillLine = _compact && message is not null &&
+            IncidentPresentation.Cause(message)?.Category == "memory" ? _topMemoryKill.Line : null;
+        (string topProcessText, _topMemoryNameStart) = !_compact || message is null ? ("", -1)
+            : topMemoryKillLine is not null ? (topMemoryKillLine, -1) : IncidentPresentation.LiveTopProcess(message);
+        _topProcess.Text = _topProcess.AccessibleDescription = topProcessText;
+        _topProcess.ForeColor = topMemoryKillLine is not null ? _topMemoryKill.LineColor : DarkUi.Muted;
         _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
             (_powerModeFeedback is null || _openPowerSettings);
         _powerModeButton.Enabled = !_switchingPowerMode;
@@ -534,12 +573,23 @@ internal sealed class DiagnosisView : UserControl
         _tip.SetToolTip(_who, _who.Text);
         _tip.SetToolTip(_evidence, _evidence.Text);
         _tip.SetToolTip(_next, _next.Text);
-        _tip.SetToolTip(_topMemoryUser, _topMemoryUser.Text);
+        _tip.SetToolTip(_topProcess, _topProcess.Text);
         _tip.SetToolTip(_clues, _clues.Text);
         AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text,
-                _topMemoryUser.Text, _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
+                _topProcess.Text, _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
             .Where(text => text.Length > 0).Select(text => text.TrimEnd('.')));
         Arrange();
+        UpdateTopMemoryHighlight();
+    }
+
+    /// <summary>Pairs the process name with the available Kill action without colouring its caption or usage.</summary>
+    private void UpdateTopMemoryHighlight()
+    {
+        TerminalButton button = _topMemoryKill.Button;
+        bool available = _topMemoryNameStart >= 0 && button.Visible && button.Enabled && !button.Armed;
+        button.SetCompanionHover(available && _topProcessHovered);
+        _topProcess.SetSuffixColor(_topMemoryNameStart,
+            available && (_topProcessHovered || button.Hover) ? DarkUi.Accent : DarkUi.Text);
     }
 
     /// <summary>Stacks non-empty lines at measured heights, with evidence wrapped to two lines.
@@ -558,7 +608,7 @@ internal sealed class DiagnosisView : UserControl
             DarkUi.LineHeight(_nameFont, DeviceDpi) +
             reservedEvidence;
         int width = ClientSize.Width, y = Padding.Top;
-        foreach (Label label in (Label[])[_what, _who, _evidence, _next, _topMemoryUser, _clues])
+        foreach (Label label in (Label[])[_what, _who, _evidence, _next, _topProcess, _clues])
         {
             bool shown = label.Text.Length > 0;
             label.Visible = shown;
@@ -581,14 +631,17 @@ internal sealed class DiagnosisView : UserControl
             int height = label == _next || label == _clues ? followUpLine
                 : wraps ? wrappedEvidence : DarkUi.LineHeight(label.Font, DeviceDpi);
             int labelWidth = width;
-            KillCommand? lineCommand = label == _who ? _kill : label == _topMemoryUser ? _topMemoryKill : null;
+            KillCommand? lineCommand = label == _who ? _kill : label == _topProcess ? _topMemoryKill : null;
             if (lineCommand is not null && lineCommand.Button.Visible)
             {
                 lineCommand.Button.FitTo(height);
                 lineCommand.Button.Location = new Point(width - lineCommand.Button.Width, y);
                 labelWidth = Math.Max(0, lineCommand.Button.Left - DarkUi.Scale(DarkUi.ItemGap, DeviceDpi));
             }
-            label.SetBounds(0, y, labelWidth, height);
+            // Pull the recommendation toward the process row without changing the gap before Last incident.
+            int inset = label == _next && _topProcess.Text.Length > 0 && _kill.Line is null
+                ? Math.Clamp(height - DarkUi.TextHeight(_meta), 0, actionGap) : 0;
+            label.SetBounds(0, y + inset, labelWidth, height - inset);
             y += height;
         }
         int heightNeeded = _compact ? y + Padding.Bottom : ReservedHeight;

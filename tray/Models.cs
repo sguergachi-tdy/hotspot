@@ -5,10 +5,13 @@ internal sealed class ProcessRow
 {
     public int Pid { get; init; }
     public string Name { get; init; } = "";
+    /// <summary>Share of total CPU capacity across all logical processors.</summary>
     public double Cpu { get; init; }
     public double HardFaults { get; init; }
     public double IoBytes { get; init; }
     public long PrivateBytes { get; init; }
+    /// <summary>Private pages currently in physical RAM, or -1 when not measured.</summary>
+    public long PrivateWorkingSetBytes { get; init; } = -1;
     /// <summary>Process creation time, used with the PID to identify the exact process instance.</summary>
     public long Created { get; init; }
     /// <summary>Share of the system's busiest GPU engine, the one in the sample's GPU load (GPU list only).</summary>

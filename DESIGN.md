@@ -17,7 +17,8 @@ Prioritize signal over noise. Show what is wrong, the evidence, and a useful act
 
 - Lead with the suspected bottleneck and the app or resource involved. Say when the cause is unknown.
 - Use at most one short line of evidence, such as `RAM at 92%`. Don't repeat the graphs as a list of readings or add MB totals, free space, or per-process breakdowns to that line.
-- When memory pressure is the diagnosis, show the top memory user and a guarded, two-step Kill action below `Close apps you don't need.` Keep the named process as context, not as the diagnosed cause; omit Kill if its exact process instance cannot be verified.
+- When memory pressure is the diagnosis, keep the top memory user close below `Close apps you don't need.` Name the app with the largest private allocation, and show its private pages currently in RAM as a percentage of total physical RAM when measured. Keep it as context, not as the diagnosed cause. Show the app name in white; when the two-step Kill action is available, hovering the name or button highlights both in orange. Confirmation stays red.
+- For CPU contention, a busy core, or work waiting for CPU, show the busiest process's share of CPU capacity across all logical processors. Don't repeat its name if it is already the diagnosed app.
 - Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
 - For a power-mode diagnosis, make the next step a direct Best performance action. Change only the active AC or battery setting, confirm the effective mode, and offer Windows Power settings if it was not applied.
 - In Live and incident reports, keep the next step and its `Also:` line close together as one group, separate from the evidence.

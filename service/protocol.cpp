@@ -17,8 +17,9 @@ void writeProcesses(JsonWriter& w, std::string_view name, const std::vector<Proc
         .field("ioBytes", p.ioBytesPerSec)
         .field("privateBytes", p.privateBytes)
         .field("created", p.createTime)
-        .field("gpu", p.gpuPercent)
-        .endObject();
+        .field("gpu", p.gpuPercent);
+    if (p.privateWorkingSetBytes >= 0) w.field("privateWorkingSetBytes", p.privateWorkingSetBytes);
+    w.endObject();
   }
   w.endArray();
 }

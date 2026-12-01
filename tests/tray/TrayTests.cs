@@ -137,9 +137,10 @@ internal static class TrayTests
             double.IsNaN(SignalMetric.PageTraffic.Value(oldSample)) && oldSample.CpuLimitFlags == -1,
             "older captures keep CPU limits, per-core usage, queues and page traffic unavailable");
         var topMemorySample = ServiceConnection.Parse(
-            """{"type":"sample","topMemory":[{"pid":99,"name":"memory-user.exe","privateBytes":123,"created":456}]}""");
-        Check(topMemorySample is not null && topMemorySample.TopMemory is [{ Pid: 99, Name: "memory-user.exe", PrivateBytes: 123, Created: 456 }],
-            "the top memory process keeps its creation time when read from the collector");
+            """{"type":"sample","topMemory":[{"pid":99,"name":"memory-user.exe","privateBytes":123,"created":456,"privateWorkingSetBytes":78}]}""");
+        Check(topMemorySample is not null && topMemorySample.TopMemory is
+            [{ Pid: 99, Name: "memory-user.exe", PrivateBytes: 123, Created: 456, PrivateWorkingSetBytes: 78 }],
+            "the top memory process keeps its private RAM separate from its private allocation");
         var contention = ServiceConnection.Parse("""
             {"type":"sample","maxCoreCpu":99,"cpuPerformanceLimit":70,"cpuLimitFlags":2,
              "processorQueue":24,"logicalProcessors":8,"pagesInput":1000,"pagesOutput":500}
@@ -218,6 +219,9 @@ internal static class TrayTests
             "RAM is 99% full (64 MB free).", "unattributed RAM evidence does not show a process value or an empty line");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
+        Check(IncidentPresentation.LiveTopProcess(new ServiceMessage { TopCpu = first.TopCpu,
+            Findings = [new FindingRow { Category = "cpu-core", Culprit = "Core 3" }] }).Text == "Top CPU user: 88% of CPU / render-worker.exe",
+            "a busy core names the biggest CPU user as context, using its share across all cores");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
             "unknown finding does not implicate the System process");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" },
@@ -1796,8 +1800,9 @@ internal static class TrayTests
             var evidence = (Label)Get(view, "_evidence")!;
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
+            int gap = next.Top - evidence.Bottom;
             Check(evidence.Text == "RAM at 92%" && evidence.Height == DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
-                next.Top == evidence.Bottom && !rest.Contains(';'),
+                gap >= 0 && gap <= DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
                 "Live RAM evidence shows just the percentage on one line");
             Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
                 "a live suspect attributed to one process offers a named, accessible kill command");
@@ -1816,7 +1821,7 @@ internal static class TrayTests
             string decoding = (string)shown.Invoke(kill, ["kill"])!;
             Check(!SystemInformation.UIEffectsEnabled || decoding.Length == 4 && decoding != "kill",
                 $"hover decodes the word through same-width terminal glyphs ({decoding})");
-            Pump(SettleMs);
+            PumpEvents(SettleMs);
             Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill) && (string)shown.Invoke(kill, ["kill"])! == "kill",
                 "hover eases the command fully into its red, framed state and the word locks in");
             kill.Pressed = true;
@@ -1829,7 +1834,7 @@ internal static class TrayTests
             Check(InkRight(flyout, kill) == restingRight, "hover does not move the closing bracket");
             SaveScreenshot(flyout, screenshots, "kill-hover.png");
             Mouse(kill, "OnMouseLeave", Point.Empty);
-            Pump(SettleMs);
+            PumpEvents(SettleMs);
             Check((float)Get(kill, "_progress")! == 0 && !HasDanger(kill), "leaving eases the command back to rest");
 
             FindingRow? hungTarget = ProcessKiller.IdentifyWindowOwner(victim.Id);
@@ -1925,12 +1930,6 @@ internal static class TrayTests
         }
         RunRecentKillChecks(screenshots);
 
-        static void Pump(int ms)
-        {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(5); }
-        }
-
         static bool HasDanger(Control control)
         {
             using var bitmap = new Bitmap(control.Width, control.Height);
@@ -1946,6 +1945,7 @@ internal static class TrayTests
     private static void RunTopMemoryChecks(string? screenshots)
     {
         const int KillTimeoutMs = 5000;
+        const int HoverSettleMs = 300;
         using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
         {
             CreateNoWindow = true, UseShellExecute = false
@@ -1953,15 +1953,18 @@ internal static class TrayTests
         try
         {
             long created = victim.StartTime.ToFileTimeUtc();
-            ProcessRow User(long instance) => new()
+            const long MiB = 1024 * 1024;
+            ProcessRow User(long instance, long residentBytes) => new()
             {
-                Pid = victim.Id, Name = "ping.exe", Created = instance, PrivateBytes = 512L * 1024 * 1024
+                Pid = victim.Id, Name = "ping.exe", Created = instance, PrivateBytes = 512 * MiB,
+                PrivateWorkingSetBytes = residentBytes
             };
-            ServiceMessage Live(long instance, bool includeUser = true) => new()
+            ServiceMessage Live(long instance, long residentBytes = 256 * MiB, bool includeUser = true) => new()
             {
                 Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "warn", MemoryLoad = 92,
+                TotalMemoryMb = 2048,
                 Findings = [new FindingRow { Category = "memory", Culprit = "System memory", Detail = "RAM 92% used (1203 MB free)." }],
-                TopMemory = includeUser ? [User(instance)] : []
+                TopMemory = includeUser ? [User(instance, residentBytes)] : []
             };
 
             using var flyout = new FlyoutForm { TopMost = true };
@@ -1972,43 +1975,111 @@ internal static class TrayTests
             var who = (Label)Get(view, "_who")!;
             var evidence = (Label)Get(view, "_evidence")!;
             var next = (Label)Get(view, "_next")!;
-            var topMemory = (Label)Get(view, "_topMemoryUser")!;
+            var topMemory = (Label)Get(view, "_topProcess")!;
             var command = (KillCommand)Get(view, "_topMemoryKill")!;
             TerminalButton kill = command.Button;
+            string topMemoryReading = $"Top memory user: {12.5:0.#}% of RAM / ping.exe";
             Check(who.Text == "System memory" && next.Text == "Close apps you don't need." &&
-                topMemory.Text == "Top memory user: ping.exe" &&
+                topMemory.Text == topMemoryReading &&
                 kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}",
-                "memory pressure keeps System memory as the cause and names the largest app with a guarded Kill action beneath the recommendation");
-            Check(next.Top == evidence.Bottom && topMemory.Top == next.Bottom &&
-                kill.Top == topMemory.Top && kill.Right == view.ClientSize.Width &&
-                topMemory.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
-                "evidence, recommendation, and top memory user use even adjoining line spacing");
+                "memory pressure names the largest app and shows the share of RAM it uses now, not its allocated share");
             SaveScreenshot(flyout, screenshots, "top-memory-kill.png");
-            CheckNoClippedText(flyout, "top memory user");
+            int captionWidth = TextRenderer.MeasureText("Top memory user:", topMemory.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            Check(HasColour(topMemory, DarkUi.Muted, right: captionWidth) &&
+                HasColour(topMemory, DarkUi.Text, left: captionWidth) && !HasColour(kill, DarkUi.Accent),
+                "the process name is white without brightening the caption or Kill at rest");
+            foreach (Control target in new Control[] { topMemory, kill })
+            {
+                Mouse(target, "OnMouseEnter", Point.Empty);
+                PumpEvents(HoverSettleMs);
+                Check(HasColour(topMemory, DarkUi.Accent, left: captionWidth) &&
+                    !HasColour(topMemory, DarkUi.Accent, right: captionWidth) &&
+                    HasColour(kill, DarkUi.Accent) && !HasColour(kill, DarkUi.Danger),
+                    $"hovering {target.GetType().Name} colours only the process name and Kill orange");
+                if (target == kill) SaveScreenshot(flyout, screenshots, "top-memory-kill-hover.png");
+                Mouse(target, "OnMouseLeave", Point.Empty);
+                PumpEvents(HoverSettleMs);
+                Check(HasColour(topMemory, DarkUi.Text, left: captionWidth) && !HasColour(kill, DarkUi.Accent),
+                    "leaving the row restores the white process name and muted Kill");
+            }
+            int originalDpi = flyout.DeviceDpi;
+            foreach (int dpi in new[] { originalDpi, originalDpi * 5 / 4 })
+            {
+                if (flyout.DeviceDpi != dpi) ChangeDpi(flyout, dpi);
+                flyout.Width = flyout.MinimumSize.Width;
+                Check(next.Top > evidence.Bottom && topMemory.Top == next.Bottom &&
+                    topMemory.Top - next.Top < DarkUi.LineHeight(next.Font, view.DeviceDpi) &&
+                    kill.Top == topMemory.Top && kill.Right == view.ClientSize.Width &&
+                    topMemory.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
+                    $"the recommendation and top memory user sit closer together without moving Kill off its row at {dpi} DPI");
+                CheckNoClippedText(flyout, $"top memory user at {dpi} DPI");
+            }
 
             flyout.UpdateContent(true, Live(created + 1), [], []);
+            Mouse(topMemory, "OnMouseEnter", Point.Empty);
+            bool whiteName = HasColour(topMemory, DarkUi.Text, left: captionWidth);
+            Check(topMemory.Text == topMemoryReading && !kill.Visible && whiteName,
+                $"a reused PID leaves the process name white and hides Kill (found '{topMemory.Text}', Kill visible: {kill.Visible}, white name: {whiteName})");
+            Mouse(topMemory, "OnMouseLeave", Point.Empty);
+            flyout.UpdateContent(true, Live(created + 1, residentBytes: -1), [], []);
             Check(topMemory.Text == "Top memory user: ping.exe" && !kill.Visible,
-                "a reused PID keeps the process name as context but hides Kill");
+                "an older sample without resident RAM does not substitute the private allocation");
             flyout.UpdateContent(true, Live(created, includeUser: false), [], []);
             Check(topMemory.Text == "Top memory user: Not identified" && !kill.Visible,
                 "missing process data is stated plainly and never offers Kill");
 
             flyout.UpdateContent(true, Live(created), [], []);
             kill.PerformClick();
-            Check(kill.Armed && topMemory.Text == $"$ kill -9 {victim.Id} ping.exe" && !victim.HasExited,
-                "the first Kill click only prints the exact command and waits for confirmation");
+            Check(kill.Armed && HasColour(kill, DarkUi.Danger) &&
+                topMemory.Text == $"$ kill -9 {victim.Id} ping.exe" && !victim.HasExited,
+                "the first Kill click prints the exact command and waits for confirmation in red");
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             kill.PerformClick();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
             Check(victim.WaitForExit(KillTimeoutMs) && topMemory.Text == $"killed {victim.Id} ping.exe",
                 "confirming the top-memory action ends that exact process and reports the result");
+
+            var cpu = new ServiceMessage
+            {
+                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 96,
+                Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", Pid = 42 }],
+                TopCpu = [new ProcessRow { Pid = 42, Name = "render-worker.exe", Cpu = 88 }]
+            };
+            flyout.UpdateContent(true, cpu, [], []);
+            Check(who.Text == "render-worker.exe" && evidence.Text == "CPU at 96%" &&
+                topMemory.Visible && topMemory.Text == "Top CPU user: 88% of CPU" && !kill.Visible,
+                $"Live distinguishes total CPU from the top app's CPU share without repeating its name (found '{evidence.Text}' and '{topMemory.Text}')");
+            SaveScreenshot(flyout, screenshots, "top-cpu-usage.png");
             flyout.Hide();
         }
         finally
         {
             if (!victim.HasExited) victim.Kill();
         }
+
+        static bool HasColour(Control control, Color colour, int left = 0, int right = int.MaxValue)
+        {
+            const int InkTolerance = 12;
+            using var bitmap = new Bitmap(control.Width, control.Height);
+            control.DrawToBitmap(bitmap, control.ClientRectangle);
+            for (int x = left; x < Math.Min(right, bitmap.Width); x++)
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                Color pixel = bitmap.GetPixel(x, y);
+                if (Math.Abs(pixel.R - colour.R) <= InkTolerance && Math.Abs(pixel.G - colour.G) <= InkTolerance &&
+                    Math.Abs(pixel.B - colour.B) <= InkTolerance) return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Lets WinForms deliver pointer animation frames before checking the rendered state.</summary>
+    private static void PumpEvents(int milliseconds)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < milliseconds) { Application.DoEvents(); Thread.Sleep(5); }
     }
 
     /// <summary>Verifies Last incident offers to kill its suspect only while that exact instance runs, from the heading line, and really ends it.</summary>

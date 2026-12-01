@@ -322,13 +322,17 @@ void testSystemSampler() {
   constexpr DWORD kTickMs = 1000;
   SystemSampler sampler;
   bool sawProcesses = false;
+  bool sawResidentMemory = false;
   for (int i = 0; i < kAttempts && !sawProcesses; ++i) {
     Sample sample;
     sampler.collect(sample);
     sawProcesses = !sample.topMemory.empty();
+    sawResidentMemory = std::any_of(sample.topMemory.begin(), sample.topMemory.end(),
+                                    [](const ProcessStat& p) { return p.privateWorkingSetBytes > 0; });
     if (!sawProcesses) Sleep(kTickMs);
   }
   CHECK(sawProcesses);
+  CHECK(sawResidentMemory);
   // The CPU clock counter is present on every supported Windows; it needs two collections to form a rate.
   Sample clocked;
   sampler.collect(clocked);
@@ -398,9 +402,9 @@ void testGpuAndClockFindings() {
   CHECK(json.find("\"cpuPerformance\":30.00") != std::string::npos);
   CHECK(json.find("\"topGpu\":[{\"pid\":7,\"name\":\"game.exe\"") != std::string::npos);
   Sample memoryUser;
-  memoryUser.topMemory.push_back({99, "memory-user.exe", 0, 0, 0, 123, 456});
+  memoryUser.topMemory.push_back({99, "memory-user.exe", 0, 0, 0, 123, 456, 0, 78});
   const std::string memoryJson = sampleToJson(memoryUser, assess(memoryUser), {});
-  CHECK(memoryJson.find("\"privateBytes\":123,\"created\":456") != std::string::npos);
+  CHECK(memoryJson.find("\"privateBytes\":123,\"created\":456,\"gpu\":0.00,\"privateWorkingSetBytes\":78") != std::string::npos);
 }
 
 /// New evidence requires measured lag; unavailable counters and idle power saving must not fabricate a thermal cause.

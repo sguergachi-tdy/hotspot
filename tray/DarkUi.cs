@@ -250,12 +250,23 @@ internal static class DarkUi
 internal sealed class DarkLabel : Label
 {
     private readonly bool _compact;
+    private int _suffixStart = -1;
+    private Color _suffixColor;
 
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
     public DarkLabel(bool compact = false)
     {
         _compact = compact;
         DoubleBuffered = true;
+    }
+
+    /// <summary>Colours a trailing part of the text while keeping the full label available to accessibility and tooltips.</summary>
+    internal void SetSuffixColor(int start, Color color)
+    {
+        if (_suffixStart == start && _suffixColor == color) return;
+        _suffixStart = start;
+        _suffixColor = color;
+        Invalidate();
     }
 
     /// <summary>Never shorter than its padding plus one measured line, so a constant height can't clip text in another font, fallback face, or DPI.</summary>
@@ -279,6 +290,20 @@ internal sealed class DarkLabel : Label
             Math.Max(0, Width - Padding.Horizontal), Math.Max(0, Height - Padding.Vertical));
         const TextFormatFlags common = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
         bool singleLine = bounds.Height < 2 * Font.Height;
+        if (singleLine && _suffixStart > 0 && _suffixStart < Text.Length)
+        {
+            string prefix = Text[.._suffixStart];
+            int width = TextRenderer.MeasureText(e.Graphics, prefix, Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            if (width < bounds.Width)
+            {
+                DarkUi.Write(e.Graphics, prefix, Font, bounds, ForeColor);
+                bounds.X += width;
+                bounds.Width -= width;
+                DarkUi.Write(e.Graphics, Text[_suffixStart..], Font, bounds, _suffixColor);
+                return;
+            }
+        }
         // TextBoxControl drops a partial last line, so wrapped text ends with an ellipsis instead of cut glyphs.
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
             common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter

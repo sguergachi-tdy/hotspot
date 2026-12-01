@@ -17,6 +17,7 @@ struct ProcessStat {
   uint64_t privateBytes = 0;    // commit charge
   int64_t createTime = 0;       // FILETIME; with pid, identifies this process instance
   double gpuPercent = 0;        // share of the system's busiest GPU engine (the one in Sample::gpuPercent)
+  int64_t privateWorkingSetBytes = -1;  // private pages currently in physical RAM, -1 if not measured
 };
 
 /// Kernel DPC/ISR time attributed to one driver over the last interval.
