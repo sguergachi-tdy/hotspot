@@ -90,6 +90,9 @@ struct Candidate {
   double cpu;
   double faults;
   double io;
+  double ioSharePercent = -1;
+  double ioRead;
+  double ioWrite;
   uint64_t privateBytes;
 };
 
@@ -110,7 +113,8 @@ void selectTop(std::vector<Candidate>& candidates, Metric metric, std::vector<Pr
   for (size_t i = 0; i < n && metric(candidates[i]) > 0; ++i) {
     const Candidate& c = candidates[i];
     const auto pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(c.process->UniqueProcessId));
-    out.push_back({pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes, c.process->CreateTime.QuadPart});
+    out.push_back({pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes, c.process->CreateTime.QuadPart,
+                   0, c.ioSharePercent, c.ioRead, c.ioWrite});
   }
 }
 
@@ -252,16 +256,20 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
       ProcessHistory now{p->CreateTime.QuadPart,
                          static_cast<uint64_t>(p->UserTime.QuadPart + p->KernelTime.QuadPart), p->HardFaultCount,
                          static_cast<uint64_t>(p->ReadTransferCount.QuadPart + p->WriteTransferCount.QuadPart +
-                                               p->OtherTransferCount.QuadPart)};
+                                               p->OtherTransferCount.QuadPart),
+                         static_cast<uint64_t>(p->ReadTransferCount.QuadPart),
+                         static_cast<uint64_t>(p->WriteTransferCount.QuadPart)};
       const auto previous = history_.find(pid);
       if (previous != history_.end() && previous->second.createTime == now.createTime) {
         const ProcessHistory& was = previous->second;
         const double cpu = percentOf(static_cast<double>(now.cpuTime - std::min(now.cpuTime, was.cpuTime)), cpuCapacity);
         const double faults = ratePerSecond(now.hardFaults, was.hardFaults, elapsedSeconds);
         const double io = ratePerSecond(now.ioBytes, was.ioBytes, elapsedSeconds);
+        const double ioRead = ratePerSecond(now.ioReadBytes, was.ioReadBytes, elapsedSeconds);
+        const double ioWrite = ratePerSecond(now.ioWriteBytes, was.ioWriteBytes, elapsedSeconds);
         if (out.hardFaultsPerSec < 0) out.hardFaultsPerSec = 0;
         out.hardFaultsPerSec += faults;
-        candidates.push_back({p, cpu, faults, io, p->PagefileUsage});
+        candidates.push_back({p, cpu, faults, io, -1, ioRead, ioWrite, p->PagefileUsage});
       }
       nextHistory_.emplace(pid, now);
       out.identities.emplace(pid, std::pair{processName(*p, pid), p->CreateTime.QuadPart});
@@ -272,6 +280,10 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
   }
   history_.swap(nextHistory_);
   lastProcessQpc_ = queryStarted;
+
+  double totalIoRate = 0;
+  for (const Candidate& candidate : candidates) totalIoRate += candidate.io;
+  for (Candidate& candidate : candidates) candidate.ioSharePercent = percentOf(candidate.io, totalIoRate);
 
   selectTop(candidates, [](const Candidate& c) { return c.cpu; }, out.topCpu);
   selectTop(candidates, [](const Candidate& c) { return c.faults; }, out.topHardFaults);

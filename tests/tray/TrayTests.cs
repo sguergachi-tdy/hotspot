@@ -110,6 +110,27 @@ internal static class TrayTests
             "a power finding graphs CPU clock");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
+        var storageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe","detail":"disk latency 60 ms; process read 1.2 MB/s, write 0.4 MB/s",
+             "processIoSharePercent":42.5}]}
+            """)!;
+        Check(IncidentPresentation.Who(storageFinding) == "copy.exe (43%)" &&
+            IncidentPresentation.WhoTooltip(storageFinding).Contains("not disk-only") &&
+            IncidentPresentation.WhoTooltip(storageFinding).Contains("not proof"),
+            "storage findings show process I/O share in parentheses and clarify it does not prove disk-delay causation");
+        Check(IncidentPresentation.Evidence(storageFinding) == "disk latency 60 ms; process read 1.2 MB/s, write 0.4 MB/s",
+            "the Storage-delay incident details retain the measured process read and write rates");
+        var oldStorageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe"}]}
+            """)!;
+        Check(IncidentPresentation.Who(oldStorageFinding) == "copy.exe",
+            "older storage findings without a measured process share keep their original culprit label");
+        Check(IncidentPresentation.Who(new ServiceMessage
+        {
+            Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", ProcessIoSharePercent = 42.5 }]
+        }) == "render-worker.exe", "process I/O share is shown only for storage findings");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
             "unknown finding does not implicate the System process");

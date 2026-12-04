@@ -106,11 +106,16 @@ void checkMemory(const Sample& s, std::vector<Finding>& out) {
 void checkDisk(const Sample& s, std::vector<Finding>& out) {
   const Health h = std::max(grade(s.diskLatencyMs, limits::kDiskLatencyWarnMs, limits::kDiskLatencyBadMs),
                             grade(s.diskQueueDepth, limits::kDiskQueueWarn, limits::kDiskQueueBad));
-  const double topMbps = s.topIo.empty() ? 0 : s.topIo.front().ioBytesPerSec / kBytesPerMb;
+  const size_t before = out.size();
+  const std::string processIo = s.topIo.empty() ? "process I/O not identified" :
+      std::format("process read {} MB/s, write {} MB/s",
+                  fixed(s.topIo.front().ioReadBytesPerSec / kBytesPerMb, kMbpsWidth, 1),
+                  fixed(s.topIo.front().ioWriteBytesPerSec / kBytesPerMb, kMbpsWidth, 1));
   addProcess(out, h, "disk", s.topIo,
-      std::format("disk latency {} ms, queue {}; top I/O {}", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
-                  s.topIo.empty() ? "not identified" : fixed(topMbps, kMbpsWidth, 1) + " MB/s"),
+      std::format("disk latency {} ms, queue {}; {}", fixed(s.diskLatencyMs, kMsWidth), fixed(s.diskQueueDepth, kQueueWidth),
+                  processIo),
       s.diskLatencyMs / 2);
+  if (out.size() > before && !s.topIo.empty()) out.back().processIoSharePercent = s.topIo.front().ioSharePercent;
 }
 
 /// True when a thread woke late enough to be felt, so GPU load or a slow clock can be offered as the reason.

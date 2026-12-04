@@ -17,6 +17,9 @@ struct ProcessStat {
   uint64_t privateBytes = 0;    // commit charge
   int64_t createTime = 0;       // FILETIME; with pid, identifies this process instance
   double gpuPercent = 0;        // share of this process's busiest GPU engine
+  double ioSharePercent = -1;   // share of measured process I/O counters, not disk-only; -1 = unavailable
+  double ioReadBytesPerSec = 0;  // read transfer rate across all process I/O
+  double ioWriteBytesPerSec = 0; // write transfer rate across all process I/O
 };
 
 /// Kernel DPC/ISR time attributed to one driver over the last interval.
@@ -79,6 +82,7 @@ struct Finding {
   double score = 0;
   uint32_t pid = 0;         // the blamed process instance, or 0 when the culprit is not one specific process
   int64_t createTime = 0;   // FILETIME of that instance, so a reused PID is never mistaken for it
+  double processIoSharePercent = -1;  // process-I/O share on disk findings; -1 = unavailable
 };
 
 struct Assessment {

@@ -160,7 +160,19 @@ void testAnalyzer() {
   CHECK(detail(unrankedMemory, "memory").find("largest user not identified") != std::string::npos);
   Sample unrankedDisk = calm;
   unrankedDisk.diskLatencyMs = 100;
-  CHECK(detail(unrankedDisk, "disk").find("top I/O not identified") != std::string::npos);
+  CHECK(detail(unrankedDisk, "disk") == "disk latency  100 ms, queue   0; process I/O not identified");
+  Sample attributedDisk = unrankedDisk;
+  attributedDisk.topIo.push_back({42, "copy.exe", 0, 0, 500, 0, 133000000000000000, 0, 37.5,
+                                  1.5 * 1024 * 1024, 0.3 * 1024 * 1024});
+  const Assessment storage = assess(attributedDisk);
+  const auto diskFinding = std::find_if(storage.findings.begin(), storage.findings.end(),
+                                        [](const Finding& f) { return f.category == "disk"; });
+  CHECK(diskFinding != storage.findings.end() && diskFinding->culprit == "copy.exe" &&
+        diskFinding->processIoSharePercent == 37.5);
+  CHECK(diskFinding != storage.findings.end() && diskFinding->detail.find("1.5 MB/s") != std::string::npos &&
+        diskFinding->detail.find("0.3 MB/s") != std::string::npos);
+  CHECK(diskFinding != storage.findings.end() &&
+        sampleToJson(attributedDisk, storage, {}).find("\"processIoSharePercent\":37.50") != std::string::npos);
   Sample paged = calm;
   paged.hardFaultsPerSec = 2300;
   paged.topHardFaults.push_back({42, "hog.exe", 0, 1000});
