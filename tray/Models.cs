@@ -136,7 +136,10 @@ internal sealed class ServiceMessage
     public long Start { get; init; }
     public long End { get; init; }
     public bool Marked { get; init; }
+    public string Freeze { get; init; } = "";
     public string Timeline { get; init; } = "";
     public double PeakRtLateMs { get; init; }
     public double PeakNormalLateMs { get; init; }
+
+    internal (long Start, long End, bool Marked, string Freeze) IncidentKey => (Start, End, Marked, Freeze);
 }

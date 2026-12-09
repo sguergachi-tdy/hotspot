@@ -34,3 +34,8 @@ Prioritize signal over noise. Show what is wrong, the evidence, and a useful act
 ## Top causes
 
 - Label the recommendation `Current System Bottleneck` and the ranked list `Top Bottleneck`, both in yellow, with a section-sized gap between them. Keep cause names white and use neutral shading for hover and keyboard focus. Use larger, bold text for a supported suggestion and a muted grey subtitle for its incident count and duration. Count the same distinct saved incidents as the list; until 30, show progress. After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the recommendation too.
+
+## History
+
+- App and mouse freezes appear as separate incidents, with sub-second durations shown in milliseconds. The app duration measures from the first missed foreground-window probe through the next reply (or the last timeout if the window closes or loses focus); it is not the exact moment the app stopped or resumed. The report shows what the app's main window thread was waiting on when Windows can tell, or `Cause not identified`. Apps running as administrator can't be inspected.
+- Mouse incidents require delayed relative input or a brief delivery gap during movement, followed by a catch-up jump. Stopping and resuming normal movement is not a freeze, though a sudden flick after a pause can resemble a catch-up jump. The report distinguishes late input from a burst after a gap; Raw Input cannot identify the driver or device fault, prove that the visible cursor stopped, or detect a freeze that leaves no catch-up evidence.

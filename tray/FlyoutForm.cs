@@ -351,7 +351,7 @@ internal sealed class FlyoutForm : DarkWindow
             SetStatusPadding(showHungStatus);
             _live.PerformLayout();
         }
-        string text = unresponsive is null ? _captureStatus : $"Not responding: {unresponsive.Process} / {unresponsive.Duration.TotalSeconds:0}s";
+        string text = unresponsive is null ? _captureStatus : $"Not responding: {unresponsive.Process} / {IncidentPresentation.FreezeDuration((long)unresponsive.Duration.TotalMilliseconds)}";
         _status.Visible = showHungStatus || text.Length > 0;
         RenderCommandLine(_status, _hungKill, text, unresponsive is null ? DarkUi.Muted : DarkUi.Accent);
     }

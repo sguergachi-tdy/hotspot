@@ -1,5 +1,8 @@
 #include "protocol.h"
 
+#include <charconv>
+#include <windows.h>
+
 #include "json.h"
 
 namespace hs {
@@ -40,7 +43,53 @@ void writeFindings(JsonWriter& w, const std::vector<Finding>& findings) {
   w.endArray();
 }
 
+/// Takes the next space-delimited field, leaving the rest intact.
+std::string_view takeField(std::string_view& command) {
+  const auto end = command.find(' ');
+  if (end == std::string_view::npos) return {};
+  const auto field = command.substr(0, end);
+  command.remove_prefix(end + 1);
+  return field;
+}
+
+bool readTimestamp(std::string_view text, int64_t& value) {
+  if (text.empty()) return false;
+  const char* end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  return result.ec == std::errc{} && result.ptr == end && value > 0;
+}
+
+bool validFreezeText(std::string_view text, size_t limit) {
+  return !text.empty() && text.size() <= limit &&
+         text.find_first_of("\r\n\t") == std::string_view::npos && text.find('\0') == std::string_view::npos &&
+         MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0) > 0;
+}
+
 }  // namespace
+
+std::optional<Incident> readFreezeCommand(std::string_view command, int64_t nowMs) {
+  constexpr int64_t kClockSkewMs = 5'000;
+  if (takeField(command) != "freeze") return std::nullopt;
+  const std::string_view kind = takeField(command);
+  if (kind != "app" && kind != "mouse") return std::nullopt;
+  Incident incident;
+  if (!readTimestamp(takeField(command), incident.startMs) || !readTimestamp(takeField(command), incident.endMs) ||
+      incident.endMs <= incident.startMs || incident.endMs > nowMs + kClockSkewMs)
+    return std::nullopt;
+
+  const auto separator = command.find('\t');
+  if (separator == std::string_view::npos) return std::nullopt;
+  const auto app = command.substr(0, separator);
+  const auto detail = command.substr(separator + 1);
+  if (!validFreezeText(app, 160) || !validFreezeText(detail, 240)) return std::nullopt;
+
+  incident.freeze = kind;
+  incident.stall = true;
+  incident.worst = Health::Warn;
+  incident.summary = kind == "app" ? std::string(app) + " stopped responding" : "Mouse input stalled";
+  incident.findings.push_back({incident.freeze + "-freeze", std::string(app), std::string(detail)});
+  return incident;
+}
 
 std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStatus& capture) {
   JsonWriter w;
@@ -128,6 +177,7 @@ std::string incidentToJson(const Incident& incident, const std::string& timeline
       .field("peakNormalLateMs", incident.peakNormalLatenessMs)
       .field("summary", incident.summary)
       .field("timeline", timelinePath);
+  if (!incident.freeze.empty()) w.field("freeze", incident.freeze);
   writeFindings(w, incident.findings);
   w.endObject();
   return w.str();

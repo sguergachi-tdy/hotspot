@@ -13,9 +13,9 @@ internal readonly record struct BottleneckAdviceText(string Text, string Evidenc
 /// <summary>Ranks recurring and high-impact causes across every saved incident.</summary>
 internal static class CauseRanking
 {
-    /// <summary>Reduces an incident to its cause, or null for a capture with nothing measured, which implicates no one.</summary>
+    /// <summary>Reduces system incidents to their cause; an affected app or mouse does not identify a system bottleneck.</summary>
     public static CauseSample? Sample(ServiceMessage incident) =>
-        IncidentPresentation.Cause(incident) is null && !incident.Stall ? null
+        incident.Freeze.Length != 0 || (IncidentPresentation.Cause(incident) is null && !incident.Stall) ? null
             : new CauseSample(IncidentPresentation.Who(incident), IncidentPresentation.What(incident), incident.Start,
                 IncidentPresentation.DurationMs(incident), IncidentPresentation.Cause(incident)?.Category ?? "",
                 IncidentPresentation.Cause(incident)?.Detail ?? "");
@@ -273,8 +273,8 @@ internal sealed class TopCausesView : UserControl
         bool added = false;
         foreach (ServiceMessage incident in incidents)
         {
-            if (!_known.Add((incident.Start, incident.End, incident.Marked))) continue;
-            if (CauseRanking.Sample(incident) is { } sample) _samples.Add(sample);
+            if (CauseRanking.Sample(incident) is { } sample && _known.Add((incident.Start, incident.End, incident.Marked)))
+                _samples.Add(sample);
             added = true;
         }
         return added;

@@ -3,6 +3,7 @@
 #include <format>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 
 #include "incident_history.h"
 #include "protocol.h"
@@ -161,14 +162,19 @@ void Monitor::tick() {
   capture_.tick(sample.unixMs, assessment.health, assessment.stall);
   const CaptureStatus captureStatus = capture_.status();
   const std::string line = sampleToJson(sample, assessment, captureStatus);
+  std::deque<Incident> freezes;
+  bool clear = false;
   {
     std::lock_guard lock(backlogMutex_);
     lastSampleLine_ = line;
+    freezes.swap(pendingFreezes_);
+    clear = std::exchange(clearRequested_, false);
   }
   pipe_.broadcast(line);
   history_.add(sample, line, assessment);
 
-  if (clearRequested_.exchange(false)) writer_.post("clear", [this] { clearIncidents(); });
+  if (clear) writer_.post("clear", [this] { clearIncidents(); });
+  for (const auto& freeze : freezes) recordIncident(freeze);
   if (auto incident = episodes_.onTick(sample.unixMs, sample, assessment)) recordIncident(*incident);
   if (markRequested_.exchange(false)) recordIncident(history_.markedIncident(sample.unixMs, kMarkLookbackMs));
 
@@ -188,7 +194,9 @@ std::string Monitor::writeTimeline(const Incident& incident, const std::string& 
   const std::wstring directory = dataDirectory_ + L"\\captures";
   createDirectoryTree(directory);
   // Zero-padded start/end times keep names unique and in chronological (= pruning) order.
-  const std::wstring path = std::format(L"{}\\incident-{:013}-{:013}.jsonl", directory, incident.startMs, incident.endMs);
+  const std::wstring suffix = incident.freeze == "app" ? L"-app" : incident.freeze == "mouse" ? L"-mouse" : L"";
+  const std::wstring path =
+      std::format(L"{}\\incident-{:013}-{:013}{}.jsonl", directory, incident.startMs, incident.endMs, suffix);
   UniqueHandle file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!file) {
@@ -227,22 +235,41 @@ void Monitor::handleCommand(const std::string& command) {
     markRequested_ = true;
   } else if (command == "clear") {
     logger::info("command: clear");
+    std::lock_guard lock(backlogMutex_);
+    pendingFreezes_.clear();
     clearRequested_ = true;
   } else if (command.starts_with("mode ")) {
     CaptureMode mode;
     if (parseCaptureMode(command.substr(5), mode)) capture_.setMode(mode);
+  } else if (command.starts_with("freeze ")) {
+    auto incident = readFreezeCommand(command, unixMillisNow());
+    if (!incident) {
+      logger::warn("invalid tray freeze report ignored");
+      return;
+    }
+    bool dropped = false;
+    {
+      std::lock_guard lock(backlogMutex_);
+      if (pendingFreezes_.size() >= kRecentIncidents) {
+        pendingFreezes_.pop_front();
+        dropped = true;
+      }
+      pendingFreezes_.push_back(std::move(*incident));
+    }
+    if (dropped) logger::warn("freeze queue full; dropped oldest unsaved report");
   } else {
     logger::warn("unknown command ignored");
   }
 }
 
 void Monitor::recordIncident(const Incident& incident) {
-  std::string timeline = history_.linesForIncident(incident, kTimelineLeadMs);
+  std::string timeline = incident.freeze.empty() ? history_.linesForIncident(incident, kTimelineLeadMs)
+                                                 : history_.linesSince(incident.startMs - kTimelineLeadMs, incident.endMs + kTickMs);
   writer_.post("incident save", [this, incident, timeline = std::move(timeline)] { saveIncident(incident, timeline); });
 }
 
 void Monitor::saveIncident(const Incident& incident, const std::string& timeline) {
-  const std::string line = incidentToJson(incident, writeTimeline(incident, timeline));
+  const std::string line = incidentToJson(incident, timeline.empty() && !incident.freeze.empty() ? "" : writeTimeline(incident, timeline));
   logger::info("incident: {}", incident.summary);
   {
     std::lock_guard lock(backlogMutex_);

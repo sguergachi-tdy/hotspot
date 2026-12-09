@@ -1,8 +1,21 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace Hotspot.Tray;
+
+/// <summary>A desktop freeze measured by the tray and saved by the collector.</summary>
+internal sealed record FreezeObservation(string Kind, long Start, long End, string App, string Evidence)
+{
+    /// <summary>Frames a bounded, single-line report without including window titles.</summary>
+    public string BuildCommand()
+    {
+        string name = string.Concat(App.EnumerateRunes().Take(40)
+            .Select(rune => Rune.IsControl(rune) ? "_" : rune.ToString()));
+        return FormattableString.Invariant($"freeze {Kind} {Start} {End} {name}\t{Evidence}");
+    }
+}
 
 /// <summary>
 /// Keeps a connection to the service pipe forever: reads one JSON message per line, posts each to
@@ -15,6 +28,7 @@ internal sealed class ServiceConnection : IDisposable
     private const int MinBackoffMs = 1000;
     private const int MaxBackoffMs = 10000;
     private const int MaxLineChars = 1024 * 1024;
+    private const int MaxQueuedFreezes = 50;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -24,6 +38,8 @@ internal sealed class ServiceConnection : IDisposable
     private readonly Action _whileDisconnected;
     private readonly CancellationTokenSource _stop = new();
     private readonly object _writeGate = new();
+    private readonly Channel<FreezeObservation> _freezes;
+    private int _droppedFreezes;
     private StreamWriter? _writer;
 
     /// <summary>
@@ -38,11 +54,41 @@ internal sealed class ServiceConnection : IDisposable
         _onMessage = onMessage;
         _onConnectedChanged = onConnectedChanged;
         _whileDisconnected = whileDisconnected;
+        _freezes = Channel.CreateBounded<FreezeObservation>(
+            new BoundedChannelOptions(MaxQueuedFreezes) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
+            _ => Interlocked.Increment(ref _droppedFreezes));
         _ = Task.Run(RunAsync);
+        _ = Task.Run(SendFreezesAsync);
     }
 
     /// <summary>Sends a command line; returns false and logs if disconnected or the write fails.</summary>
-    public bool Send(string command)
+    public bool Send(string command) => SendCommand(command, logDisconnect: true);
+
+    /// <summary>Queues a report without doing pipe or disk I/O on a detector thread.</summary>
+    public void QueueFreeze(FreezeObservation observation) => _freezes.Writer.TryWrite(observation);
+
+    /// <summary>Sends queued reports on a separate worker and holds them across a collector reconnect.</summary>
+    private async Task SendFreezesAsync()
+    {
+        try
+        {
+            await foreach (FreezeObservation freeze in _freezes.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
+            {
+                string command = freeze.BuildCommand();
+                while (!SendCommand(command, logDisconnect: false))
+                    await Task.Delay(MinBackoffMs, _stop.Token).ConfigureAwait(false);
+                int dropped = Interlocked.Exchange(ref _droppedFreezes, 0);
+                if (dropped > 0) TrayLog.Write($"freeze queue full; dropped {dropped} unsent reports");
+            }
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            // Tray is exiting.
+        }
+    }
+
+    /// <summary>Serializes writes with the existing capture, mode and clear commands.</summary>
+    private bool SendCommand(string command, bool logDisconnect)
     {
         lock (_writeGate)
         {
@@ -50,7 +96,7 @@ internal sealed class ServiceConnection : IDisposable
             {
                 if (_writer is null)
                 {
-                    TrayLog.Write($"command not sent (disconnected): {command}");
+                    if (logDisconnect) TrayLog.Write($"command not sent (disconnected): {command}");
                     return false;
                 }
                 _writer.WriteLine(command);
@@ -68,6 +114,7 @@ internal sealed class ServiceConnection : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        _freezes.Writer.TryComplete();
         lock (_writeGate) _writer = null;
     }
 
@@ -135,7 +182,7 @@ internal sealed class ServiceConnection : IDisposable
             if (!validTime || message is null || message.Findings is null || message.Capture is null ||
                 message.TopCpu is null || message.TopHardFaults is null || message.TopIo is null || message.TopMemory is null ||
                 message.TopGpu is null || message.GpuEngine is null || message.PowerMode is null || message.WindowsDrive is null ||
-                message.Drivers is null || message.Summary is null || message.Timeline is null ||
+                message.Drivers is null || message.Summary is null || message.Timeline is null || message.Freeze is not ("" or "app" or "mouse") ||
                 message.Capture.LastFile is null || message.Capture.Mode is null || message.Capture.State is null ||
                 message.Findings.Any(f => f is null || f.Category is null || f.Culprit is null || f.Detail is null) ||
                 message.TopCpu.Any(p => p is null || p.Name is null) ||

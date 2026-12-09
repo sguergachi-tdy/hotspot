@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T22:09:05+00:00",
+  "title": "Design System: Hotspot",
+  "extensions": {
+    "colorMeta": {
+      "panel-black": {
+        "role": "neutral",
+        "displayName": "Panel black"
+      },
+      "graphite-surface": {
+        "role": "neutral",
+        "displayName": "Graphite surface"
+      },
+      "slate-rule": {
+        "role": "neutral",
+        "displayName": "Slate rule"
+      },
+      "frost-text": {
+        "role": "neutral",
+        "displayName": "Frost text"
+      },
+      "ash-muted": {
+        "role": "neutral",
+        "displayName": "Ash muted"
+      },
+      "warm-amber": {
+        "role": "primary",
+        "displayName": "Warm amber"
+      },
+      "high-usage-yellow": {
+        "role": "secondary",
+        "displayName": "High-usage yellow"
+      },
+      "danger-red": {
+        "role": "secondary",
+        "displayName": "Danger red"
+      },
+      "tray-good": {
+        "role": "status",
+        "displayName": "Tray good"
+      },
+      "tray-warn": {
+        "role": "status",
+        "displayName": "Tray warning"
+      },
+      "tray-bad": {
+        "role": "status",
+        "displayName": "Tray bad"
+      },
+      "tray-offline": {
+        "role": "status",
+        "displayName": "Tray offline"
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "The implicated app or resource in a diagnosis."
+      },
+      "recommendation": {
+        "displayName": "Recommendation",
+        "purpose": "A supported suggestion in Top causes."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Evidence, list names, buttons, tabs and search text."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Window title, diagnosis heading, next step, clues, row details, commands and icons."
+      },
+      "icon": {
+        "displayName": "Icon",
+        "purpose": "Title-bar and action glyphs."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "command-hover",
+        "value": "140ms cubic ease-out",
+        "purpose": "Kill command hover in and return to rest; arming is immediate."
+      },
+      {
+        "name": "command-decode",
+        "value": "40ms lead, 35ms per character, 30ms per glyph",
+        "purpose": "The command word decodes through terminal glyphs on hover."
+      },
+      {
+        "name": "command-arm-window",
+        "value": "5000ms",
+        "purpose": "Time allowed for the second press that runs an armed command."
+      },
+      {
+        "name": "command-result",
+        "value": "6000ms",
+        "purpose": "How long a kill result stays visible."
+      },
+      {
+        "name": "scan-sweep",
+        "value": "1600ms",
+        "purpose": "Warm amber sweep across the Copilot scan indicator."
+      },
+      {
+        "name": "cursor-blink",
+        "value": "530ms",
+        "purpose": "Block cursor behind the typed Copilot answer."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Action Button",
+      "kind": "button",
+      "refersTo": "button-action",
+      "description": "Quiet outlined rectangle for every ordinary action.",
+      "html": "<button class=\"ds-btn\">Copy report</button>",
+      "css": ".ds-btn { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10pt; background: #141619; color: #E6E9EF; border: 1px solid #30353D; border-radius: 0; min-height: 32px; padding: 0 8px; } .ds-btn:hover { background: #1D2025; border-color: #A3ACB9; } .ds-btn:hover:active { background: #30353D; } .ds-btn:focus-visible { outline: none; border-color: #E6E9EF; } .ds-btn:disabled { color: #A3ACB9; border-color: #A3ACB9; }"
+    },
+    {
+      "name": "Capture Button",
+      "kind": "button",
+      "refersTo": "button-capture",
+      "description": "The one primary action in Live, in Warm amber.",
+      "html": "<button class=\"ds-btn-capture\">Capture now</button>",
+      "css": ".ds-btn-capture { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10pt; background: #141619; color: #E6B56C; border: 1px solid #E6B56C; border-radius: 0; min-height: 32px; padding: 0 8px; } .ds-btn-capture:hover { background: #1D2025; } .ds-btn-capture:hover:active { background: #30353D; } .ds-btn-capture:focus-visible { outline: none; border-color: #E6E9EF; }"
+    },
+    {
+      "name": "Kill Command",
+      "kind": "custom",
+      "refersTo": "command-kill",
+      "description": "Destructive action written as a terminal command; first press arms, second runs.",
+      "html": "<span class=\"ds-cmd\" tabindex=\"0\">[ kill ]</span> <span class=\"ds-cmd ds-cmd-armed\" tabindex=\"0\">[ confirm ]</span>",
+      "css": ".ds-cmd { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 9pt; color: #A3ACB9; padding: 0 4px; cursor: pointer; transition: color 140ms cubic-bezier(0.33, 1, 0.68, 1); } .ds-cmd:hover, .ds-cmd:focus-visible { color: #F06258; outline: none; } .ds-cmd-armed { color: #F06258; transition: none; }"
+    },
+    {
+      "name": "Tab",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Underlined page selector with no box.",
+      "html": "<nav class=\"ds-tabs\"><a class=\"ds-tab ds-tab-on\">Live</a><a class=\"ds-tab\">History</a><a class=\"ds-tab\">Top causes</a></nav>",
+      "css": ".ds-tabs { display: flex; gap: 8px; background: #141619; } .ds-tab { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10pt; color: #A3ACB9; min-height: 32px; padding-right: 16px; border-bottom: 2px solid transparent; cursor: pointer; } .ds-tab:hover { color: #E6E9EF; border-bottom-color: #30353D; } .ds-tab:focus-visible { color: #E6B56C; outline: none; } .ds-tab-on { color: #E6E9EF; border-bottom-color: #E6B56C; }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Borderless Graphite strip with a search icon area.",
+      "html": "<input class=\"ds-search\" placeholder=\"Search\">",
+      "css": ".ds-search { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10pt; background: #1D2025; color: #E6E9EF; border: none; border-radius: 0; height: 40px; padding: 0 8px 0 32px; } .ds-search::placeholder { color: #A3ACB9; } .ds-search:focus-visible { outline: none; }"
+    },
+    {
+      "name": "List Row",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Two-line row: name and right-aligned time, then 9pt detail and age. No row box.",
+      "html": "<div class=\"ds-row\"><div class=\"ds-row-1\"><span>chrome.exe</span><span>14:02</span></div><div class=\"ds-row-2\"><span>Memory pressure / 12s</span><span>3h ago</span></div></div>",
+      "css": ".ds-row { font-family: 'Cascadia Mono', Consolas, monospace; background: #141619; margin-bottom: 16px; } .ds-row-1, .ds-row-2 { display: flex; justify-content: space-between; gap: 16px; } .ds-row-1 { font-size: 10pt; color: #E6E9EF; } .ds-row-2 { font-size: 9pt; color: #A3ACB9; } .ds-row:hover .ds-row-1 span:first-child { color: #E6B56C; } .ds-row:hover .ds-row-2 { color: #E6E9EF; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Bench Instrument at the Prompt",
+    "overview": "**Creative North Star: \"The Bench Instrument at the Prompt\"**\n\nHotspot is two things in equal measure: a compact diagnostic instrument, like a meter on a test bench, and a restrained command-line tool. It reads one value, names one cause, and offers one action. Everything else waits in the incident report.\n\nTone: utilitarian, direct, spartan, terminal. Clarity above all, with extremely precise typography. Layout comes from spacing, accurate spacing and white space, not boxes. A single monospace face carries the hierarchy through size, weight and colour. Lines are measured, never guessed, so text never clips. Colour is rare: Warm amber marks what matters now, and red appears only for destructive intent.\n\nPrioritize signal over noise. Show what is wrong, the evidence, and a useful action. Omit routine background status and redundant explanations.",
+    "keyCharacteristics": [
+      "One monospace family at four sizes; no second typeface.",
+      "Dark, flat surfaces with 1px rules and square corners; no shadows, cards or gradients.",
+      "An 8px grid; 8px between related items, 16px between sections.",
+      "One accent, Warm amber, for headings, the active trace and the primary action.",
+      "Commands written as text (`[ kill ]`), armed by a first press and run by a second.",
+      "Fixed window sizes: live data never resizes or reflows a window."
+    ],
+    "rules": [
+      {
+        "name": "The One Signal Rule",
+        "body": "*Reusable.* Warm amber is the only accent. If everything is amber, nothing is: use it for the current answer, the current trace and the primary action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Means Destroy Rule",
+        "body": "*Reusable.* Red marks destructive intent, failure, or a reading at the limit. It never decorates and never appears on a control at rest.",
+        "section": "colors"
+      },
+      {
+        "name": "The Display Is Not Detection Rule",
+        "body": "*Hotspot-specific.* The yellow and red graph readings are a display rule only. They do not change how bottlenecks are detected.",
+        "section": "colors"
+      },
+      {
+        "name": "The Measured Line Rule",
+        "body": "*Reusable.* Never hard-code a line height. Measure the font at the current display scale, add 4px, and snap to the grid, so text is never clipped at any DPI.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Face Rule",
+        "body": "*Reusable.* Use one monospace family. Change size, weight or colour before adding a typeface, a box or a divider.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Panel Rule",
+        "body": "*Reusable.* Surfaces are flat at rest. Graphite surface appears only as a band behind data, as an input field, or as a response to hover.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** separate groups with 8px and 16px of white space and a change in type size or colour. *(Reusable)*",
+      "**Do** measure every line at the current display scale and snap it to the 8px grid. *(Reusable)*",
+      "**Do** reserve space for the longest state so live text never resizes a window. *(Reusable)*",
+      "**Do** ask for a second press, within a short window, before anything destructive, and let Esc cancel. *(Reusable)*",
+      "**Do** give every control a keyboard path and a plain screen-reader name; describe what a destructive control keeps and removes. *(Reusable)*",
+      "**Do** respect the Windows setting that turns animation effects off. *(Reusable)*",
+      "**Do** call findings suspected, and qualify activity clues next to the claim. *(Hotspot-specific)*"
+    ],
+    "donts": [
+      "**Don't** use cards, panels, shadows, gradients or rounded corners to build layout. *(Reusable)*",
+      "**Don't** add a second typeface, a second accent, or red on a control at rest. *(Reusable)*",
+      "**Don't** add axis captions, 0-100% labels or instructions to a graph. *(Reusable)*",
+      "**Don't** clip glyphs or show a partly visible row. *(Reusable)*",
+      "**Don't** blame an app for a delay from usage or I/O activity alone. *(Hotspot-specific)*",
+      "**Don't** invent a hardware upgrade from tied, missing or unsupported findings. *(Hotspot-specific)*"
+    ]
+  }
+}

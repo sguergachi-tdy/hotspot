@@ -35,6 +35,7 @@ internal static class TrayTests
             RunCaptureChecks(timeline);
             RunInstallerChecks();
             RunUpdateChecks();
+            RunFreezeChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
             RunPowerModeActionChecks(args.FirstOrDefault());
             RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
@@ -97,6 +98,89 @@ internal static class TrayTests
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>Checks real window-message timeouts and the mouse detector's evidence boundary.</summary>
+    private static void RunFreezeChecks()
+    {
+        var motion = new MouseMotionMonitor();
+        foreach (int time in new[] { 100, 110, 120 })
+            motion.ObserveMotion(time, time, 5, 0);
+        Check(motion.ObserveMotion(420, 420, 8, 0) is null &&
+            motion.ObserveMotion(426, 426, 10, 0) is null && motion.ObserveMotion(432, 432, 11, 0) is null,
+            "a paused hand resuming normal motion does not produce a mouse incident");
+        Check(motion.ObserveMotion(800, 800, 40, 0) is null && motion.ObserveMotion(805, 805, 4, 0) is null &&
+            motion.ObserveMotion(810, 810, 4, 0) is { DurationMs: 368, RecoveredAt: 800, QueuedLate: false },
+            "a delivery gap after ongoing movement needs a catch-up jump and a burst");
+        long wrapped = (long)int.MaxValue + 500;
+        var late = new MouseMotionMonitor();
+        Check(late.ObserveMotion(wrapped, unchecked((int)(wrapped - 375)), 10, 0) is null &&
+            late.ObserveMotion(wrapped + 3, unchecked((int)(wrapped - 372)), 12, 0) is null &&
+            late.ObserveMotion(wrapped + 6, unchecked((int)(wrapped - 369)), 14, 0) is { DurationMs: 375, QueuedLate: true },
+            "late mouse messages need sustained catch-up and keep their age across Windows timestamp wrap");
+        var noJump = new MouseMotionMonitor();
+        Check(noJump.ObserveMotion(600, 300, 35, 0) is null && noJump.ObserveMotion(604, 304, -35, 0) is null &&
+            noJump.ObserveMotion(608, 308, 4, 0) is null, "late messages without net movement are not a catch-up jump");
+        var resumed = new MouseMotionMonitor();
+        Check(resumed.ObserveMotion(4000, 1000, 45, 0) is null && resumed.ObserveMotion(4004, 1004, 45, 0) is null &&
+            resumed.ObserveMotion(4008, 1008, 45, 0) is null, "very stale input does not turn suspend or long idle into a reported freeze");
+
+        var freeze = ServiceConnection.Parse("""
+            {"type":"incident","freeze":"app","start":1000,"end":1350,"stall":true,
+             "findings":[{"category":"app-freeze","culprit":"Test App","detail":"Cause not identified."}]}
+            """)!;
+        Check(IncidentPresentation.Duration(freeze) == "350 ms" && IncidentPresentation.What(freeze) == "App not responding" &&
+            IncidentHistoryView.Matches(freeze, "Test App") && IncidentPresentation.Evidence(freeze) == "Cause not identified.",
+            "History shows the app, measured sub-second duration, and unknown cause");
+        Check(freeze.IncidentKey != new ServiceMessage { Start = 1000, End = 1350, Freeze = "mouse" }.IncidentKey,
+            "a mouse and an app freeze at the same time are separate incidents");
+        Check(CauseRanking.Sample(freeze) is null, "the affected app is not ranked as a system bottleneck");
+        Check(new FreezeObservation("app", 1000, 1350, "App\nName", "Cause not identified.").BuildCommand() ==
+            "freeze app 1000 1350 App_Name\tCause not identified.", "freeze commands cannot include a newline in the app name");
+
+        using var mutex = new Mutex(initiallyOwned: true);
+        using var waiting = new ManualResetEventSlim();
+        var target = new TaskCompletionSource<(Form Form, nint Handle, uint Tid)>();
+        var ui = new Thread(() =>
+        {
+            using var form = new Form { ShowInTaskbar = false };
+            form.Shown += (_, _) => target.SetResult((form, form.Handle, GetCurrentThreadId()));
+            Application.Run(form);
+        }) { IsBackground = true };
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        var (testForm, handle, threadId) = target.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        try
+        {
+            Check(AppFreezeProbe.ProbeWindow(handle) == WindowResponse.Responded, "a responsive real window does not time out");
+            testForm.BeginInvoke(() =>
+            {
+                waiting.Set();
+                // Managed waits on an STA can pump sent messages; use a non-pumping OS wait.
+                if (WaitForSingleObject(mutex.SafeWaitHandle, 5_000) == 0) mutex.ReleaseMutex();
+            });
+            Check(waiting.Wait(TimeSpan.FromSeconds(3)), "the GUI fixture starts its lock wait");
+            WindowResponse blocked = AppFreezeProbe.ProbeWindow(handle);
+            Check(blocked == WindowResponse.TimedOut, $"a real UI thread blocked for less than five seconds times out: {blocked}");
+            var (_, evidence) = AppThreadWait.DescribeWait((uint)Environment.ProcessId, threadId);
+            Check(evidence.Contains("waiting for a lock", StringComparison.Ordinal) ||
+                evidence.Contains(AppThreadWait.AdminLimit, StringComparison.Ordinal),
+                $"captures the real UI thread's mutex wait (or reports that an elevated test app cannot be inspected): {evidence}");
+        }
+        finally
+        {
+            mutex.ReleaseMutex();
+            Check(AppFreezeProbe.ProbeWindow(handle) == WindowResponse.Responded, "the real window can recover");
+            testForm.BeginInvoke(testForm.Close);
+            Check(ui.Join(TimeSpan.FromSeconds(5)), "the GUI fixture shuts down");
+        }
+        Check(AppFreezeProbe.ProbeWindow(handle) == WindowResponse.Unavailable, "a closed window is not a freeze");
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(Microsoft.Win32.SafeHandles.SafeWaitHandle handle, uint milliseconds);
 
     /// <summary>Verifies the compact dark UI, honest evidence, accessible history, and synchronized chart inspection.</summary>
     private static void RunPresentationChecks(string timeline, string? screenshots)
@@ -2485,6 +2569,7 @@ internal static class TrayTests
         var hungProbe = (HungWindowProbe)RuntimeHelpers.GetUninitializedObject(typeof(HungWindowProbe));
         Set(hungProbe, "_current", Array.Empty<HungWindow>());
         Set(tray, "_hungProbe", hungProbe);
+        Set(tray, "_appFreezeProbe", RuntimeHelpers.GetUninitializedObject(typeof(AppFreezeProbe)));
 
         var sample = new ServiceMessage { Type = "sample", Time = 1000, Health = "offline" };
         var marked = new ServiceMessage { Type = "incident", Marked = true, Start = 1000, End = 1000, Timeline = timeline };
