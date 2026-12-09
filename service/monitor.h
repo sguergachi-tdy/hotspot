@@ -66,12 +66,13 @@ class Monitor {
   std::mutex backlogMutex_;
   std::deque<std::string> recentIncidents_;
   std::string lastSampleLine_;
+  std::deque<Incident> pendingFreezes_;
+  bool clearRequested_ = false;
 
   // Tick-thread only (history_ is constructed after pipe_, matching the init list).
   SampleHistory history_;
   bool stopRequested_ = false;
   std::atomic<bool> markRequested_{false};
-  std::atomic<bool> clearRequested_{false};
 
   uint64_t tickCount_ = 0;
   /// How long the last tick's system sample took, for the slow-tick log.

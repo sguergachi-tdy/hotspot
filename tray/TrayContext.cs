@@ -20,6 +20,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<string, Icon> _icons;
     private readonly FlyoutForm _flyout;
     private readonly HungWindowProbe _hungProbe = new();
+    private readonly AppFreezeProbe _appFreezeProbe;
+    private readonly MouseFreezeProbe _mouseFreezeProbe;
     private readonly CollectorSupervisor _collector = new();
     private readonly ServiceConnection _connection;
     private readonly HotkeyWindow _hotkey;
@@ -79,6 +81,8 @@ internal sealed class TrayContext : ApplicationContext
 
         var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _connection = new ServiceConnection(ui, OnMessage, OnConnectedChanged, _collector.EnsureRunning);
+        _appFreezeProbe = new AppFreezeProbe(_connection.QueueFreeze);
+        _mouseFreezeProbe = new MouseFreezeProbe(_connection.QueueFreeze);
         _refreshTimer = new System.Windows.Forms.Timer { Interval = UiRefreshIntervalMs };
         _refreshTimer.Tick += (_, _) => Refresh();
         _refreshTimer.Start();
@@ -90,6 +94,8 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (disposing)
         {
+            _mouseFreezeProbe.Dispose();
+            _appFreezeProbe.Dispose();
             _connection.Dispose();
             _refreshTimer.Dispose();
             _hungProbe.Dispose();
@@ -116,7 +122,7 @@ internal sealed class TrayContext : ApplicationContext
             LinkedListNode<ServiceMessage>? duplicate = _incidents.First;
             while (duplicate is not null)
             {
-                if (duplicate.Value.Start == message.Start && duplicate.Value.End == message.End && duplicate.Value.Marked == message.Marked)
+                if (duplicate.Value.IncidentKey == message.IncidentKey)
                 {
                     _incidents.Remove(duplicate);
                     break;
@@ -191,7 +197,7 @@ internal sealed class TrayContext : ApplicationContext
     /// <summary>Shows a balloon for a fresh stall incident, at most once per cooldown (backlog incidents are old and skipped).</summary>
     private void MaybeNotify(ServiceMessage incident)
     {
-        if (!incident.Stall || _lastSample is null) return; // Backlog precedes the first live sample.
+        if (!incident.Stall || incident.Freeze.Length != 0 || _lastSample is null) return; // Backlog precedes the first live sample.
         DateTime end = DateTimeOffset.FromUnixTimeMilliseconds(incident.End).UtcDateTime;
         DateTime now = DateTime.UtcNow;
         if (now - end > FreshIncident || now - _lastBalloon < BalloonCooldown) return;
@@ -217,7 +223,8 @@ internal sealed class TrayContext : ApplicationContext
         string status = CaptureStatus;
         if (_lastSample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastSample.Time > StaleSample.TotalMilliseconds)
             status = "Data delayed / " + status;
-        _flyout.UpdateContent(_connected, _lastSample, _incidents, _hungProbe.Current, _capturePending, status);
+        _flyout.UpdateContent(_connected, _lastSample, _incidents,
+            _appFreezeProbe.Current is { } app ? [app] : _hungProbe.Current, _capturePending, status);
     }
 
     /// <summary>Explains delayed completion without falsely cancelling or submitting a duplicate capture.</summary>

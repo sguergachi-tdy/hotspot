@@ -738,7 +738,7 @@ internal sealed class IncidentList : RowList<ServiceMessage>
         IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
 
     /// <inheritdoc/>
-    protected override bool SameItem(ServiceMessage a, ServiceMessage b) => a.Start == b.Start && a.End == b.End && a.Marked == b.Marked;
+    protected override bool SameItem(ServiceMessage a, ServiceMessage b) => a.IncidentKey == b.IncidentKey;
 
     /// <inheritdoc/>
     protected override string Narrate(ServiceMessage incident) =>

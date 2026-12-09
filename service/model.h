@@ -99,6 +99,7 @@ struct Incident {
   std::string summary;
   std::vector<Finding> findings;  // from the worst second of the episode
   bool marked = false;            // created by the user (Capture now) rather than detected
+  std::string freeze;             // app or mouse, with precise timestamps rather than inclusive sample times
 };
 
 const char* healthName(Health health);

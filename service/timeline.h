@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <string>
 
 #include "model.h"
@@ -19,8 +20,8 @@ class SampleHistory {
   /// Appends one second: its time, its JSON line (as sent to the tray), and its verdict.
   void add(const Sample& sample, std::string line, Assessment assessment);
 
-  /// JSON lines (newline-terminated) of every kept second at or after `fromMs`, oldest first.
-  std::string linesSince(int64_t fromMs) const;
+  /// JSON lines of the kept seconds in the inclusive range, oldest first.
+  std::string linesSince(int64_t fromMs, int64_t throughMs = std::numeric_limits<int64_t>::max()) const;
 
   /// An incident spanning the kept seconds in [nowMs - lookbackMs, nowMs], marked by the user.
   /// Its findings and summary come from the worst second, so it reads like an automatic incident.

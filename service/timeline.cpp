@@ -18,10 +18,10 @@ void SampleHistory::add(const Sample& sample, std::string line, Assessment asses
   while (entries_.size() > capacity_) entries_.pop_front();
 }
 
-std::string SampleHistory::linesSince(int64_t fromMs) const {
+std::string SampleHistory::linesSince(int64_t fromMs, int64_t throughMs) const {
   std::string out;
   for (const Entry& e : entries_) {
-    if (e.unixMs < fromMs) continue;
+    if (e.unixMs < fromMs || e.unixMs > throughMs) continue;
     out.append(e.line).push_back('\n');
   }
   return out;

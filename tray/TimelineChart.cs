@@ -107,7 +107,8 @@ internal sealed class TimelineChart : Control
             g.FillRectangle(shade, Math.Max(plot.Left, left), plot.Top,
                 Math.Max(1, Math.Min(plot.Right, right) - Math.Max(plot.Left, left)), plot.Height);
         }
-        string resource = IncidentPresentation.Resource(SelectedSample ?? _incident).Label;
+        string? resource = SelectedSample is { } sample ? IncidentPresentation.Resource(sample).Label
+            : _incident.Freeze.Length == 0 ? IncidentPresentation.Resource(_incident).Label : null;
         float rowHeight = plot.Height / (float)_metrics.Length;
         for (int i = 0; i < _metrics.Length; i++)
         {
@@ -117,7 +118,8 @@ internal sealed class TimelineChart : Control
             double top = SignalPlot.ScaleTop(_seconds, metric);
             double value = _hover >= 0 ? metric.Value(_seconds[_hover])
                 : metric.Worst(_seconds);
-            Color color = metric.Label == resource || metric.Label == "App wake" && _incident.Stall ? DarkUi.Accent : DarkUi.Muted;
+            Color color = metric.Label == resource || metric.Label == "App wake" && _incident.Stall && _incident.Freeze.Length == 0
+                ? DarkUi.Accent : DarkUi.Muted;
             DarkUi.Write(g, metric.Label, Font, new Rectangle(0, y, plot.Left - Scale(8), (int)rowHeight), DarkUi.Muted);
             DarkUi.Write(g, double.IsFinite(value) ? metric.Format(value) : "n/a", Font,
                 new Rectangle(plot.Right + Scale(8), y, Scale(72), (int)rowHeight), _hover >= 0 ? DarkUi.Accent : double.IsFinite(value) ? DarkUi.Text : DarkUi.Muted, TextFormatFlags.Right);

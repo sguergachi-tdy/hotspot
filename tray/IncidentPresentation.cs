@@ -21,6 +21,7 @@ internal static class IncidentPresentation
         "gpu" => "GPU load", "power" => "Slow CPU clock",
         "cpu-limit" => "CPU restricted", "cpu-core" => "Busy CPU core", "cpu-queue" => "CPU work waiting", "paging" => "Paging pressure",
         "driver" => "Driver stall", "interrupts" => "Interrupt pressure",
+        "app-freeze" => "App not responding", "mouse-freeze" => "Mouse input stalled",
         "latency" => "Wake delay", "stall" => "Unidentified stall", _ => message.Stall ? "Unidentified stall" : "No measured issue"
     };
 
@@ -51,11 +52,20 @@ internal static class IncidentPresentation
         return time.ToString(time.Date == DateTime.Today ? "HH:mm:ss" : "MMM d HH:mm");
     }
 
-    /// <summary>Formats the inclusive one-second incident window.</summary>
-    public static string Duration(ServiceMessage incident) => Span(DurationMs(incident));
+    /// <summary>Shows short freezes in milliseconds rather than rounding them to a whole second.</summary>
+    public static string Duration(ServiceMessage incident)
+    {
+        long duration = DurationMs(incident);
+        return incident.Freeze.Length == 0 ? Span(duration) : FreezeDuration(duration);
+    }
 
-    /// <summary>The incident's inclusive length in milliseconds; a one-sample incident lasted one second.</summary>
-    public static long DurationMs(ServiceMessage incident) => Math.Max(0, incident.End - incident.Start) + MsPerSecond;
+    /// <summary>Formats a measured freeze without rounding sub-second events to zero.</summary>
+    public static string FreezeDuration(long ms) =>
+        ms < MsPerSecond ? $"{ms} ms" : ms < 60 * MsPerSecond ? $"{ms / (double)MsPerSecond:0.0} s" : Span(ms);
+
+    /// <summary>Collector samples include their final second; freeze timestamps bound the observation directly.</summary>
+    public static long DurationMs(ServiceMessage incident) =>
+        Math.Max(0, incident.End - incident.Start) + (incident.Freeze.Length == 0 ? MsPerSecond : 0);
 
     /// <summary>Formats a length as m:ss, adding hours only when needed, so totals beyond an hour stay correct.</summary>
     public static string Span(long ms)

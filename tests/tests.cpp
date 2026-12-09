@@ -65,6 +65,23 @@ void testIncidentHistory() {
   CHECK(appendIncidentHistory(noRetention, history, 0) == 0 && history.empty());
 }
 
+/// Freeze reports retain sub-second boundaries and cannot add invalid lines to history.
+void testFreezeReports() {
+  const auto app = readFreezeCommand("freeze app 1000 1350 Test App\tUI thread waited for a lock.", 1400);
+  CHECK(app && app->freeze == "app" && app->endMs - app->startMs == 350 && !app->marked);
+  CHECK(app && app->findings.front().culprit == "Test App" && app->findings.front().detail == "UI thread waited for a lock.");
+  const std::string json = app ? incidentToJson(*app, "timeline") : "";
+  CHECK(json.find("\"freeze\":\"app\"") != std::string::npos && json.find("\"start\":1000,\"end\":1350") != std::string::npos);
+  const auto mouse = readFreezeCommand("freeze mouse 1000 1350 Mouse\tCause not identified.", 1400);
+  CHECK(mouse && mouse->findings.front().category == "mouse-freeze");
+  CHECK(!readFreezeCommand("freeze other 1000 1350 Mouse\ttext", 1400));
+  CHECK(!readFreezeCommand("freeze app 1350 1000 App\ttext", 1400));
+  CHECK(!readFreezeCommand("freeze app 1000 1000 App\ttext", 1400));
+  CHECK(!readFreezeCommand("freeze app 1000 8000 App\ttext", 1400));
+  CHECK(!readFreezeCommand("freeze app 1000 1350 App\twrong\nline", 1400));
+  CHECK(!readFreezeCommand("freeze app 1000 1350 App\t\xFF", 1400));
+}
+
 void testMetrics() {
   CHECK(ratePerSecond(150, 100, 0.5) == 100);
   CHECK(ratePerSecond(10, 100, 1) == 0);  // counter reset
@@ -247,6 +264,8 @@ void testSampleHistory() {
   // Capacity drops the oldest second; lines are filtered by time and newline-terminated.
   CHECK(history.linesSince(0) == "2000\n3000\n4000\n");
   CHECK(history.linesSince(3000) == "3000\n4000\n");
+  CHECK(history.linesSince(2000, 3000) == "2000\n3000\n");
+  CHECK(history.linesSince(0, 1000).empty());
 
   const Incident marked = history.markedIncident(4000, 2000);
   CHECK(marked.marked);
@@ -437,6 +456,7 @@ void testContentionFindings() {
 int main() {
   testJson();
   testIncidentHistory();
+  testFreezeReports();
   testMetrics();
   testDriverTable();
   testAnalyzer();

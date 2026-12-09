@@ -7,7 +7,7 @@ namespace hs {
 namespace {
 constexpr size_t kMaxClients = 8;
 constexpr size_t kMaxQueuedLines = 64;
-constexpr size_t kMaxCommandLength = 256;
+constexpr size_t kMaxCommandLength = 512;
 constexpr DWORD kOutBufferBytes = 64 * 1024;
 constexpr DWORD kInBufferBytes = 4 * 1024;
 constexpr DWORD kWriteTimeoutMs = 5'000;
@@ -170,12 +170,20 @@ void PipeServer::serve(Client& client) {
       if (!GetOverlappedResult(client.pipe.get(), &readOv, &bytes, FALSE) || bytes == 0) break;
       partial.append(buffer, bytes);
       for (size_t newline; (newline = partial.find('\n')) != std::string::npos;) {
+        if (newline > kMaxCommandLength) {
+          logger::warn("pipe: oversized command; disconnecting client");
+          alive = false;
+          break;
+        }
         std::string command = partial.substr(0, newline);
         partial.erase(0, newline + 1);
         while (!command.empty() && (command.back() == '\r' || command.back() == ' ')) command.pop_back();
         if (!command.empty()) onCommand_(command);
       }
-      if (partial.size() > kMaxCommandLength) break;  // misbehaving client
+      if (partial.size() > kMaxCommandLength) {
+        logger::warn("pipe: incomplete oversized command; disconnecting client");
+        break;
+      }
     } else if (signaled == WAIT_OBJECT_0 + 2) {
       std::deque<std::string> lines;
       {

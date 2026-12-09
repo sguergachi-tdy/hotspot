@@ -290,6 +290,8 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 ### Hotspot-specific: History
 
 - Each row reads `<who>` and `<when>`, then `<what> / <duration>[ / capture]` and its age.
+- App and mouse freezes appear as separate incidents, with sub-second durations shown in milliseconds. The app duration measures from the first missed foreground-window probe through the next reply (or the last timeout if the window closes or loses focus); it is not the exact moment the app stopped or resumed. The report shows what the app's main window thread was waiting on when Windows can tell, or `Cause not identified`. Apps running as administrator can't be inspected.
+- Mouse incidents require delayed relative input or a brief delivery gap during movement, followed by a catch-up jump. Stopping and resuming normal movement is not a freeze, though a sudden flick after a pause can resemble a catch-up jump. The report distinguishes late input from a burst after a gap; Raw Input cannot identify the driver or device fault, prove that the visible cursor stopped, or detect a freeze that leaves no catch-up evidence.
 - Status lines: `No incidents yet`, `No matches`, `Offline / saved incidents available`. Show the status line only when it has text.
 - Actions: Files and Clear. Clear arms `Confirm clear` in Warm amber for 5 seconds and states `Keeps WPR traces` (the Windows Performance Recorder files stay on disk).
 
