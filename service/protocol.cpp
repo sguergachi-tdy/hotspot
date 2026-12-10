@@ -19,8 +19,10 @@ void writeProcesses(JsonWriter& w, std::string_view name, const std::vector<Proc
         .field("hardFaults", p.hardFaultsPerSec)
         .field("ioBytes", p.ioBytesPerSec)
         .field("privateBytes", p.privateBytes)
-        .field("gpu", p.gpuPercent)
-        .endObject();
+        .field("created", p.createTime)
+        .field("gpu", p.gpuPercent);
+    if (p.privateWorkingSetBytes >= 0) w.field("privateWorkingSetBytes", p.privateWorkingSetBytes);
+    w.endObject();
   }
   w.endArray();
 }
@@ -35,6 +37,7 @@ void writeFindings(JsonWriter& w, const std::vector<Finding>& findings) {
         .field("severity", healthName(f.severity))
         .field("pid", f.pid)
         .field("created", f.createTime)
+        .field("processIoSharePercent", f.processIoSharePercent)
         .endObject();
   }
   w.endArray();
@@ -106,15 +109,30 @@ std::string sampleToJson(const Sample& s, const Assessment& a, const CaptureStat
       .field("cpuLimitFlags", s.cpuLimitFlags)
       .field("processorQueue", s.processorQueueLength)
       .field("logicalProcessors", s.logicalProcessors)
+      .field("contextSwitchesPerSec", s.contextSwitchesPerSec)
+      .field("performanceCoreBusy", s.performanceCoreBusyPercent)
+      .field("efficiencyCoreBusy", s.efficiencyCoreBusyPercent)
+      .field("powerMode", s.powerMode)
       .field("gpu", s.gpuPercent)
       .field("gpuEngine", s.gpuEngine)
+      .field("gpuMemoryUsedMb", s.gpuMemoryUsedMb)
+      .field("gpuMemoryCapacityMb", s.gpuMemoryCapacityMb)
+      .field("gpuMemoryEngineBusy", s.gpuMemoryEngineBusy)
       .field("memoryLoad", s.memoryLoadPercent)
       .field("availableMb", s.availableMb)
+      .field("totalMemoryMb", s.totalMemoryMb)
+      .field("nonpagedPoolMb", s.nonpagedPoolMb)
+      .field("modifiedPagesMb", s.modifiedPagesMb)
       .field("commit", s.commitPercent)
       .field("hardFaults", s.hardFaultsPerSec)
       .field("pagesInput", s.pagesInputPerSec)
       .field("pagesOutput", s.pagesOutputPerSec)
       .field("diskLatencyMs", s.diskLatencyMs)
+      .field("diskWriteLatencyMs", s.diskWriteLatencyMs)
+      .field("windowsDrive", s.windowsDrive)
+      .field("windowsDriveFreeMb", s.windowsDriveFreeMb)
+      .field("windowsDriveFreePercent", s.windowsDriveFreePercent)
+      .field("windowsDriveLatencyMs", s.windowsDriveLatencyMs)
       .field("diskQueue", s.diskQueueDepth)
       .field("rtLateMs", s.rtLatenessMs)
       .field("normalLateMs", s.normalLatenessMs)

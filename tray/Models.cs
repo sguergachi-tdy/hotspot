@@ -5,11 +5,16 @@ internal sealed class ProcessRow
 {
     public int Pid { get; init; }
     public string Name { get; init; } = "";
+    /// <summary>Share of total CPU capacity across all logical processors.</summary>
     public double Cpu { get; init; }
     public double HardFaults { get; init; }
     public double IoBytes { get; init; }
     public long PrivateBytes { get; init; }
-    /// <summary>Share of this process's busiest GPU engine (GPU list only).</summary>
+    /// <summary>Private pages currently in physical RAM, or -1 when not measured.</summary>
+    public long PrivateWorkingSetBytes { get; init; } = -1;
+    /// <summary>Process creation time, used with the PID to identify the exact process instance.</summary>
+    public long Created { get; init; }
+    /// <summary>Share of the system's busiest GPU engine, the one in the sample's GPU load (GPU list only).</summary>
     public double Gpu { get; init; }
 }
 
@@ -34,9 +39,11 @@ internal sealed class FindingRow
     public int Pid { get; init; }
     /// <summary>The blamed instance's creation time as a FILETIME; with <see cref="Pid"/> it rules out a reused PID.</summary>
     public long Created { get; init; }
+    /// <summary>Share of measured process I/O counters for a storage finding; -1 when unavailable.</summary>
+    public double ProcessIoSharePercent { get; init; } = -1;
 
     /// <summary>True when <see cref="Culprit"/> names a process (rather than a driver or "system").</summary>
-    public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu";
+    public bool BlamesProcess => Category is "cpu" or "memory" or "disk" or "gpu" or "hung-window";
 }
 
 /// <summary>Deep-capture (WPR) status.</summary>
@@ -76,11 +83,29 @@ internal sealed class ServiceMessage
     /// <summary>Instantaneous count of ready threads waiting, excluding running threads.</summary>
     public double ProcessorQueue { get; init; } = -1;
     public int LogicalProcessors { get; init; }
+    /// <summary>System-wide switches from one running thread to another per second.</summary>
+    public double ContextSwitchesPerSec { get; init; } = -1;
+    /// <summary>Hybrid CPUs only: average use of performance cores; -1 when not hybrid or not measured.</summary>
+    public double PerformanceCoreBusy { get; init; } = -1;
+    /// <summary>Hybrid CPUs only: average use of efficiency cores; -1 when not hybrid or not measured.</summary>
+    public double EfficiencyCoreBusy { get; init; } = -1;
+    /// <summary>Windows effective power mode id, e.g. "balanced"; empty when unknown, including older timelines.</summary>
+    public string PowerMode { get; init; } = "";
     /// <summary>Busiest GPU engine's load; -1 when not measured, including older timelines.</summary>
     public double Gpu { get; init; } = -1;
     public string GpuEngine { get; init; } = "";
+    /// <summary>Dedicated memory use, physical capacity and engine use of the GPU closest to capacity.</summary>
+    public double GpuMemoryUsedMb { get; init; } = -1;
+    public double GpuMemoryCapacityMb { get; init; } = -1;
+    public double GpuMemoryEngineBusy { get; init; } = -1;
     public double MemoryLoad { get; init; }
     public double AvailableMb { get; init; }
+    /// <summary>Total physical RAM, or zero when not measured.</summary>
+    public double TotalMemoryMb { get; init; }
+    /// <summary>RAM held by Windows and drivers that cannot be moved to disk.</summary>
+    public double NonpagedPoolMb { get; init; } = -1;
+    /// <summary>Changed memory Windows must write to disk before reusing it.</summary>
+    public double ModifiedPagesMb { get; init; } = -1;
     public double Commit { get; init; }
     public double HardFaults { get; init; } = -1;
     /// <summary>Pages read to resolve hard faults, including mapped-file reads, not only pagefile.</summary>
@@ -88,6 +113,13 @@ internal sealed class ServiceMessage
     /// <summary>Pages written to free physical memory, or -1 when unavailable.</summary>
     public double PagesOutput { get; init; } = -1;
     public double DiskLatencyMs { get; init; }
+    /// <summary>System-wide average completion time of disk writes, or -1 when unavailable.</summary>
+    public double DiskWriteLatencyMs { get; init; } = -1;
+    /// <summary>Windows volume and its space and latency readings. Older or unavailable readings are -1.</summary>
+    public string WindowsDrive { get; init; } = "";
+    public double WindowsDriveFreeMb { get; init; } = -1;
+    public double WindowsDriveFreePercent { get; init; } = -1;
+    public double WindowsDriveLatencyMs { get; init; } = -1;
     public double DiskQueue { get; init; }
     public double RtLateMs { get; init; }
     public double NormalLateMs { get; init; }

@@ -3,6 +3,8 @@ extern alias TrayApp;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Velopack;
+using Velopack.Locators;
 
 namespace Hotspot.Tray;
 
@@ -31,9 +33,15 @@ internal static class TrayTests
                 "test runs log to a private folder, not the user's tray.log");
             File.WriteAllText(timeline, "{\"type\":\"sample\",\"time\":1000}\n");
             RunCaptureChecks(timeline);
+            RunInstallerChecks();
+            RunUpdateChecks();
             RunFreezeChecks();
             RunPresentationChecks(timeline, args.FirstOrDefault());
+            RunPowerModeActionChecks(args.FirstOrDefault());
+            RunDiagnosisSpacingChecks(timeline, args.FirstOrDefault());
+            RunLiveReviewChecks(args.FirstOrDefault());
             RunKillChecks(args.FirstOrDefault());
+            RunTopMemoryChecks(args.FirstOrDefault());
             Check(File.Exists(TrayLog.FilePath), "handler log lines land in the private test log");
             Console.WriteLine($"{_checks} tray checks passed");
         }
@@ -43,6 +51,52 @@ internal static class TrayTests
             if (Directory.Exists(logRoot)) Directory.Delete(logRoot, recursive: true);
         }
         return 0;
+    }
+
+    /// <summary>Checks that concurrent requests share a download and manual requests receive the outcome.</summary>
+    private static void RunUpdateChecks()
+    {
+        var manager = new TestUpdateManager(new TestVelopackLocator("Hotspot.Desktop", "1.1.0", Path.GetTempPath()));
+        using var updater = new AppUpdater(manager);
+
+        manager.Response = Task.FromException<UpdateInfo?>(new HttpRequestException("GitHub unavailable"));
+        Check(updater.CheckAsync().GetAwaiter().GetResult().Failed, "a failed request does not report up to date");
+        manager.Response = Task.FromResult<UpdateInfo?>(null);
+        var current = updater.CheckAsync().GetAwaiter().GetResult();
+        Check(!current.Failed && current.Message.Contains("1.1.0") && current.Message.Contains("up to date"),
+            "a successful retry reports the current version when no update is available");
+
+        var response = new TaskCompletionSource<UpdateInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        manager.Response = response.Task;
+        var first = updater.CheckAsync();
+        var second = updater.CheckAsync();
+        Check(ReferenceEquals(first, second), "another update request joins the in-progress check");
+        var release = new VelopackAsset { Version = SemanticVersion.Parse("1.1.1") };
+        response.SetResult(new UpdateInfo(release, false));
+        var downloaded = second.GetAwaiter().GetResult();
+        Check(!downloaded.Failed && downloaded.Message.Contains("1.1.1") && downloaded.Message.Contains("next time"),
+            "a downloaded update names the version and tells the user when it installs");
+        manager.Response = Task.FromResult<UpdateInfo?>(new UpdateInfo(
+            release with { Version = SemanticVersion.Parse("1.1.1") }, false));
+        Check(updater.CheckAsync().GetAwaiter().GetResult() == downloaded && manager.DownloadCount == 1,
+            "an already downloaded update is reported without another download");
+    }
+
+    private sealed class TestUpdateManager(TestVelopackLocator locator) : UpdateManager(locator: locator)
+    {
+        private VelopackAsset? _pending;
+        public override VelopackAsset? UpdatePendingRestart => _pending;
+        public Task<UpdateInfo?> Response { get; set; } = Task.FromResult<UpdateInfo?>(null);
+        public int DownloadCount { get; private set; }
+
+        public override Task<UpdateInfo?> CheckForUpdatesAsync() => Response;
+
+        public override Task DownloadUpdatesAsync(UpdateInfo updates, Action<int>? progress = null, CancellationToken cancelToken = default)
+        {
+            DownloadCount++;
+            _pending = updates.TargetFullRelease;
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Checks real window-message timeouts and the mouse detector's evidence boundary.</summary>
@@ -166,6 +220,11 @@ internal static class TrayTests
             double.IsNaN(SignalMetric.CpuLimit.Value(oldSample)) && double.IsNaN(SignalMetric.CpuQueue.Value(oldSample)) &&
             double.IsNaN(SignalMetric.PageTraffic.Value(oldSample)) && oldSample.CpuLimitFlags == -1,
             "older captures keep CPU limits, per-core usage, queues and page traffic unavailable");
+        var topMemorySample = ServiceConnection.Parse(
+            """{"type":"sample","topMemory":[{"pid":99,"name":"memory-user.exe","privateBytes":123,"created":456,"privateWorkingSetBytes":78}]}""");
+        Check(topMemorySample is not null && topMemorySample.TopMemory is
+            [{ Pid: 99, Name: "memory-user.exe", PrivateBytes: 123, Created: 456, PrivateWorkingSetBytes: 78 }],
+            "the top memory process keeps its private RAM separate from its private allocation");
         var contention = ServiceConnection.Parse("""
             {"type":"sample","maxCoreCpu":99,"cpuPerformanceLimit":70,"cpuLimitFlags":2,
              "processorQueue":24,"logicalProcessors":8,"pagesInput":1000,"pagesOutput":500}
@@ -174,6 +233,47 @@ internal static class TrayTests
             SignalMetric.CpuQueue.Value(contention) == 24 && SignalMetric.PageTraffic.Value(contention) == 1500 &&
             contention.CpuLimitFlags == 2 && contention.LogicalProcessors == 8,
             "new counters round-trip through the tray protocol and retain their units");
+        Check(oldSample is not null && double.IsNaN(SignalMetric.EfficiencyCores.Value(oldSample)) &&
+            oldSample.PerformanceCoreBusy == -1 && oldSample.PowerMode == "",
+            "older captures and non-hybrid CPUs show core types and power mode as not measured");
+        var hybrid = ServiceConnection.Parse("""{"type":"sample","performanceCoreBusy":20,"efficiencyCoreBusy":95,"powerMode":"best-efficiency"}""")!;
+        Check(SignalMetric.EfficiencyCores.Value(hybrid) == 95 && hybrid.PerformanceCoreBusy == 20 && hybrid.PowerMode == "best-efficiency",
+            "core-type use and power mode round-trip through the tray protocol");
+        SignalMetric[] pressureMetrics = [SignalMetric.GpuMemory, SignalMetric.KernelRam, SignalMetric.ThreadSwitches, SignalMetric.PendingWrites];
+        Check(oldSample is not null && pressureMetrics.All(m => double.IsNaN(m.Value(oldSample))),
+            "older samples do not plot a healthy zero for new resource counters");
+        var pressure = ServiceConnection.Parse("""
+            {"type":"sample","gpuMemoryUsedMb":3600,"gpuMemoryCapacityMb":4000,"gpuMemoryEngineBusy":28,
+             "nonpagedPoolMb":1600,"modifiedPagesMb":800,"contextSwitchesPerSec":40000,"totalMemoryMb":16000,"diskWriteLatencyMs":25}
+            """)!;
+        Check(pressureMetrics.Select(m => m.Value(pressure)).SequenceEqual([90, 1600, 40000, 800]) &&
+            pressure.GpuMemoryEngineBusy == 28 && pressure.TotalMemoryMb == 16000 && pressure.DiskWriteLatencyMs == 25,
+            "saved values retain per-adapter GPU capacity and the corroborating RAM and write readings");
+        var savedDrive = ServiceConnection.Parse("""
+            {"type":"sample","windowsDrive":"C:","windowsDriveFreeMb":4096,"windowsDriveFreePercent":4,
+             "windowsDriveLatencyMs":32,"findings":[{"category":"disk","culprit":"system"},
+             {"category":"disk-space","culprit":"Windows drive","detail":"C: has 4.0 GB free (4.0%). Disk requests average 32 ms."}]}
+            """)!;
+        Check(oldSample is not null && double.IsNaN(SignalMetric.DriveFree.Value(oldSample)) &&
+            SignalMetric.DriveFree.Worst([oldSample, savedDrive, new ServiceMessage { WindowsDriveFreePercent = 18 }]) == 4 &&
+            IncidentPresentation.ResourceReadings(savedDrive).Contains("Windows drive C: free: 4096 MB (4%). Drive request time: 32 ms."),
+            "captures show minimum free space and same-drive delay without treating missing space as zero");
+        Check(IncidentPresentation.What(savedDrive) == "Storage delay" &&
+            IncidentPresentation.Clues(savedDrive) == "Also: Low drive space may add lag" &&
+            !savedDrive.Findings[1].BlamesProcess, "low space is a supporting clue and does not blame a process");
+        var clues = new ServiceMessage { Findings = [
+            new FindingRow { Category = "cpu", Culprit = "app.exe" },
+            new FindingRow { Category = "power-mode", Culprit = "Power mode" },
+            new FindingRow { Category = "core-type", Culprit = "Efficiency cores" },
+            new FindingRow { Category = "latency", Culprit = "system" }] };
+        Check(IncidentPresentation.What(clues) == "CPU contention" &&
+            IncidentPresentation.Clues(clues) == "Also: Power saving mode, Efficiency cores busy",
+            "power and core-type clues stay visible when another cause leads");
+        Check(IncidentPresentation.Clues(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] }) == "" &&
+            IncidentPresentation.What(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] }) == "Power saving mode" &&
+            IncidentPresentation.NextStep(new ServiceMessage { Findings = [new FindingRow { Category = "power-mode" }] })
+                .Contains("Best performance", StringComparison.Ordinal),
+            "a power-mode lead names the mode and how to change it, with no duplicate clue line");
         Check(double.IsNaN(SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 10 })) &&
             SignalMetric.PageTraffic.Value(new ServiceMessage { PagesInput = 0, PagesOutput = 0 }) == 0,
             "partial paging data stays unavailable rather than showing a misleading combined total");
@@ -193,10 +293,43 @@ internal static class TrayTests
         Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "power", Culprit = "CPU clock" }] }) == SignalMetric.CpuClock,
             "a power finding graphs CPU clock");
         Check(IncidentPresentation.Evidence(new ServiceMessage { Stall = true }).Contains("unidentified"), "unexplained lag stays unidentified");
+        const string savedRam = "RAM  92% used (  2505 MB free); largest user   2000 MB";
+        const string newRam = "RAM is 92% full (2505 MB free). Process private memory: 2000 MB.";
+        ServiceMessage Memory(string detail) => new() { Findings = [new FindingRow { Category = "memory", Detail = detail }] };
+        Check(IncidentPresentation.Evidence(Memory(savedRam)) == "RAM is 92% full (2505 MB free).\nProcess private memory: 2000 MB." &&
+            IncidentPresentation.Evidence(Memory(savedRam)) == IncidentPresentation.Evidence(Memory(newRam)),
+            "saved and new RAM findings separate system use from process private memory, without padding or a semicolon");
+        Check(IncidentPresentation.Evidence(Memory("RAM  99% used (    64 MB free); largest user not identified")) ==
+            "RAM is 99% full (64 MB free).", "unattributed RAM evidence does not show a process value or an empty line");
         Check(IncidentPresentation.Who(incident) == "render-worker.exe", "culprit comes from a finding rather than top CPU");
+        var storageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe","detail":"Disk latency: 60 ms. Queue: 0. Top process I/O: read 1.2 MB/s, write 0.4 MB/s (all devices).",
+             "processIoSharePercent":42.5}]}
+            """)!;
+        Check(IncidentPresentation.Who(storageFinding) == "copy.exe (43%)",
+            "storage findings show process I/O share in parentheses");
+        Check(IncidentPresentation.Evidence(storageFinding) == "Disk latency: 60 ms. Queue: 0. Top process I/O: read 1.2 MB/s, write 0.4 MB/s (all devices).",
+            "the Storage-delay incident details retain the measured process read and write rates");
+        var oldStorageFinding = ServiceConnection.Parse("""
+            {"type":"incident","start":1000,"end":1000,
+             "findings":[{"category":"disk","culprit":"copy.exe"}]}
+            """)!;
+        Check(IncidentPresentation.Who(oldStorageFinding) == "copy.exe",
+            "older storage findings without a measured process share keep their original culprit label");
+        Check(IncidentPresentation.Who(new ServiceMessage
+        {
+            Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", ProcessIoSharePercent = 42.5 }]
+        }) == "render-worker.exe", "process I/O share is shown only for storage findings");
         Check(IncidentPresentation.Who(new ServiceMessage { TopCpu = first.TopCpu }) == "No bottleneck detected", "usage alone never fabricates a bottleneck");
+        Check(IncidentPresentation.LiveTopProcess(new ServiceMessage { TopCpu = first.TopCpu,
+            Findings = [new FindingRow { Category = "cpu-core", Culprit = "Core 3" }] }).Text == "Top CPU user: 88% of CPU / render-worker.exe",
+            "a busy core names the biggest CPU user as context, using its share across all cores");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" }] }) == "Unknown cause",
             "unknown finding does not implicate the System process");
+        Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "stall", Culprit = "unknown" },
+            new FindingRow { Category = "memory", Culprit = "System memory" }] }) == "Unknown cause",
+            "an unexplained stall ranked first stays the headline over load that cannot explain it");
         Check(IncidentPresentation.Who(new ServiceMessage { Findings = [new FindingRow { Category = "memory", Culprit = "system" }] }) == "Process not identified",
             "system-wide pressure without attribution never blames the Windows System process");
         Check(IncidentPresentation.Resource(new ServiceMessage { Findings = [new FindingRow { Category = "interrupts" }] }).Label == "Core interrupts",
@@ -232,6 +365,32 @@ internal static class TrayTests
         Check(CauseRanking.Sample(new ServiceMessage { Type = "incident", Marked = true, TopCpu = first.TopCpu }) is null &&
             CauseRanking.Sample(incident) is { Name: "render-worker.exe" },
             "a capture with nothing measured implicates no cause");
+        CauseSample Sample(string category, string detail = "", long duration = 1_000) =>
+            new("system", category, start, duration, category, detail);
+        var ram = Enumerable.Repeat(Sample("memory", "RAM is 92% full."), 30).ToArray();
+        Check(BottleneckAdvice.Describe(ram[..29], true, true).Text.Contains("29 of 30 incidents") &&
+            BottleneckAdvice.Describe(ram, true, true) is { Text: "More RAM may help.", Prominent: true } ramAdvice &&
+            ramAdvice.Evidence.Contains("30 of 30 incidents"),
+            "the card waits for 30 distinct incidents before suggesting RAM from recorded RAM pressure");
+        Check(BottleneckAdvice.Describe(ram, false, true).Text == "Loading saved incidents..." &&
+            BottleneckAdvice.Describe(ram, true, false).Text.Contains("Saved history unavailable") &&
+            BottleneckAdvice.Describe(ram[..29], true, false).Text.Contains("29 incidents available"),
+            "loading or incomplete history never produces a hardware suggestion");
+        foreach (var (category, expected) in new[]
+        {
+            ("cpu", "faster CPU"), ("cpu-core", "faster single-core"), ("cpu-queue", "more cores"),
+            ("gpu", "faster GPU"), ("gpu-memory", "more graphics memory"), ("paging", "More RAM"),
+            ("disk", "Check storage activity"), ("driver", "don't identify a hardware upgrade")
+        })
+            Check(BottleneckAdvice.Describe(Enumerable.Repeat(Sample(category), 30).ToArray(), true, true).Text.Contains(expected),
+                $"{category} uses an evidence-appropriate system suggestion");
+        Check(!BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Hard page faults: 900/s."), 30).ToArray(), true, true).Text.Contains("More RAM") &&
+            !BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Commit charge is 99% of its limit."), 30).ToArray(), true, true).Text.Contains("More RAM"),
+            "hard faults and commit usage alone do not claim that more RAM is needed");
+        var mixed = Enumerable.Repeat(Sample("cpu"), 29).Append(Sample("driver", duration: 30_000)).ToArray();
+        Check(BottleneckAdvice.Describe(mixed, true, true).Text.Contains("don't identify a hardware upgrade") &&
+            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true).Text.Contains("No clear main bottleneck"),
+            "longer unsupported incidents and tied causes are not replaced with a convenient hardware recommendation");
         string logDirectory = Directory.CreateTempSubdirectory("hotspot-log").FullName;
         try
         {
@@ -243,8 +402,9 @@ internal static class TrayTests
             File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl"), [Line(start - Day, "new.exe"), "{not json", "", Line(start, "new.exe")]);
             Directory.CreateDirectory(Path.Combine(logDirectory, "captures"));
             var (saved, complete) = IncidentLog.Load(logDirectory);
-            Check(complete && saved.Select(i => IncidentPresentation.Who(i)).SequenceEqual(["old.exe", "new.exe", "new.exe"]),
-                "the saved log reads the rotated file first and skips malformed lines");
+            Check(!complete && saved.Select(i => IncidentPresentation.Who(i)).SequenceEqual(["old.exe", "new.exe", "new.exe"]),
+                "the saved log reads the rotated file first and reports incomplete history when a line is malformed");
+            File.WriteAllLines(Path.Combine(logDirectory, "incidents.jsonl"), [Line(start - Day, "new.exe"), Line(start, "new.exe")]);
             Check(IncidentLog.FindDirectory([new ServiceMessage { Timeline = Path.Combine(logDirectory, "captures", "t.jsonl") }]) == logDirectory,
                 "the log is found beside a known timeline's captures folder");
             RunTopCausesChecks(logDirectory, incident, start, screenshots);
@@ -288,6 +448,8 @@ internal static class TrayTests
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
         var search = (TextBox)Get(history, "_search")!;
         var list = (IncidentList)Get(history, "_list")!;
+        var actions = (FlowLayoutPanel)Get(history, "_actions")!;
+        var historyStatus = (Label)Get(history, "_status")!;
         Check(list.Count == 2 && list.Selected is not null, "history exposes all incidents with a selection");
         Check(list.AccessibilityObject.GetChildCount() == 2, "painted history exposes real accessible rows");
         list.AccessibilityObject.GetChild(0)!.Select(AccessibleSelection.TakeSelection | AccessibleSelection.TakeFocus);
@@ -295,9 +457,15 @@ internal static class TrayTests
         Check(ReferenceEquals(opened, incident), "accessible selection and Enter open the actual incident");
         historyHost.Show();
         search.Text = "render";
-        Check(list.Count == 1, "search updates the visible list");
+        int sectionGap = DarkUi.Scale(DarkUi.SectionGap, history.DeviceDpi);
+        Check(list.Count == 1 && !historyStatus.Visible && actions.Top - list.Top - list.RowTextHeight == sectionGap &&
+            historyHost.Bounds == popupBounds, "one matching row leaves only a section gap before the actions without resizing the popup");
+        SaveScreenshot(historyHost, screenshots, "history-filtered.png");
         search.Text = "no matching process";
-        Check(list.Count == 0 && list.Selected is null, "empty results have no phantom selection");
+        Check(list.Count == 0 && list.Selected is null && list.Height == 0 && historyStatus is { Visible: true, Text: "No matches" } &&
+            historyStatus.Top == list.Top && actions.Top - historyStatus.Bottom == sectionGap,
+            "no matches replaces the rows with a single message and keeps actions nearby");
+        SaveScreenshot(historyHost, screenshots, "history-no-matches.png");
         search.Clear();
         Key(list, Keys.Down);
         history.UpdateIncidents([incident, new ServiceMessage { Type = "incident", Start = start - 5000, End = start - 5000, Summary = "Older disk pressure" }]);
@@ -311,8 +479,21 @@ internal static class TrayTests
         {
             Type = "incident", Start = start - i * 5000, End = start - i * 5000, Findings = first.Findings
         }));
-        Key(list, Keys.End);
-        Check(list.Selected?.Start == start - 49 * 5000, "keyboard navigation reaches all 50 retained incidents");
+        int historyDpi = historyHost.DeviceDpi;
+        foreach (int dpi in new[] { 96, 120, historyDpi }.Distinct())
+        {
+            if (historyHost.DeviceDpi != dpi) ChangeDpi(historyHost, dpi);
+            Application.DoEvents();
+            int rows = list.Height / list.ItemHeight;
+            Check(rows > 1 && rows < list.Count && list.Height == rows * list.ItemHeight && actions.Top == list.Bottom &&
+                history.ClientSize.Height - actions.Bottom < rows,
+                $"History fills the available space with whole rows and no empty footer at {dpi} DPI");
+            Key(list, Keys.Home);
+            Key(list, Keys.End);
+            Check(list.Selected?.Start == start - 49 * 5000 && list.TopIndex == list.Count - rows,
+                $"keyboard navigation brings the last full page into view at {dpi} DPI (top {list.TopIndex}, visible rows {rows})");
+        }
+        if (historyHost.DeviceDpi != historyDpi) ChangeDpi(historyHost, historyDpi);
         Check(list.AccessibilityObject.GetChildCount() == 50, "all retained rows are accessible even when offscreen");
         const int ExtendedWindowStyle = -20;
         const int Composited = 0x02000000;
@@ -380,11 +561,15 @@ internal static class TrayTests
         int clears = 0;
         historyHost.ClearRequested += () => clears++;
         var clear = (Button)Get(history, "_clear")!;
-        var historyStatus = (Label)Get(history, "_status")!;
+        var clearWarning = (Label)Get(history, "_clearWarning")!;
+        history.UpdateCaptureState(true, "");
         Check(clear.Enabled, "Clear is available while incidents exist");
+        Point clearPosition = clear.PointToScreen(Point.Empty);
         clear.PerformClick();
+        Check(clear.PointToScreen(Point.Empty) == clearPosition && clearWarning.Visible && clearWarning.Right <= actions.Width,
+            "arming Clear keeps the second click in place and the warning fits beside it");
         historyHost.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
-        Check(clears == 0 && clear.Text.Contains("Confirm") && historyStatus.Text.Contains("keeps WPR"),
+        Check(clears == 0 && clear.Text.Contains("Confirm") && clearWarning is { Visible: true, Text: "Keeps WPR traces" },
             "the first Clear click only arms it, and its warning survives live status refreshes");
         clear.PerformClick();
         Check(clears == 1 && !clear.Text.Contains("Confirm"), "a second click confirms Clear once and disarms it");
@@ -401,6 +586,7 @@ internal static class TrayTests
         using var flyout = new FlyoutForm();
         for (int i = 0; i < 60; i++)
             flyout.RecordSample(new ServiceMessage { Time = start - 60000 + i * 1000, Cpu = i < 35 ? 9 + i % 12 : 85 + i % 10, NormalLateMs = i < 35 ? 2 : 65 + i % 7 * 12 });
+        long beforeRecentRender = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         flyout.UpdateContent(true, first, [incident], []);
         Check(((List<ServiceMessage>)Get(flyout, "_samples")!).Count == 60, "live trends collect while hidden and stay bounded to the last minute");
         flyout.RecordSample(first);
@@ -409,22 +595,41 @@ internal static class TrayTests
         flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
         var recentList = (IncidentList)Get(flyout, "_recent")!;
         Check(recentList.Height >= recentList.RowTextHeight, "compact popup shows the whole recent incident row without clipping");
-        Check(((Label)Get(flyout, "_status")!).Visible == false &&
-            flyout.PointToClient(recentList.PointToScreen(new Point(0, recentList.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
-            "the last incident fills down to one margin above the bottom edge, holding the status line's reserved space while it is empty");
+        var diagnosisView = (DiagnosisView)Get(flyout, "_diagnosis")!;
+        var memoryGraph = (Sparkline)Get(flyout, "_memory")!;
+        var resourceGraph = (Sparkline)Get(flyout, "_resource")!;
+        var actionStrip = (Panel)Get(flyout, "_actions")!;
         var recentHeading = (Label)Get(flyout, "_recentHeading")!;
+        var statusLine = (Label)Get(flyout, "_status")!;
+        Check(!statusLine.Visible && diagnosisView.Bottom <= recentHeading.Top &&
+            recentHeading.Bottom == recentList.Top && recentList.Bottom == statusLine.Top &&
+            statusLine.Bottom == memoryGraph.Top && memoryGraph.Bottom == resourceGraph.Top &&
+            resourceGraph.Bottom == actionStrip.Top &&
+            recentList.Bottom <= actionStrip.Top &&
+            flyout.PointToClient(actionStrip.PointToScreen(new Point(0, actionStrip.Height))).Y == flyout.ClientSize.Height - flyout.Padding.Bottom,
+            "Live groups diagnosis and Last incident above the graphs, with controls anchored to the bottom");
         using (var frame = new Bitmap(flyout.Width, flyout.Height))
         {
             flyout.DrawToBitmap(frame, new Rectangle(Point.Empty, flyout.Size));
             Label LabelOf(string name) => (Label)Get(Get(flyout, "_diagnosis")!, name)!;
             int eyebrowGap = InkSpan(frame, flyout, LabelOf("_who")).Top - InkSpan(frame, flyout, LabelOf("_what")).Bottom;
             Rectangle rowName = recentList.RectangleToScreen(new Rectangle(0, 0, recentList.Width / 2, (int)Get(recentList, "_nameLine")!));
+            Rectangle rowDetail = recentList.RectangleToScreen(new Rectangle(0, (int)Get(recentList, "_nameLine")!,
+                recentList.Width / 2, (int)Get(recentList, "_metaLine")!));
             int headingGap = InkSpan(frame, flyout, rowName).Top - InkSpan(frame, flyout, recentHeading).Bottom;
-            Check(Math.Abs(eyebrowGap - headingGap) <= DarkUi.Scale(DarkUi.Grid / 2, flyout.DeviceDpi),
-                $"Last incident sits as close to its row as the diagnosis eyebrow to its title (ink gaps {headingGap} and {eyebrowGap} px)");
+            int detailGap = InkSpan(frame, flyout, rowDetail).Top - InkSpan(frame, flyout, rowName).Bottom;
+            Check(Math.Abs(headingGap - detailGap) <= DarkUi.Scale(2, flyout.DeviceDpi) && recentList.Top == recentHeading.Bottom,
+                $"Last incident keeps balanced line gaps ({headingGap} and {detailGap} px; prior diagnosis gap {eyebrowGap} px)");
         }
-        Check(recentHeading.Visible && recentHeading.Text == "Last incident" && recentHeading.Bottom <= recentList.Top,
-            "the recent incident is labeled as history, directly above its row");
+        long ageCheckedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string? spokenAge = recentHeading.AccessibleDescription;
+        Check(recentHeading.Visible && recentHeading.Text == $"Last incident / {IncidentPresentation.When(incident.Start)}" &&
+            (spokenAge == IncidentPresentation.Age(incident.Start, ageCheckedAt) ||
+             spokenAge == IncidentPresentation.Age(incident.Start, beforeRecentRender)),
+            "Last incident shows the exact time with its relative age in the accessible description");
+        var paintedRecentAges = (Dictionary<int, string>)Get(recentList, "_paintedAges")!;
+        Check(paintedRecentAges.TryGetValue(0, out string? recentAge) && recentAge.Length == 0,
+            "the recent incident's relative age is no longer repeated on the row's far right");
         Check(Screen.FromControl(flyout).WorkingArea.Contains(flyout.Bounds), "live window stays inside monitor working area after scaling");
         Rectangle trayArea = Screen.PrimaryScreen!.WorkingArea;
         int trayGap = DarkUi.Scale(DarkUi.Grid, flyout.DeviceDpi);
@@ -439,7 +644,8 @@ internal static class TrayTests
         ChangeDpi(flyout, movedDpi);
         Application.DoEvents();
         int movedGap = DarkUi.Scale(DarkUi.Grid, movedDpi);
-        Check(flyout.DeviceDpi == movedDpi && flyout.Width == Math.Min(DarkUi.Scale(480, movedDpi), trayArea.Width) &&
+        Check(flyout.DeviceDpi == movedDpi &&
+            flyout.Width == Math.Min(Math.Max(DarkUi.Scale(480, movedDpi), flyout.MinimumSize.Width), trayArea.Width) &&
             flyout.Right == trayArea.Right - movedGap && trayArea.Contains(flyout.Bounds),
             "a DPI change from a monitor disconnect rebuilds the popup's width at the new DPI and re-docks it above the tray");
         CheckNoClippedText(flyout, "Live after DPI change");
@@ -447,12 +653,20 @@ internal static class TrayTests
         Application.DoEvents();
         Check(flyout.Bounds == beforeDpiChange, "returning to the original DPI restores the exact docked bounds");
         int fittedHeight = flyout.Height;
-        var statusLine = (Label)Get(flyout, "_status")!;
-        int recentTop = recentList.PointToScreen(Point.Empty).Y;
+        var captureAction = (Button)Get(flyout, "_capture")!;
+        int memoryTop = memoryGraph.PointToScreen(Point.Empty).Y;
+        Rectangle headingBounds = recentHeading.Bounds, recentBounds = recentList.Bounds;
         flyout.UpdateContent(true, first, [incident], [], captureStatus: "Saved capture");
         Check(statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap &&
-            recentList.PointToScreen(Point.Empty).Y == recentTop && recentList.Height >= recentList.RowTextHeight,
-            "a status line appears in its reserved space without resizing the popup or moving the last incident");
+            memoryGraph.PointToScreen(Point.Empty).Y == memoryTop && statusLine.Top == recentList.Bottom &&
+            memoryGraph.Top == statusLine.Bottom &&
+            resourceGraph.Bottom == actionStrip.Top &&
+            captureAction.Top == actionStrip.Padding.Top &&
+            captureAction.Bottom == actionStrip.Height &&
+            recentHeading.Bounds == headingBounds && recentList.Bounds == recentBounds,
+            "a status line appears without moving Last incident, the graphs, or the popup");
+        Check(statusLine.Left == memoryGraph.Left && statusLine.Right == memoryGraph.Right,
+            "a visible status line uses the same content anchors as the graphs");
         flyout.UpdateContent(true, first, [incident], []);
         Check(!statusLine.Visible && flyout.Height == fittedHeight && flyout.Bottom == trayArea.Bottom - trayGap,
             "clearing the status keeps the popup's height");
@@ -463,15 +677,17 @@ internal static class TrayTests
         var capture = (Button)Get(flyout, "_capture")!;
         int navigationGrid = (int)Math.Round(DarkUi.Grid * flyout.DeviceDpi / 96.0);
         Check(new Control[] { liveTab, historyTab, causesTab, capture }.All(c => c.Width % navigationGrid == 0) &&
-            liveTab.PointToScreen(Point.Empty).Y == capture.PointToScreen(Point.Empty).Y,
-            "navigation and capture use measured grid widths and exactly the same top anchor");
+            capture.Parent == actionStrip && actionStrip.Top > recentList.Bottom &&
+            diagnosisView.TabIndex < recentHeading.TabIndex && recentHeading.TabIndex < recentList.TabIndex &&
+            recentList.TabIndex < statusLine.TabIndex && statusLine.TabIndex < memoryGraph.TabIndex &&
+            memoryGraph.TabIndex < resourceGraph.TabIndex && resourceGraph.TabIndex < actionStrip.TabIndex,
+            "measured controls and keyboard order follow diagnosis, Last incident, graphs, then the control strip");
         Check(liveTab.Checked && !historyTab.Checked && !causesTab.Checked && (liveTab.AccessibilityObject.State & AccessibleStates.Checked) != 0,
             "Live, History and Top causes expose mutually exclusive navigation with an accessible selected state");
         Check(capture.Text == "&Capture now" && capture.Parent != liveTab.Parent &&
-            capture.PointToScreen(Point.Empty).X - causesTab.PointToScreen(new Point(causesTab.Width, 0)).X >= 2 * DarkUi.Grid * flyout.DeviceDpi / 96 &&
-            capture.Right == capture.Parent!.ClientSize.Width && capture.FlatAppearance.BorderSize > 0 &&
+            capture.Left == 0 && capture.FlatAppearance.BorderSize > 0 &&
             liveTab.FlatAppearance.BorderSize == 0 && liveTab.FlatAppearance.CheckedBackColor == DarkUi.Background,
-            "Capture now is a separately grouped right-aligned outlined action, not a third tab");
+            "Capture now aligns with the diagnosis text and remains an outlined action, not a navigation tab");
         int captureRequests = 0;
         flyout.CaptureRequested += () => captureRequests++;
         capture.PerformClick();
@@ -479,8 +695,9 @@ internal static class TrayTests
             "Capture invokes its action without changing the selected page");
         historyTab.PerformClick();
         capture.PerformClick();
-        Check(captureRequests == 2 && historyTab.Checked && !liveTab.Checked,
-            "the same capture action works from History without acting as navigation");
+        Check(captureRequests == 1 && !capture.Visible && historyTab.Checked && !liveTab.Checked,
+            "the contextual capture action is hidden while reviewing History");
+        liveTab.PerformClick();
         PropertyInfo pressed = capture.GetType().GetProperty("Pressed")!, hovered = capture.GetType().GetProperty("Hover")!;
         Mouse(capture, "OnMouseEnter", Point.Empty);
         Mouse(capture, "OnMouseDown", Point.Empty);
@@ -499,21 +716,42 @@ internal static class TrayTests
         Check(typeof(FlyoutForm).Assembly.GetTypes().SelectMany(t => t.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
             .All(f => !typeof(ToolTip).IsAssignableFrom(f.FieldType)), "Hotspot owns no tooltips");
         liveTab.PerformClick();
-        Control[] leftAligned = [(DiagnosisView)Get(flyout, "_diagnosis")!, (Sparkline)Get(flyout, "_wake")!,
-            (Sparkline)Get(flyout, "_resource")!, recentList, (Label)Get(flyout, "_status")!];
+        Control[] leftAligned = [diagnosisView, memoryGraph, resourceGraph, recentList, actionStrip];
         Check(leftAligned.All(c => flyout.PointToClient(c.PointToScreen(Point.Empty)).X == flyout.Padding.Left &&
             flyout.PointToClient(c.PointToScreen(new Point(c.Width, 0))).X == flyout.ClientSize.Width - flyout.Padding.Right),
-            "diagnosis, graphs, recent incident and status share exact left and right content anchors");
+            "diagnosis, graphs, recent incident and control strip share exact content anchors");
         Check(Descendants((Control)Get(flyout, "_diagnosis")!).OfType<Label>().All(l => l is DarkLabel && l.Left == 0),
             "every diagnosis line uses the same unpadded text origin, including the larger culprit font");
-        Check(Descendants(flyout).OfType<Sparkline>().Count() == 2, "live view has inline wake and resource sparklines");
-        Check(((Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!).Height == DarkUi.Scale(24, flyout.DeviceDpi),
+        Check(Descendants(flyout).OfType<Sparkline>().Count() == 2 && memoryGraph.AccessibleName == SignalMetric.Memory.Label &&
+            resourceGraph.AccessibleName == SignalMetric.Cpu.Label, "Live always graphs RAM and CPU");
+        Label liveEvidence = (Label)Get((DiagnosisView)Get(flyout, "_diagnosis")!, "_evidence")!;
+        Check(liveEvidence.Height == DarkUi.LineHeight(liveEvidence.Font, flyout.DeviceDpi),
             "one-line evidence keeps the next step directly beneath it without an empty line");
-        var diagnosisView = (DiagnosisView)Get(flyout, "_diagnosis")!;
         Check(diagnosisView.Controls.OfType<Label>().All(l => l.Visible == (l.Text.Length > 0)) &&
             diagnosisView.Controls.OfType<Label>().Where(l => l.Visible).Max(l => l.Bottom) <= diagnosisView.Height - diagnosisView.Padding.Bottom,
             "diagnosis stacks its non-empty lines at the top of its reserved block, ending at least one section gap above the graphs");
         SaveScreenshot(flyout, screenshots, "live-status.png");
+        var graphicsDelay = new ServiceMessage
+        {
+            Type = "sample", Time = start + 1000, Health = "warn", NormalLateMs = 45, GpuMemoryUsedMb = 3680, GpuMemoryCapacityMb = 4000,
+            Findings =
+            [
+                new FindingRow { Category = "gpu-memory", Culprit = "Graphics memory",
+                    Detail = "3680 of 4000 MB used. An engine on that GPU is 28% busy.", Severity = "warn" },
+                new FindingRow { Category = "power-mode", Culprit = "Power mode" },
+                new FindingRow { Category = "core-type", Culprit = "Efficiency cores" }
+            ]
+        };
+        flyout.RecordSample(graphicsDelay);
+        flyout.UpdateContent(true, graphicsDelay, [incident], []);
+        Check(diagnosisView.AccessibleDescription!.Contains("GPU memory near full / suspected") &&
+            ((Label)Get(diagnosisView, "_evidence")!).Text == "GPU memory: 92%" &&
+            ((Label)Get(diagnosisView, "_clues")!).Text == "Also: Power saving mode" &&
+            ((Sparkline)Get(flyout, "_resource")!).AccessibleName == SignalMetric.Cpu.Label,
+            "Live keeps the CPU graph while showing a short GPU diagnosis and one supporting clue");
+        SaveScreenshot(flyout, screenshots, "live-gpu-memory-clue.png");
+        flyout.RecordSample(new ServiceMessage { Time = start + 2000, Cpu = first.Cpu, NormalLateMs = first.NormalLateMs });
+        flyout.UpdateContent(true, first, [incident], []);
         var pin = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Keep on top");
         var closeAction = Descendants(flyout).OfType<Button>().Single(b => b.AccessibleName == "Close");
         Check(pin.Text == DarkUi.PinIcon && pin.Top == closeAction.Top && pin.Size == closeAction.Size &&
@@ -522,8 +760,8 @@ internal static class TrayTests
         pin.PerformClick();
         typeof(Form).GetMethod("OnDeactivate", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(flyout, [EventArgs.Empty]);
         Check(flyout.TopMost && flyout.Visible && pin.Text == DarkUi.PinnedIcon && pin.ForeColor == DarkUi.Accent &&
-            pin.AccessibleName == "Unpin" && flyout.Text.Contains("pinned"),
-            "a pinned popup stays on top and open when focus leaves, and says it is pinned");
+            pin.AccessibleName == "Unpin" && flyout.Text == "hotspot",
+            "a pinned popup stays open and on top when focus leaves, without changing its title");
         SaveScreenshot(flyout, screenshots, "live-pinned.png");
         (int pinnedInk, bool pinnedClean) = IconInk(pin);
         pin.PerformClick();
@@ -540,8 +778,55 @@ internal static class TrayTests
             "navigation and the complete Capture now label fit at the minimum popup width");
         SaveScreenshot(flyout, screenshots, "live-small.png");
         Check(recentList.Height >= recentList.RowTextHeight, "the minimum popup size still shows the whole recent incident row");
+        var powerSavingLive = new ServiceMessage
+        {
+            Type = "sample", Time = start + 3000, Health = "warn",
+            Findings = [new FindingRow { Category = "power-mode", Culprit = "Power mode", Detail = "Best power efficiency" }]
+        };
+        bool bestPerformanceSaved = new WindowsPowerModeController().IsBestPerformanceConfigured();
+        flyout.UpdateContent(true, powerSavingLive, [incident], []);
+        var powerAction = (Button)Get(diagnosisView, "_powerModeButton")!;
+        var taskManager = (Button)Get(flyout, "_taskManager")!;
+        int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
+        var livePage = (Panel)Get(flyout, "_live")!;
+        Check(powerAction.Visible == !bestPerformanceSaved &&
+            (!powerAction.Visible || powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
+                powerAction.Parent == actionStrip && capture.Right + actionGap == powerAction.Left &&
+                actionStrip.ClientRectangle.Contains(powerAction.Bounds)) &&
+            actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom && capture.Left == 0 &&
+            capture.TabIndex < powerAction.TabIndex && actionStrip.ClientRectangle.Contains(capture.Bounds),
+            "Capture stays first in the fixed strip, and an unneeded power action is hidden");
+        Check(taskManager.Visible && taskManager.Top == capture.Top && taskManager.Height == capture.Height &&
+            taskManager.Right == actionStrip.ClientSize.Width && powerAction.Right + actionGap <= taskManager.Left &&
+            powerAction.TabIndex < taskManager.TabIndex &&
+            taskManager.Width >= TextRenderer.MeasureText("Task Manager", taskManager.Font).Width + taskManager.Padding.Horizontal,
+            $"Task Manager fits at the right of the bottom row at minimum width (power ends at {powerAction.Right}, Task Manager starts at {taskManager.Left})");
+        using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
+        {
+            actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
+            Check(stripFrame.GetPixel(0, 0).ToArgb() == DarkUi.Background.ToArgb() &&
+                stripFrame.GetPixel(actionStrip.Width - 1, 0).ToArgb() == DarkUi.Background.ToArgb(),
+                "no divider line separates the control strip from the display");
+        }
+        SaveScreenshot(flyout, screenshots, "live-power-actions-small.png");
+        Rectangle captureSpot = capture.Bounds;
+        Rectangle taskManagerSpot = taskManager.Bounds;
+        flyout.UpdateContent(true, first, [incident], []);
+        Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot && taskManager.Bounds == taskManagerSpot,
+            "Capture now and Task Manager stay put when the power action no longer applies");
+        flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
+        Check(powerAction.Visible == !bestPerformanceSaved && (!powerAction.Visible || powerAction.Top == capture.Top) &&
+            capture.Bounds == captureSpot,
+            "Live respects the saved power mode even without a finding, and Capture now stays put");
+        flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "max-performance" }, [incident], []);
+        Check(!powerAction.Visible, "the power action hides once Windows reports Best performance");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
+        int taskManagerRequests = 0;
+        flyout.TaskManagerRequested += () => taskManagerRequests++;
+        taskManager.PerformClick();
+        Check(taskManager.Visible && taskManager.Enabled && taskManagerRequests == 1,
+            "Task Manager remains available and requests a launch when the collector is offline");
         using (var disabled = new Bitmap(capture.Width, capture.Height))
         {
             capture.DrawToBitmap(disabled, capture.ClientRectangle);
@@ -598,22 +883,38 @@ internal static class TrayTests
             after();
             flyout.ShowNear(new Point(trayArea.Right, trayArea.Bottom));
         }
-        // A resize shows unpainted area for a frame, so live content changes must never resize or move the popup, nor move the graphs.
+        // Live content changes must not move the popup, Last incident, or the graphs.
         var edges = new List<Rectangle>();
         EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
-        var wakeGraph = (Sparkline)Get(flyout, "_wake")!;
-        var graphTops = new HashSet<int>();
+        var diagnosisHeights = new HashSet<int>();
+        var actionRows = new HashSet<(Rectangle Strip, Rectangle Capture)>();
+        var lowerRows = new HashSet<(Rectangle Heading, Rectangle Incident, Rectangle Memory)>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
-        foreach ((string _, Action apply) in liveStates.Take(6)) { apply(); graphTops.Add(flyout.PointToClient(wakeGraph.PointToScreen(Point.Empty)).Y); }
+        foreach ((string _, Action apply) in liveStates.Take(6))
+        {
+            apply();
+            diagnosisHeights.Add(diagnosisView.Controls.OfType<Label>().Where(label => label.Visible).Select(label => label.Bottom).DefaultIfEmpty().Max());
+            actionRows.Add((actionStrip.Bounds, capture.Bounds));
+            lowerRows.Add((recentHeading.Bounds, recentList.Bounds, memoryGraph.Bounds));
+        }
         flyout.SizeChanged -= recordEdge;
         flyout.LocationChanged -= recordEdge;
-        Check(edges.Count == 0 && graphTops.Count == 1,
-            "live content changes never resize or move the popup, and the graphs stay at one position");
+        Check(diagnosisHeights.Count > 1 && edges.Count == 0 && lowerRows.Count == 1 && actionRows.Count == 1 &&
+            recentHeading.Bottom == recentList.Top,
+            "taller and shorter Live diagnoses leave Capture now, Last incident, both graphs and the popup in place");
+        Check(statusLine.Top == recentList.Bottom &&
+            memoryGraph.Top == statusLine.Bottom &&
+            resourceGraph.Bottom == actionStrip.Top &&
+            capture.Top == actionStrip.Padding.Top,
+            "Last incident sits above the graphs and reserves its warning row before them");
         foreach ((string name, Action apply) in liveStates)
         {
             apply();
             CheckNoClippedText(flyout, $"Live {name}");
+            if (name == "no incidents")
+                Check(!recentHeading.Visible && string.IsNullOrEmpty(recentHeading.AccessibleDescription),
+                    "no previous incident age remains when there are no incidents");
             if (name == "finding then quiet") SaveScreenshot(flyout, screenshots, "live-quiet.png");
             if (name == "long values") SaveScreenshot(flyout, screenshots, "live-long.png");
         }
@@ -631,9 +932,18 @@ internal static class TrayTests
                 DiskLatencyMs = i is >= 18 and <= 21 ? -1 : 2 + i % 4, Dpc = 0.4, Isr = 0.1, MaxCoreInterrupt = 3 + i % 5,
                 MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
                 ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500,
+                GpuMemoryUsedMb = i < 30 ? 512 + i * 5 : 3700 + i % 10, GpuMemoryCapacityMb = 4096,
+                GpuMemoryEngineBusy = i < 30 ? 4 : 45, TotalMemoryMb = 16000, NonpagedPoolMb = 1650 + i,
+                ContextSwitchesPerSec = i < 30 ? 6000 + i * 700 : 40000 + i * 200,
+                ModifiedPagesMb = i < 30 ? 200 : 900 + i, DiskWriteLatencyMs = i < 30 ? 4 : 29,
+                WindowsDrive = "C:", WindowsDriveFreeMb = 4096, WindowsDriveFreePercent = 4,
+                WindowsDriveLatencyMs = i < 30 ? 4 : 32,
                 Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
-        using var viewer = new TimelineForm(incident);
+        string copiedReport = "";
+        using var viewer = new TimelineForm(incident, copyToClipboard: text => copiedReport = text);
+        void CheckCopied(string expected, string description) =>
+            CheckCopiedReport(viewer, () => copiedReport, expected, description);
         viewer.Show();
         Application.DoEvents();
         CheckDarkWindow(viewer);
@@ -643,8 +953,26 @@ internal static class TrayTests
         Check(reportChart.Height >= viewer.Font.Height * lanes, "all aligned report graphs fit without a scrollbar");
         Rectangle plot = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(reportChart, null)!;
         int grid = (int)Math.Round(DarkUi.Grid * reportChart.DeviceDpi / 96.0);
-        Check(plot.Left == 18 * grid && plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
-            "graph labels, plot origin, and every row share the eight-point spacing grid");
+        Check(plot.Left == 18 * grid && plot.Right + DarkUi.Scale(328 - 144, reportChart.DeviceDpi) == reportChart.Width &&
+            plot.Top == 2 * DarkUi.LineHeight(reportChart.Font, reportChart.DeviceDpi) && plot.Top % grid == 0 && plot.Height / lanes % grid == 0,
+            "graph labels, plot origin, right-side reading and scale, and every row fit on the eight-point spacing grid");
+        var reportMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
+        foreach (SignalMetric metric in reportMetrics.Concat([
+            SignalMetric.CpuLimit, SignalMetric.CoreCpu, SignalMetric.CpuQueue, SignalMetric.PageTraffic, SignalMetric.Commit,
+            SignalMetric.EfficiencyCores]))
+            Check(metric.Help.Count(c => c == '.') <= 2 &&
+                metric.Help.Split('\n') is [_, var reading] && reading.StartsWith("If High: ", StringComparison.Ordinal),
+                $"{metric.Label} puts the high-reading explanation on its own line in at most two sentences");
+        for (int i = 0; i < lanes; i++)
+        {
+            Mouse(reportChart, "OnMouseMove", new Point(2, plot.Top + (i * plot.Height / lanes) + 1));
+            Check(TextRenderer.MeasureText(reportMetrics[i].Label, reportChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= plot.Left - 8 * reportChart.DeviceDpi / 96,
+                $"{reportMetrics[i].Label} fits beside its graph");
+        }
+        Check(reportChart.AccessibleDescription!.Contains(SignalMetric.AppWake.Help),
+            "screen readers receive the signal explanations");
+        Check(reportChart.AccessibleDescription.Contains("Scale: 0-"),
+            "screen readers receive each signal's plotted range");
         Point hover = new(plot.Left + plot.Width / 2, plot.Top + 8);
         Mouse(reportChart, "OnMouseMove", hover);
         Check(reportChart.SelectedSample is not null && ((DiagnosisView)Get(viewer, "_diagnosis")!).AccessibleDescription!.Contains(IncidentPresentation.Who(reportChart.SelectedSample)),
@@ -666,6 +994,20 @@ internal static class TrayTests
         Check(reportChart.SelectedSample is null && AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, incident.Start),
             "Escape clears graph inspection, and peaks mode shows how long ago the incident started");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
+        using (var peaks = new Bitmap(reportChart.Width, reportChart.Height))
+        {
+            reportChart.DrawToBitmap(peaks, reportChart.ClientRectangle);
+            int incidentX = SignalPlot.X(incident.Start, (List<ServiceMessage>)Get(reportChart, "_seconds")!, plot);
+            int bright = 0, gaps = 0;
+            for (int y = plot.Top; y < plot.Bottom; y++)
+            {
+                Color pixel = peaks.GetPixel(incidentX, y);
+                if (pixel.R >= (DarkUi.Surface.R + DarkUi.Muted.R) / 2) bright++;
+                if (pixel.R <= DarkUi.Surface.R) gaps++;
+            }
+            Check(bright > plot.Height / 4 && gaps > plot.Height / 4,
+                $"Saved peaks marks the incident start with a visible dotted guide ({bright} bright pixels and {gaps} gaps in {plot.Height} px)");
+        }
         CheckNoClippedText(viewer, "Report");
         viewer.Size = viewer.MinimumSize;
         Application.DoEvents();
@@ -674,16 +1016,51 @@ internal static class TrayTests
         Check(smallPlot.Bottom + 4 * grid <= reportChart.Height, "smallest report retains every graph row and the time axis");
         Check(!viewer.Controls.OfType<ScrollableControl>().Any(c => c.VerticalScroll.Visible), "minimal report has no native white scrollbar");
         SaveScreenshot(viewer, screenshots, "incident-details-small.png");
-        CheckCopiedReport(viewer, "Suspected findings, not proof", "copy report preserves diagnostic qualification");
+        CheckCopied("Suspected findings, not proof", "copy report preserves diagnostic qualification");
         Key(reportChart, Keys.Home);
-        CheckCopiedReport(viewer, "paging not measured", "copied reports identify an unavailable paging rate");
-        CheckCopiedReport(viewer, "CPU limit 70% of nominal", "copied seconds include measured CPU limits");
-        CheckCopiedReport(viewer, "24 ready threads", "copied seconds include the instantaneous CPU queue");
-        CheckCopiedReport(viewer, "pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
+        CheckCopied("paging not measured", "copied reports identify an unavailable paging rate");
+        CheckCopied("CPU limit 70% of nominal", "copied seconds include measured CPU limits");
+        CheckCopied("Busiest CPU core (logical) 99%", "copied seconds identify the busiest logical CPU core");
+        CheckCopied("24 ready threads", "copied seconds include the instantaneous CPU queue");
+        CheckCopied("pages read 1000/s, written 500/s", "copied seconds keep page reads and writes separate");
+        CheckCopied("GPU memory 512 of 4096 MB (same GPU engine busy: 4%); kernel RAM 1650 MB / 16000 MB total; " +
+            "thread switches 6000/s; pending writes 200 MB (average write delay: 4 ms)", "copied seconds include all four added readings");
+        CheckCopied("Windows drive C: free: 4096 MB (4%). Drive request time: 4 ms.",
+            "copied seconds pair Windows drive free space with delay on the same drive");
+        var signalsButton = (Button)Get(viewer, "_signalsButton")!;
+        var signalsBar = (Panel)Get(viewer, "_signalsBar")!;
+        ServiceMessage? inspected = reportChart.SelectedSample;
+        Check(signalsBar.Visible && signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
+            signalsButton.FlatAppearance.BorderSize == 0 && signalsButton.Parent == reportChart &&
+            signalsButton.Top == reportChart.MetricsBottom &&
+            Math.Abs(signalsButton.Left - (reportChart.LabelColumnWidth - signalsButton.Width) / 2) <= 1 &&
+            signalsBar.Top == reportChart.Bottom,
+            $"a borderless down arrow sits immediately below the last metric label " +
+            $"(button {signalsButton.Bounds}, chart {reportChart.Bounds}, rows end {reportChart.MetricsBottom}, " +
+            $"text {signalsButton.Text}, name {signalsButton.AccessibleName}, border {signalsButton.FlatAppearance.BorderSize})");
+        signalsButton.PerformClick();
+        Application.DoEvents();
+        var expandedMetrics = (SignalMetric[])Get(reportChart, "_metrics")!;
+        Check(signalsButton.Text == "\uE70E" && signalsButton.AccessibleName == "Show main signals" &&
+            ReferenceEquals(inspected, reportChart.SelectedSample) &&
+            expandedMetrics.SequenceEqual([SignalMetric.GpuMemory, SignalMetric.KernelRam,
+                SignalMetric.ThreadSwitches, SignalMetric.PendingWrites, SignalMetric.DriveFree]) &&
+            !expandedMetrics.Intersect(reportMetrics).Any(),
+            "More signals replaces every main graph with only the five additional measurements, without changing the inspected second");
+        CheckNoClippedText(viewer, "More signals at minimum size");
+        SaveScreenshot(viewer, screenshots, "incident-more-signals-small.png");
+        signalsButton.PerformClick();
+        Check(signalsButton.Text == "\uE70D" && signalsButton.AccessibleName == "Show more signals" &&
+            ReferenceEquals(inspected, reportChart.SelectedSample) &&
+            ((SignalMetric[])Get(reportChart, "_metrics")!).SequenceEqual(reportMetrics),
+            "Main signals restores the original graphs and keeps the selected time");
         viewer.Close();
         foreach (var (category, metric) in new[] {
             ("cpu-limit", SignalMetric.CpuLimit), ("cpu-core", SignalMetric.CoreCpu),
-            ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic) })
+            ("cpu-queue", SignalMetric.CpuQueue), ("paging", SignalMetric.PageTraffic),
+            ("power-mode", SignalMetric.CpuClock), ("core-type", SignalMetric.EfficiencyCores),
+            ("gpu-memory", SignalMetric.GpuMemory), ("kernel-ram", SignalMetric.KernelRam),
+            ("thread-switches", SignalMetric.ThreadSwitches), ("pending-writes", SignalMetric.PendingWrites) })
         {
             var extra = new ServiceMessage { Type = "incident", Start = incident.Start, End = incident.End,
                 Timeline = timeline, Findings = [new FindingRow { Category = category, Culprit = "system", Detail = "measured pressure" }] };
@@ -700,6 +1077,17 @@ internal static class TrayTests
             Application.DoEvents();
             Rectangle bounds = (Rectangle)typeof(TimelineChart).GetMethod("PlotBounds", PrivateInstance)!.Invoke(extraChart, null)!;
             Check(bounds.Bottom + 4 * grid <= extraChart.Height, $"{category} fits at minimum size");
+            int row = Array.IndexOf(metrics, metric);
+            string scale = $"Scale: 0-{metric.Format(SignalPlot.ScaleTop(extraChart.Seconds, metric))}";
+            Check(row >= 0 && extraChart.AccessibleDescription!.Contains($"{metric.Label}: {metric.Help}\n{scale}"),
+                $"{category} replacement lane gives screen readers its scale and explanation");
+            if (category == "cpu-core")
+            {
+                Check(metric.Label == "Busy CPU core" && metric.Help.Contains("CPU core") && metric.Help.Contains("logical core"),
+                    "the busiest-core graph and its help identify the logical CPU core");
+                Check(TextRenderer.MeasureText(metric.Label, extraChart.Font, Size.Empty, TextFormatFlags.NoPadding).Width <=
+                    bounds.Left - 8 * extraChart.DeviceDpi / 96, "CPU core label fits at minimum report size");
+            }
             SaveScreenshot(extraViewer, screenshots, $"incident-{category}.png");
             extraViewer.Close();
         }
@@ -721,29 +1109,158 @@ internal static class TrayTests
     }
 
     /// <summary>Checks the real copy action while tolerating brief contention on Windows' shared clipboard.</summary>
-    private static void CheckCopiedReport(TimelineForm viewer, string expected, string description)
+    private static void CheckCopiedReport(TimelineForm viewer, Func<string> copiedText, string expected, string description)
     {
-        const int maxAttempts = 10, retryDelayMs = 100;
-        ExternalException? lastError = null;
-        for (int attempt = 0; attempt < maxAttempts; attempt++)
-        {
-            typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
-            try
-            {
-                if (((Label)Get(viewer, "_status")!).Text.StartsWith("Report copied", StringComparison.Ordinal))
-                {
-                    string text = Clipboard.GetText();
-                    lastError = null;
-                    if (text.Contains(expected)) { Check(true, description); return; }
-                }
-                else lastError = new ExternalException("Clipboard was busy while copying the report.");
-            }
-            catch (ExternalException error) { lastError = error; }
-            if (attempt + 1 < maxAttempts) Thread.Sleep(retryDelayMs);
-        }
-        if (lastError is not null) throw new InvalidOperationException("The shared clipboard remained busy during the copy-report check.", lastError);
-        Check(false, description);
+        typeof(TimelineForm).GetMethod("CopyReport", PrivateInstance)!.Invoke(viewer, null);
+        Check(((Label)Get(viewer, "_status")!).Text.StartsWith("Report copied", StringComparison.Ordinal) &&
+            copiedText().Contains(expected), description);
     }
+
+    /// <summary>Checks the power-mode action, source-specific setter selection, and Windows Settings fallback without changing system power settings.</summary>
+    private static void RunPowerModeActionChecks(string? screenshots)
+    {
+        int acCalls = 0, dcCalls = 0;
+        WindowsPowerModeController.SetForPowerSource(true, _ => { acCalls++; return 0; }, _ => { dcCalls++; return 0; });
+        WindowsPowerModeController.SetForPowerSource(false, _ => { acCalls++; return 0; }, _ => { dcCalls++; return 0; });
+        Check(acCalls == 1 && dcCalls == 1, "power-mode switching calls only the active AC or battery setter");
+
+        var powerSaving = new ServiceMessage
+        {
+            Findings = [new FindingRow { Category = "power-mode", Culprit = "Power mode", Detail = "Best power efficiency" }]
+        };
+        var controller = new FakePowerModeController(new(PowerModeSwitchStatus.Applied));
+        using var diagnosis = new DiagnosisView(powerModeController: controller);
+        using var host = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        diagnosis.Dock = DockStyle.Fill;
+        host.Controls.Add(diagnosis);
+        diagnosis.ShowDiagnosis(powerSaving);
+        host.Show();
+        Application.DoEvents();
+
+        var action = (Button)Get(diagnosis, "_powerModeButton")!;
+        SaveScreenshot(host, screenshots, "power-mode-switch.png");
+        action.PerformClick();
+        Check(controller.SwitchCalls == 1 && !action.Visible &&
+            ((Label)Get(diagnosis, "_next")!).Text == "Best performance is active.",
+            "the diagnosis switches the current source and reports only after Windows confirms the effective mode");
+        diagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
+        Check(!action.Visible, "the power-mode action is hidden for other diagnoses");
+
+        diagnosis.SetCaptureAction(new Button { Text = "Capture now" });
+        controller.BestPerformanceConfigured = true;
+        var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
+        diagnosis.ShowDiagnosis(slowerSample);
+        Label savedFeedback = (Label)Get(diagnosis, "_next")!;
+        Check(!action.Visible && savedFeedback.Text.Length == 0,
+            "a saved but inactive power mode adds no background status message");
+        diagnosis.ShowDiagnosis(new ServiceMessage
+        {
+            Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
+        });
+        Check(!action.Visible && savedFeedback.Text.Length == 0,
+            "Live does not offer a redundant switch for a power-mode finding when Best performance is already saved");
+        diagnosis.ShowDiagnosis(new ServiceMessage
+        {
+            Type = "sample", PowerMode = "best-efficiency",
+            Findings = [new FindingRow { Category = "memory", Culprit = "java.exe" }]
+        });
+        Check(!action.Visible && savedFeedback.Text == "Close apps you don't need.",
+            "the current diagnosis keeps its useful next step instead of a background power-mode message");
+        using var incidentDiagnosis = new DiagnosisView(powerModeController: controller);
+        incidentDiagnosis.ShowDiagnosis(new ServiceMessage
+        {
+            Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
+        });
+        Check(!((Button)Get(incidentDiagnosis, "_powerModeButton")!).Visible &&
+            ((Label)Get(incidentDiagnosis, "_next")!).Text.Length == 0,
+            "an incident review does not recommend setting Best performance when it is already saved");
+        diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
+        Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
+        controller.BestPerformanceConfigured = false;
+        diagnosis.ShowDiagnosis(slowerSample);
+        Check(action.Visible && action.Text == "&Set Best performance" && savedFeedback.Text.Length == 0,
+            "Live offers the switch again when Best performance is no longer saved");
+
+        var blockedController = new FakePowerModeController(new(PowerModeSwitchStatus.NotApplied, "Windows kept a slower mode."));
+        using var blockedDiagnosis = new DiagnosisView(powerModeController: blockedController);
+        using var blockedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        blockedDiagnosis.Dock = DockStyle.Fill;
+        blockedHost.Controls.Add(blockedDiagnosis);
+        blockedDiagnosis.ShowDiagnosis(powerSaving);
+        blockedHost.Show();
+        Application.DoEvents();
+        var fallback = (Button)Get(blockedDiagnosis, "_powerModeButton")!;
+        fallback.PerformClick();
+        Check(fallback.Visible && fallback.Text == "&Open Power settings" &&
+            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows kept a slower mode.",
+            "Windows refusing the mode leaves a clear status and Settings fallback");
+        blockedDiagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] },
+            reviewing: true);
+        blockedDiagnosis.ShowDiagnosis(null);
+        blockedDiagnosis.ShowDiagnosis(powerSaving);
+        Check(fallback.Visible && fallback.Text == "&Open Power settings" &&
+            ((Label)Get(blockedDiagnosis, "_next")!).Text == "Windows kept a slower mode.",
+            "reviewing a graph point or reconnecting keeps the switch result");
+        Label feedback = (Label)Get(blockedDiagnosis, "_next")!;
+        Check(TextRenderer.MeasureText(feedback.Text, feedback.Font, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= feedback.Width,
+            "the mode failure and Settings fallback are both readable without truncation");
+        fallback.PerformClick();
+        Check(blockedController.OpenSettingsCalls == 1, "the fallback opens Power settings");
+        SaveScreenshot(blockedHost, screenshots, "power-mode-switch-fallback.png");
+        CheckNoClippedText(blockedHost, "power-mode fallback");
+
+        var delayedResult = new TaskCompletionSource<PowerModeSwitchResult>();
+        var delayedController = new FakePowerModeController(new(PowerModeSwitchStatus.Applied), delayedResult.Task);
+        using var delayedDiagnosis = new DiagnosisView(powerModeController: delayedController);
+        using var delayedHost = new Form { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, Size = new Size(500, 220) };
+        delayedDiagnosis.Dock = DockStyle.Fill;
+        delayedHost.Controls.Add(delayedDiagnosis);
+        delayedDiagnosis.ShowDiagnosis(powerSaving);
+        delayedHost.Show();
+        Application.DoEvents();
+        var delayedButton = (Button)Get(delayedDiagnosis, "_powerModeButton")!;
+        delayedButton.PerformClick();
+        delayedDiagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
+        delayedResult.SetResult(new(PowerModeSwitchStatus.Applied));
+        Application.DoEvents();
+        Check(!delayedButton.Visible &&
+            ((Label)Get(delayedDiagnosis, "_next")!).Text == "Check its workload or priority.",
+            "a late switch result does not replace a newer diagnosis");
+    }
+
+    /// <summary>Exercises uninstall cleanup with a private HKCU view in this test process, never changing the user's startup entry.</summary>
+    private static void RunInstallerChecks()
+    {
+        string path = $@"Software\HotspotInstallerTests\{Guid.NewGuid():N}";
+        using Microsoft.Win32.RegistryKey hive = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path);
+        nint currentUser = unchecked((nint)(int)0x80000001);
+        int error = RegOverridePredefKey(currentUser, hive.Handle.DangerousGetHandle());
+        if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+        try
+        {
+            Autostart.Enabled = true;
+            Autostart.RemoveIfOwned();
+            Check(!Autostart.Enabled, "uninstall removes its own sign-in command");
+            Autostart.RemoveIfOwned();
+            Check(!Autostart.Enabled, "uninstall tolerates a missing sign-in command");
+            const string OtherCopy = "\"C:\\Another Hotspot\\HotspotTray.exe\"";
+            using Microsoft.Win32.RegistryKey run = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run");
+            run.SetValue("Hotspot", OtherCopy);
+            Autostart.RemoveIfOwned();
+            Check((string?)run.GetValue("Hotspot") == OtherCopy, "uninstall leaves a different copy's sign-in command untouched");
+        }
+        finally
+        {
+            int restored = RegOverridePredefKey(currentUser, nint.Zero);
+            if (restored != 0) throw new System.ComponentModel.Win32Exception(restored);
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(path);
+        }
+    }
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegOverridePredefKey(nint key, nint replacement);
 
     /// <summary>Verifies Investigate builds a measured prompt, streams an answer into the report, stops, reports failures, and cancels on close.</summary>
     private static void RunInvestigateChecks(ServiceMessage incident, string? screenshots)
@@ -784,9 +1301,13 @@ internal static class TrayTests
             Time = incident.Start, MaxCoreCpu = 99, CpuPerformanceLimit = 70, CpuLimitFlags = 2,
             ProcessorQueue = 24, LogicalProcessors = 8, PagesInput = 1000, PagesOutput = 500 }]);
         Check(contention.Contains("busiest cpu 99% cpu limit 70% limit flags 2") &&
-            contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s"),
-            "Copilot receives the measured limit, busiest core, normalized queue context and separate page traffic");
-        using var viewer = new TimelineForm(incident, Fake);
+            contention.Contains("cpu queue 24/8 logical CPUs pages in/out 1000/500/s") &&
+            contention.Contains("p-cores/e-cores -1/-1% power mode unknown"),
+            "Copilot receives the measured limit, busiest core, normalized queue context, separate page traffic and core-type/power context");
+        string copiedReport = "";
+        using var viewer = new TimelineForm(incident, Fake, text => copiedReport = text);
+        void CheckCopied(string expected, string description) =>
+            CheckCopiedReport(viewer, () => copiedReport, expected, description);
         viewer.Show();
         Application.DoEvents();
         var button = (Button)Get(viewer, "_investigateButton")!;
@@ -861,7 +1382,7 @@ internal static class TrayTests
         Until(() => status.Text.StartsWith("investigate:"));
         Check(status.Text == "investigate: Not signed in to Copilot" && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
             "a failure shows its first line in the status color for errors");
-        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation failure");
+        CheckCopied("Suspected findings", "copying still works after an investigation failure");
         Check(status.Text.Contains("Not signed in to Copilot") && status.ForeColor == DarkUi.Danger,
             "copy confirmation does not hide the investigation failure");
         SaveScreenshot(viewer, screenshots, "investigate-fault.png");
@@ -872,7 +1393,7 @@ internal static class TrayTests
         Until(() => progress.Phase == ScanPhase.Fault);
         Check(status.Text == "Investigation timed out / select Investigate to retry",
             "a timeout explains what happened and how to retry");
-        CheckCopiedReport(viewer, "Suspected findings", "copying still works after an investigation timeout");
+        CheckCopied("Suspected findings", "copying still works after an investigation timeout");
         Check(status.Text.Contains("Investigation timed out") && status.ForeColor == DarkUi.Danger && progress.Phase == ScanPhase.Fault,
             "copy confirmation retains the timeout reason and fault state");
         Click(button);
@@ -918,7 +1439,9 @@ internal static class TrayTests
         };
         ServiceMessage[] live =
         [
-            Live(start, start + 1000, "new.exe"), Live(start + 10_000, start + 15_000, "live.exe"),
+            Live(start, start + 1000, "new.exe"),
+            new() { Type = "incident", Start = start + 10_000, End = start + 15_000, Timeline = timeline,
+                Findings = [new FindingRow { Category = "memory", Culprit = "System memory", Detail = "RAM 92% used." }] },
             new() { Type = "incident", Start = incident.Start, End = incident.End, Marked = true, Timeline = timeline, Findings = incident.Findings },
         ];
         using var host = new FlyoutForm();
@@ -935,9 +1458,26 @@ internal static class TrayTests
         while ((bool)Get(view, "_loading")! && timer.ElapsedMilliseconds < LoadTimeoutMs) Application.DoEvents();
         var causes = (CauseList)Get(view, "_list")!;
         var status = (Label)Get(view, "_status")!;
+        var advice = (Label)Get(view, "_mainAdvice")!;
+        var evidence = (Label)Get(view, "_mainEvidence")!;
+        var currentHeading = (Label)Get(view, "_mainHeading")!;
+        var rankingHeading = (Label)Get(view, "_rankingHeading")!;
         string[] names = causes.Items.Cast<TopCause>().Select(c => c.Name).ToArray();
-        Check(names.SequenceEqual(["live.exe", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
+        Check(names.SequenceEqual(["System memory", "new.exe", "render-worker.exe", "old.exe"]) && status.Text.StartsWith("5 incidents since "),
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
+        Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
+            "a short ranking keeps the incident summary directly beneath its last row");
+        Check(advice.Text.Contains("5 of 30 incidents"),
+            "Current System Bottleneck counts the same deduplicated incidents as Top causes");
+        var headings = view.Controls.OfType<Label>().Where(label => label.Visible && label.ForeColor == DarkUi.Accent);
+        int contentBottom = evidence.Visible ? evidence.Bottom : advice.Bottom;
+        int minimumContentBottom = currentHeading.Bottom + 2 * DarkUi.LineHeight(view.Font, view.DeviceDpi);
+        int recommendationGap = rankingHeading.Top - Math.Max(contentBottom, minimumContentBottom);
+        Check(headings.Select(label => label.Text).SequenceEqual(["Current System Bottleneck", "Top Bottleneck"]) &&
+            currentHeading.Bottom == advice.Top &&
+            recommendationGap == DarkUi.Scale(DarkUi.SectionGap, view.DeviceDpi) &&
+            rankingHeading.Bottom == causes.Top,
+            "yellow headings label each group, with a section-sized gap before the ranked causes");
         int repaints = 0;
         causes.Invalidated += (_, _) => repaints++;
         host.UpdateContent(true, null, live, []);
@@ -945,14 +1485,429 @@ internal static class TrayTests
         CheckDarkWindow(host);
         SaveScreenshot(host, screenshots, "top-causes.png");
         CheckNoClippedText(host, "Top causes");
-        causes.SelectedIndex = names.ToList().IndexOf("new.exe");
+        int memoryIndex = Array.IndexOf(names, "System memory");
+        int newIndex = Array.IndexOf(names, "new.exe");
+        Rectangle memoryRow = causes.GetItemRectangle(memoryIndex);
+        void CheckMemoryInk(Color background, string state)
+        {
+            using var frame = new Bitmap(causes.Width, causes.Height);
+            causes.DrawToBitmap(frame, causes.ClientRectangle);
+            bool white = false, yellow = false;
+            for (int y = memoryRow.Top; y < memoryRow.Top + causes.RowTextHeight / 2; y++)
+                for (int x = 0; x < causes.Width / 2; x++)
+                {
+                    int ink = frame.GetPixel(x, y).ToArgb();
+                    white |= ink == DarkUi.Text.ToArgb();
+                    yellow |= ink == DarkUi.Accent.ToArgb();
+                }
+            Check(white && !yellow && frame.GetPixel(causes.Width / 2, memoryRow.Top).ToArgb() == background.ToArgb(),
+                $"{state} shades the System memory row without making its name yellow");
+        }
+        causes.SelectedIndex = newIndex;
+        Mouse(causes, "OnMouseMove", new Point(10, memoryRow.Top + 5));
+        CheckMemoryInk(DarkUi.Surface, "hovering");
+        Mouse(causes, "OnMouseLeave", Point.Empty);
+        causes.SelectedIndex = memoryIndex;
+        causes.Focus();
+        CheckMemoryInk(DarkUi.Border, "keyboard focus");
+        causes.SelectedIndex = newIndex;
         Key(causes, Keys.Enter);
         var history = (IncidentHistoryView)Get(host, "_history")!;
         var historyList = (IncidentList)Get(history, "_list")!;
         Check(history.Visible && ((RadioButton)Get(host, "_historyTab")!).Checked && ((TextBox)Get(history, "_search")!).Text == "new.exe" &&
             historyList.Count == 1 && host.Handle == handle && host.Bounds == bounds,
             "choosing a cause shows its retained incidents in History, in place");
+        var many = live.Concat(Enumerable.Range(1, 15).Select(i =>
+            Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe"))).ToArray();
+        host.UpdateContent(true, null, many, []);
+        ((RadioButton)Get(host, "_causesTab")!).PerformClick();
+        Check(host.Bounds == bounds, "a full ranking still uses the same fixed popup");
+        foreach (int dpi in new[] { host.DeviceDpi, 96, 120 }.Distinct())
+        {
+            if (host.DeviceDpi != dpi) ChangeDpi(host, dpi);
+            Application.DoEvents();
+            int rows = causes.Height / causes.ItemHeight;
+            Check(rows > 1 && rows < causes.Count && causes.Height == rows * causes.ItemHeight &&
+                status.Top == causes.Bottom && view.ClientSize.Height - status.Bottom < rows,
+                $"overflowing causes fill the viewport with whole rows and only pixel rounding left over at {dpi} DPI");
+            Key(causes, Keys.End);
+            Check(causes.SelectedIndex == causes.Count - 1 && causes.TopIndex == causes.Count - rows,
+                $"keyboard scrolling fills the last page at {dpi} DPI");
+            Key(causes, Keys.Home);
+            CheckNoClippedText(host, "Full Top causes");
+            SaveScreenshot(host, screenshots, $"top-causes-full-{dpi}.png");
+        }
+        var thirty = Enumerable.Range(1, 30).Select(i =>
+            Live(start - i * 120_000L, start - i * 120_000L + i * 1000, $"worker-{i}.exe")).ToArray();
+        host.UpdateContent(true, null, thirty, []);
+        Check(advice.Text.Contains("CPU") && advice.Font.Bold && advice.Font.Size > evidence.Font.Size &&
+            evidence.ForeColor == DarkUi.Muted && evidence.Text.Contains("incidents") &&
+            evidence.Top >= advice.Bottom && evidence.Bottom < rankingHeading.Top,
+            "a recommendation has a larger, bold title with muted incident evidence below it");
+        CheckNoClippedText(host, "Current System Bottleneck recommendation");
+        SaveScreenshot(host, screenshots, "main-bottleneck-advice.png");
+        foreach (int dpi in new[] { 96, 120 })
+        {
+            if (host.DeviceDpi != dpi) ChangeDpi(host, dpi);
+            foreach (string category in new[] { "cpu-core", "gpu" })
+            {
+                view.Clear();
+                var incidents = Enumerable.Range(1, 30).Select(i => new ServiceMessage
+                {
+                    Type = "incident", Start = start - i * 120_000L, End = start - i * 120_000L + 1000,
+                    Findings = [new FindingRow { Category = category }]
+                }).ToArray();
+                host.UpdateContent(true, null, incidents, []);
+                Application.DoEvents();
+                Check(advice.Font.Size > evidence.Font.Size && evidence.Top >= advice.Bottom &&
+                    evidence.Bottom + DarkUi.Scale(DarkUi.SectionGap, view.DeviceDpi) == rankingHeading.Top,
+                    $"the {category} recommendation and its evidence fit without overlap at {dpi} DPI");
+                CheckNoClippedText(host, $"Current System Bottleneck {category} at {dpi} DPI");
+            }
+        }
+        view.Clear();
+        Check(causes.Count == 0 && advice.Text.Contains("0 of 30 incidents") && advice.Font.Size == view.Font.Size && !evidence.Visible,
+            "clearing history clears the card and the ranked incidents");
         host.Hide();
+    }
+
+    /// <summary>Checks report follow-up grouping and Live section spacing using rendered ink at different display scales.</summary>
+    private static void RunDiagnosisSpacingChecks(string timeline, string? screenshots)
+    {
+        long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var report = new TimelineForm(new ServiceMessage
+        {
+            Type = "incident", Start = start, End = start, Timeline = timeline,
+            Findings =
+            [
+                new FindingRow { Category = "cpu", Detail = "CPU load was 96% while apps waited for processing." },
+                new FindingRow { Category = "power-mode", Culprit = "Power mode",
+                    Detail = "Windows is using Best power efficiency. This can slow the CPU to save power." },
+                new FindingRow { Category = "cpu-queue" }
+            ]
+        });
+        report.Show();
+        var diagnosis = (DiagnosisView)Get(report, "_diagnosis")!;
+        var evidence = (Label)Get(diagnosis, "_evidence")!;
+        var next = (Label)Get(diagnosis, "_next")!;
+        var clues = (Label)Get(diagnosis, "_clues")!;
+        int originalDpi = report.DeviceDpi;
+        foreach (int dpi in new[] { originalDpi, originalDpi * 5 / 4 })
+        {
+            if (report.DeviceDpi != dpi) ChangeDpi(report, dpi);
+            CheckNoClippedText(report, $"Grouped follow-up at {dpi} DPI");
+            using var frame = new Bitmap(report.Width, report.Height);
+            report.DrawToBitmap(frame, new Rectangle(Point.Empty, report.Size));
+            int groupGap = InkSpan(frame, report, clues).Top - InkSpan(frame, report, next).Bottom;
+            int evidenceGap = InkSpan(frame, report, next).Top - InkSpan(frame, report, evidence).Bottom;
+            Check(groupGap > 0 && groupGap < evidenceGap && clues.Top - next.Top < DarkUi.LineHeight(next.Font, dpi),
+                $"the next step and clue are closer together than the evidence ({groupGap} vs {evidenceGap} px at {dpi} DPI)");
+        }
+        SaveScreenshot(report, screenshots, "incident-follow-up-group.png");
+        report.Hide();
+
+        using var flyout = new FlyoutForm { TopMost = true };
+        var sample = new ServiceMessage
+        {
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), MemoryLoad = 98, Cpu = 23, PowerMode = "max-performance",
+            Findings = [new FindingRow { Category = "memory", Culprit = "java.exe", Severity = "suspected" }]
+        };
+        var incident = new ServiceMessage { Type = "incident", Start = sample.Time - 60_000, End = sample.Time, Findings = sample.Findings };
+        var shortDiagnosis = new ServiceMessage { Type = "sample", Time = sample.Time, MemoryLoad = 46, Cpu = 16 };
+        var longDiagnosis = new ServiceMessage
+        {
+            Type = "sample", Time = sample.Time, MemoryLoad = sample.MemoryLoad, Cpu = sample.Cpu, PowerMode = sample.PowerMode,
+            Findings = [.. sample.Findings, new FindingRow { Category = "paging", Culprit = "Paging" }]
+        };
+        var hung = new HungWindow("java.exe", "Unresponsive window", TimeSpan.FromSeconds(12));
+        flyout.UpdateContent(true, sample, [incident], []);
+        flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+        var liveDiagnosis = (DiagnosisView)Get(flyout, "_diagnosis")!;
+        var heading = (Label)Get(flyout, "_recentHeading")!;
+        var recent = (IncidentList)Get(flyout, "_recent")!;
+        var status = (Label)Get(flyout, "_status")!;
+        var memory = (Sparkline)Get(flyout, "_memory")!;
+        var cpu = (Sparkline)Get(flyout, "_resource")!;
+        var actions = (Panel)Get(flyout, "_actions")!;
+        var capture = (Button)Get(flyout, "_capture")!;
+        foreach (int dpi in new[] { 96, 120, 144 })
+        {
+            if (flyout.DeviceDpi != dpi) ChangeDpi(flyout, dpi);
+            using var frame = new Bitmap(flyout.Width, flyout.Height);
+            flyout.DrawToBitmap(frame, new Rectangle(Point.Empty, flyout.Size));
+            Label lastLine = liveDiagnosis.Controls.OfType<Label>().Where(label => label.Visible).MaxBy(label => label.Bottom)!;
+            int diagnosisGap = InkSpan(frame, flyout, heading).Top - InkSpan(frame, flyout, lastLine).Bottom - 1;
+            int incidentBottom = InkSpan(frame, flyout, recent).Bottom;
+            Rectangle plot = (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(memory, null)!;
+            Rectangle markerLane = memory.RectangleToScreen(new Rectangle(plot.Left, 0, plot.Width, memory.Padding.Top));
+            int markerTop = InkSpan(frame, flyout, markerLane).Top;
+            int incidentGap = markerTop - incidentBottom - 1;
+            Check(markerTop >= 0 && Math.Abs(diagnosisGap - incidentGap) <= DarkUi.Scale(DarkUi.ItemGap, dpi) + 1,
+                $"Live section ink gaps stay within one grid step ({diagnosisGap} and {incidentGap} px at {dpi} DPI)");
+            Check(heading.Top == liveDiagnosis.Top + liveDiagnosis.ReservedHeight &&
+                memory.Top == status.Bottom && cpu.Bottom == actions.Top &&
+                capture.PointToScreen(Point.Empty).Y - cpu.PointToScreen(new Point(0, cpu.Height)).Y ==
+                    DarkUi.Scale(DarkUi.SectionGap + DarkUi.ItemGap, dpi),
+                $"Live leaves 24 logical pixels above the buttons at {dpi} DPI");
+            CheckNoClippedText(flyout, $"Live spacing at {dpi} DPI");
+            SaveScreenshot(flyout, screenshots, $"live-spacing-{dpi}.png");
+
+            Rectangle bounds = flyout.Bounds, memoryBounds = memory.Bounds, actionBounds = actions.Bounds, headingBounds = heading.Bounds;
+            flyout.UpdateContent(true, shortDiagnosis, [incident], [hung]);
+            Check(status.Visible && status.Top >= liveDiagnosis.Bottom && status.Bottom == heading.Top && heading.Bounds == headingBounds,
+                $"a short diagnosis leaves room for Not responding without moving Last incident at {dpi} DPI");
+            flyout.UpdateContent(true, longDiagnosis, [incident], [hung]);
+            Check(status.Top >= liveDiagnosis.Bottom && status.Bottom == heading.Top &&
+                heading.Top > headingBounds.Top && recent.Bottom <= memory.Top &&
+                flyout.Bounds == bounds && memory.Bounds == memoryBounds && actions.Bounds == actionBounds,
+                $"a diagnosis with a next step and clue still fits Not responding and Last incident without moving the graphs or buttons at {dpi} DPI");
+            CheckNoClippedText(flyout, $"Live unresponsive warning at {dpi} DPI");
+            SaveScreenshot(flyout, screenshots, $"live-warning-spacing-{dpi}.png");
+            flyout.UpdateContent(true, sample, [incident], []);
+        }
+    }
+
+    /// <summary>Verifies hover scrubbing and event hits review the same recorded second in both graphs and the diagnosis.</summary>
+    private static void RunLiveReviewChecks(string? screenshots)
+    {
+        long start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 61_000;
+        ServiceMessage Sample(int second, double ram, FindingRow? finding = null) => new()
+        {
+            Type = "sample", Time = start + second * 1000, MemoryLoad = ram, Cpu = finding is null ? 12 : 96,
+            Findings = finding is null ? [] : [finding], Health = finding is null ? "good" : "bad",
+            NormalLateMs = finding is null ? 0 : 104, DiskLatencyMs = finding?.Category == "disk" ? 70 : 1
+        };
+        var cpu = new FindingRow { Category = "cpu", Culprit = "renderer.exe", Detail = "96% CPU", Pid = 1234, Created = 1 };
+        var disk = new FindingRow { Category = "disk", Culprit = "Windows drive", Detail = "Requests averaged 70 ms." };
+        var current = Sample(57, 55);
+        using var flyout = new FlyoutForm { TopMost = true };
+        foreach (ServiceMessage sample in new[]
+        {
+            Sample(0, 60, cpu), Sample(1, 61, cpu), Sample(2, 72, disk), Sample(3, 73, disk),
+            Sample(4, 74, disk), Sample(7, 76, disk), Sample(54, 51), current
+        })
+            flyout.RecordSample(sample);
+        var recent = new ServiceMessage { Type = "incident", Start = start, End = start + 1000, Findings = [cpu] };
+        flyout.UpdateContent(true, current, [recent], []);
+        Rectangle area = Screen.PrimaryScreen!.WorkingArea;
+        flyout.ShowNear(new Point(area.Right, area.Bottom));
+        Application.DoEvents();
+        var resource = (Sparkline)Get(flyout, "_resource")!;
+        var memory = (Sparkline)Get(flyout, "_memory")!;
+        var diagnosis = (DiagnosisView)Get(flyout, "_diagnosis")!;
+        var samples = (List<ServiceMessage>)Get(flyout, "_samples")!;
+        var events = (List<BottleneckRun>)Get(flyout, "_bottlenecks")!;
+        BottleneckRun Run(int from, int to) => new(start + from * 1000, start + to * 1000);
+        Check(events.SequenceEqual(new[] { Run(0, 1), Run(2, 4), Run(7, 7) }),
+            "bottleneck runs stop at a change of cause, a recording gap or a healthy sample");
+        const uint WmMouseMove = 0x0200, WmMouseLeave = 0x02A3;
+        Rectangle Plot(Sparkline graph) =>
+            (Rectangle)typeof(Sparkline).GetMethod("PlotBounds", PrivateInstance)!.Invoke(graph, null)!;
+        void Move(Sparkline graph, Point position) =>
+            SendMessage(graph.Handle, WmMouseMove, IntPtr.Zero, (IntPtr)(position.Y << 16 | (ushort)position.X));
+        void Hover(Sparkline graph, int second)
+        {
+            Rectangle bounds = Plot(graph);
+            Move(graph, new Point(SignalPlot.X(start + second * 1000, samples, bounds), bounds.Top + bounds.Height / 2));
+        }
+        void Leave(Sparkline graph) => SendMessage(graph.Handle, WmMouseLeave, IntPtr.Zero, IntPtr.Zero);
+        Point LanePoint(int second)
+        {
+            Rectangle memoryPlot = Plot(memory);
+            return new Point(SignalPlot.X(start + second * 1000, samples, memoryPlot), memoryPlot.Top / 2);
+        }
+        void CheckGraphLayout(int? second = null)
+        {
+            Rectangle ramRow = flyout.RectangleToClient(memory.RectangleToScreen(memory.ClientRectangle));
+            Rectangle cpuRow = flyout.RectangleToClient(resource.RectangleToScreen(resource.ClientRectangle));
+            int PlayheadX(Sparkline graph) => second is int time
+                ? SignalPlot.X(start + time * 1000, samples, Plot(graph)) : Plot(graph).Right;
+            int x = ramRow.Left + PlayheadX(memory);
+            Point dot = LanePoint(7);
+            dot.Offset(ramRow.Location);
+            int playheadTop = dot.Y;
+            int inset = second.HasValue ? DarkUi.Scale(2, memory.DeviceDpi) : 0;
+            using var frame = new Bitmap(flyout.ClientSize.Width, flyout.ClientSize.Height);
+            flyout.DrawToBitmap(frame, flyout.ClientRectangle);
+            Color guide = second.HasValue ? DarkUi.Muted : DarkUi.Border;
+            int background = DarkUi.Background.ToArgb(), bandColor = DarkUi.Surface.ToArgb();
+            Check(x == cpuRow.Left + PlayheadX(resource) &&
+                frame.GetPixel(x, cpuRow.Top).ToArgb() == guide.ToArgb() &&
+                Enumerable.Range(ramRow.Top, playheadTop - ramRow.Top - inset).All(y => frame.GetPixel(x, y).ToArgb() == background) &&
+                Enumerable.Range(playheadTop, cpuRow.Bottom - playheadTop).All(y =>
+                {
+                    int pixel = frame.GetPixel(x, y).ToArgb();
+                    return pixel != background && pixel != bandColor;
+                }) &&
+                (!second.HasValue || frame.GetPixel(ramRow.Left + Plot(memory).Right, cpuRow.Top).ToArgb() == background),
+                $"one continuous {(second.HasValue ? "review" : "subtle Live")} playhead starts at the bottleneck lane and reaches through CPU at {flyout.DeviceDpi} DPI");
+            foreach ((Sparkline graph, Rectangle row) in new[] { (memory, ramRow), (resource, cpuRow) })
+            {
+                Rectangle band = Plot(graph);
+                band.Offset(row.Location);
+                int gapStart = band.Left + band.Width / 4, gapWidth = band.Width / 2;
+                int inkColumns = 0, blankColumns = 0;
+                bool estimateStaysInBand = true, measuredInkInGap = false;
+                foreach (int column in Enumerable.Range(gapStart, gapWidth))
+                {
+                    estimateStaysInBand &= frame.GetPixel(column, band.Top - 1).ToArgb() == background &&
+                        frame.GetPixel(column, band.Bottom).ToArgb() == background;
+                    bool ink = false;
+                    for (int y = band.Top; y < band.Bottom; y++)
+                    {
+                        Color pixel = frame.GetPixel(column, y);
+                        ink |= pixel.ToArgb() != bandColor;
+                        measuredInkInGap |= NearColour(pixel, DarkUi.Accent);
+                    }
+                    if (ink) inkColumns++; else blankColumns++;
+                }
+                Check(inkColumns > gapWidth / 8 && blankColumns > gapWidth / 8 && estimateStaysInBand && !measuredInkInGap,
+                    $"{graph.AccessibleName} draws a dotted, non-accent estimate inside the plot band " +
+                    $"({inkColumns} dotted and {blankColumns} blank columns, inside: {estimateStaysInBand}, measured ink: {measuredInkInGap})");
+            }
+            if (!second.HasValue)
+            {
+                int left = Plot(memory).Left;
+                int lastLabelPixel = Enumerable.Range(ramRow.Left, left).LastOrDefault(column =>
+                    Enumerable.Range(ramRow.Top, ramRow.Height).Any(y => NearColour(frame.GetPixel(column, y), DarkUi.Muted)), -1);
+                int gap = ramRow.Left + left - lastLabelPixel - 1;
+                Check(lastLabelPixel >= ramRow.Left && gap > 0 && gap <= DarkUi.Scale(DarkUi.SectionGap, memory.DeviceDpi) &&
+                    ramRow.Left + left == cpuRow.Left + Plot(resource).Left,
+                    $"both Live plots start just after the Memory label ({gap} px at {flyout.DeviceDpi} DPI)");
+                int gapBottom = ramRow.Top + Plot(memory).Top;
+                int[] markerPixels = Enumerable.Range(ramRow.Top, gapBottom - ramRow.Top)
+                    .Where(y => NearColour(frame.GetPixel(dot.X, y), DarkUi.Accent)).ToArray();
+                Check(markerPixels.Length > 0 && Math.Abs(markerPixels[0] + markerPixels[^1] + 1 - 2 * dot.Y) <= 2,
+                    $"the bottleneck dot is centred above both plot bands at {flyout.DeviceDpi} DPI");
+                int lineMidpoint = ramRow.Left + (LanePoint(2).X + LanePoint(3).X) / 2;
+                Check(NearColour(frame.GetPixel(lineMidpoint, dot.Y), DarkUi.Accent) &&
+                    frame.GetPixel(ramRow.Left + LanePoint(5).X, dot.Y).ToArgb() == background,
+                    $"a sustained bottleneck draws a line in the dot lane without bridging a recording gap at {flyout.DeviceDpi} DPI");
+            }
+        }
+        Rectangle graphPosition = resource.RectangleToScreen(resource.ClientRectangle);
+        Control? focus = flyout.ActiveControl;
+        Hover(memory, 54);
+        Check(memory.AccessibleDescription!.Contains("Memory: 51%") && flyout.ActiveControl == focus,
+            "hovering RAM previews a recorded second without stealing focus");
+        foreach (Sparkline graph in new[] { memory, resource })
+            for (int y = 0; y < graph.Height; y++)
+            {
+                Move(graph, new Point(SignalPlot.X(start + 54000, samples, Plot(graph)), y));
+                Check(memory.AccessibleDescription.Contains("Memory: 51%"),
+                    $"hovering {graph.AccessibleName} at row {y} previews the same second, including blank space between traces");
+            }
+        Hover(resource, 3);
+        Check(memory.AccessibleDescription.Contains("Memory: 73%") && resource.AccessibleName == SignalMetric.Cpu.Label &&
+            diagnosis.AccessibleDescription!.Contains("Disk requests: 70 ms") &&
+            resource.RectangleToScreen(resource.ClientRectangle) == graphPosition,
+            "hovering either graph synchronizes both readings and previews that second's bottleneck without moving the graph");
+        CheckGraphLayout(3);
+        Hover(resource, 28);
+        Check(memory.AccessibleDescription.StartsWith("Live.") &&
+            memory.AccessibleDescription.Contains("Dotted lines are estimates where no reading was recorded."),
+            "hovering a dotted estimate does not preview an invented reading");
+        Hover(resource, 1);
+        Leave(resource);
+        Check(memory.AccessibleDescription.StartsWith("Live.") && memory.AccessibleDescription.Contains("Memory: 55%"),
+            "moving off the graph immediately resumes current readings");
+        CheckGraphLayout();
+
+        Point firstDot = LanePoint(7);
+        Move(memory, firstDot);
+        Check(memory.AccessibleDescription.Contains("Memory: 76%"), "hovering a one-sample bottleneck dot previews it");
+        CheckGraphLayout(7);
+        Move(memory, firstDot);
+        SaveScreenshot(flyout, screenshots, "live-bottleneck-hover.png");
+        Mouse(memory, "OnMouseDown", firstDot);
+        Leave(memory);
+        Check(memory.AccessibleDescription.Contains("Memory: 76%"), "clicking a one-sample bottleneck dot pins that sample");
+        Key(memory, Keys.Escape);
+        Mouse(memory, "OnMouseDown", LanePoint(3));
+        Leave(memory);
+        Check(memory.AccessibleDescription.Contains("Memory: 73%"), "clicking within a bottleneck line pins the sample under the pointer");
+        Key(memory, Keys.Escape);
+        Mouse(memory, "OnMouseDown", LanePoint(0));
+        Leave(memory);
+        Check(diagnosis.AccessibleDescription is { } reviewed && reviewed.Contains("renderer.exe") &&
+            reviewed.Contains(IncidentPresentation.When(start)) &&
+            !((KillCommand)Get(diagnosis, "_kill")!).Button.Visible &&
+            memory.AccessibleDescription.Contains("Memory: 60%"),
+            "clicking a bottleneck line keeps its exact readings selected after leaving and does not offer a historical kill");
+        Key(resource, Keys.Escape);
+        Check(memory.AccessibleDescription.StartsWith("Live."), "Escape resumes current readings");
+        Key(resource, Keys.Left);
+        Hover(resource, 1);
+        Check(memory.AccessibleDescription.Contains("Memory: 51%"), "hovering leaves a keyboard-selected sample pinned");
+        Key(resource, Keys.End);
+        int originalDpi = flyout.DeviceDpi;
+        ChangeDpi(flyout, originalDpi * 5 / 4);
+        Hover(memory, 3);
+        Check(memory.AccessibleDescription.Contains("Memory: 73%"), "hover uses the scaled plot after a DPI change");
+        CheckGraphLayout(3);
+        SaveScreenshot(flyout, screenshots, "live-bottleneck-hover-scaled.png");
+        Leave(memory);
+        CheckGraphLayout();
+        ChangeDpi(flyout, originalDpi);
+        Mouse(memory, "OnMouseDown", LanePoint(0));
+        Check(memory.AccessibleDescription.Contains("Memory: 60%"), "the bottleneck line still selects the correct timestamp after rescaling");
+        flyout.UpdateContent(true, Sample(60, 58), [], []);
+        Check(memory.AccessibleDescription.StartsWith("Live.") && events.SequenceEqual(new[] { Run(1, 1), Run(2, 4), Run(7, 7) }),
+            "when the selected second ages out, Live resumes and clips the run to its remaining samples");
+        flyout.UpdateContent(true, new ServiceMessage
+        {
+            Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 81, MemoryLoad = 98,
+            HardFaults = 1064, Findings = [new FindingRow { Category = "memory", Culprit = "app.exe", Detail = "Hard page faults: 1064/s." }]
+        }, [], []);
+        Check(resource.AccessibleName == SignalMetric.Cpu.Label && memory.AccessibleName == SignalMetric.Memory.Label,
+            "a paging diagnosis cannot replace either Live graph");
+        SaveScreenshot(flyout, screenshots, "live-fixed-cpu-memory.png");
+
+        (double Value, Color Colour)[] readings =
+        [
+            (79, DarkUi.Muted), (80, DarkUi.Muted), (81, DarkUi.HighUsage), (97.4, DarkUi.HighUsage),
+            (97.5, DarkUi.Danger), (98, DarkUi.Danger), (100, DarkUi.Danger), (double.NaN, DarkUi.Muted)
+        ];
+        foreach ((Sparkline graph, SignalMetric metric) in new[]
+            { (resource, SignalMetric.Cpu), (memory, SignalMetric.Memory) })
+        {
+            graph.Focus();
+            foreach ((double value, Color expectedColour) in readings)
+                foreach (int selected in new[] { -1, 0 })
+                {
+                    graph.UpdateSignal([new ServiceMessage { Time = start, Cpu = value, MemoryLoad = value }], metric, selected);
+                    using var frame = new Bitmap(graph.Width, graph.Height);
+                    graph.DrawToBitmap(frame, graph.ClientRectangle);
+                    int valueLeft = Plot(graph).Right + 1;
+                    int labelRight = Plot(graph).Left;
+                    int inkLeft = frame.Width;
+                    bool colouredLabel = false, expectedValue = false, wrongValue = false;
+                    for (int x = 0; x < frame.Width; x++)
+                        for (int y = graph.Padding.Top; y < frame.Height; y++)
+                        {
+                            Color pixel = frame.GetPixel(x, y);
+                            bool alert = NearColour(pixel, DarkUi.HighUsage) || NearColour(pixel, DarkUi.Danger);
+                            if (x < labelRight) colouredLabel |= alert || NearColour(pixel, DarkUi.Accent);
+                            if (x >= valueLeft)
+                            {
+                                bool valueInk = alert || NearColour(pixel, DarkUi.Muted);
+                                if (!valueInk) continue;
+                                bool matches = NearColour(pixel, expectedColour);
+                                expectedValue |= matches;
+                                wrongValue |= !matches;
+                                inkLeft = Math.Min(inkLeft, x);
+                            }
+                        }
+                    Check(inkLeft - Plot(graph).Right <= DarkUi.Scale(3 * DarkUi.Grid, graph.DeviceDpi),
+                        $"{metric.Label} {value}% sits close to the playhead ({inkLeft - Plot(graph).Right} px)");
+                    Check(!colouredLabel && expectedValue && !wrongValue,
+                        $"{metric.Label} labels stay grey when focused, and the reading for {value} uses {expectedColour} in {(selected < 0 ? "Live" : "preview")}");
+                }
+        }
+        flyout.Hide();
+
+        static bool NearColour(Color pixel, Color ink) => Math.Abs(pixel.R - ink.R) <= 3 &&
+            Math.Abs(pixel.G - ink.G) <= 3 && Math.Abs(pixel.B - ink.B) <= 3;
     }
 
     /// <summary>Verifies the live kill command refuses every non-target, then ends exactly the confirmed instance of a disposable process.</summary>
@@ -998,9 +1953,9 @@ internal static class TrayTests
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 kill.PerformClick();
             }
-            ServiceMessage Live(FindingRow finding) => new()
+            ServiceMessage Live(FindingRow finding, long? time = null) => new()
             {
-                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "bad", MemoryLoad = 92, Findings = [finding]
+                Type = "sample", Time = time ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "bad", MemoryLoad = 92, Findings = [finding]
             };
             using var flyout = new FlyoutForm { TopMost = true };
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
@@ -1010,22 +1965,31 @@ internal static class TrayTests
             var command = (KillCommand)Get(view, "_kill")!;
             TerminalButton kill = command.Button;
             var who = (Label)Get(view, "_who")!;
+            var evidence = (Label)Get(view, "_evidence")!;
             var next = (Label)Get(view, "_next")!;
             string rest = next.Text;
+            int gap = next.Top - evidence.Bottom;
+            Check(evidence.Text == "RAM at 92%" && evidence.Height == DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
+                gap >= 0 && gap <= DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
+                "Live RAM evidence shows just the percentage on one line");
             Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
                 "a live suspect attributed to one process offers a named, accessible kill command");
             Check(kill.Right == view.ClientSize.Width && kill.Top == who.Top && kill.Height == who.Height &&
                 who.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
                 "kill sits on the suspect's line, flush with the right content edge, one item gap after the name");
             Check(!HasDanger(kill), "at rest the kill command shows no red");
-            Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), $"at rest the closing bracket ends on the value column's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, (Control)Get(flyout, "_wake")!)})");
+            var memory = (Sparkline)Get(flyout, "_memory")!;
+            Check(view.Left + kill.Right == memory.Right, "the kill command and the RAM value use the same right edge");
+            int restingRight = InkRight(flyout, kill);
+            Check(memory.AccessibleDescription!.Contains("Memory: 92%") && ((Sparkline)Get(flyout, "_resource")!).AccessibleName == SignalMetric.Cpu.Label,
+                "memory pressure shows RAM once, alongside CPU rather than a duplicate graph");
             SaveScreenshot(flyout, screenshots, "kill-rest.png");
             Mouse(kill, "OnMouseEnter", Point.Empty);
             MethodInfo shown = typeof(TerminalButton).GetMethod("Shown", PrivateInstance)!;
             string decoding = (string)shown.Invoke(kill, ["kill"])!;
             Check(!SystemInformation.UIEffectsEnabled || decoding.Length == 4 && decoding != "kill",
                 $"hover decodes the word through same-width terminal glyphs ({decoding})");
-            Pump(SettleMs);
+            PumpEvents(SettleMs);
             Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill) && (string)shown.Invoke(kill, ["kill"])! == "kill",
                 "hover eases the command fully into its red, framed state and the word locks in");
             kill.Pressed = true;
@@ -1035,11 +1999,57 @@ internal static class TrayTests
                 Check(pressed.GetPixel(1, kill.Height / 2).ToArgb() == DarkUi.Background.ToArgb(), "pressing never fills a box behind the command");
             }
             kill.Pressed = false;
-            Check(InkAligned(flyout, kill, (Control)Get(flyout, "_wake")!), "hover never moves the command off the grid");
+            Check(InkRight(flyout, kill) == restingRight, "hover does not move the closing bracket");
             SaveScreenshot(flyout, screenshots, "kill-hover.png");
             Mouse(kill, "OnMouseLeave", Point.Empty);
-            Pump(SettleMs);
+            PumpEvents(SettleMs);
             Check((float)Get(kill, "_progress")! == 0 && !HasDanger(kill), "leaving eases the command back to rest");
+
+            FindingRow? hungTarget = ProcessKiller.IdentifyWindowOwner(victim.Id);
+            Check(hungTarget is not null && hungTarget.Culprit.Equals("ping.exe", StringComparison.OrdinalIgnoreCase) && hungTarget.Created == created,
+                "the window owner's executable and creation time identify the same process instance");
+            var hung = new HungWindow(hungTarget!.Culprit, "Unresponsive window", TimeSpan.FromSeconds(12), hungTarget);
+            var recent = new ServiceMessage { Type = "incident", Start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 8000, Findings = [] };
+            flyout.Hide();
+            var current = Live(Suspect(victim.Id, created));
+            flyout.RecordSample(Live(Suspect(victim.Id, created), current.Time - 1000));
+            flyout.UpdateContent(true, current, [recent], [hung], captureStatus: "Capture failed / try again");
+            flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            var status = (Label)Get(flyout, "_status")!;
+            TerminalButton hungButton = ((KillCommand)Get(flyout, "_hungKill")!).Button;
+            var captureAction = (Button)Get(flyout, "_capture")!;
+            var actionStrip = (Panel)Get(flyout, "_actions")!;
+            var heading = (Label)Get(flyout, "_recentHeading")!;
+            var recentList = (IncidentList)Get(flyout, "_recent")!;
+            SaveScreenshot(flyout, screenshots, "live-not-responding.png");
+            Check(status.Visible && heading.Visible && status.ForeColor == DarkUi.Accent && status.Text.StartsWith($"Not responding: {hung.Process}", StringComparison.Ordinal) &&
+                hungButton.Visible && !kill.Visible && hungButton.Right == status.Width && status.Top >= view.Bottom && status.Bottom == heading.Top,
+                $"reopening shows the yellow unresponsive warning and its right-aligned Kill before Last incident " +
+                $"({status.Text}, button {hungButton.Visible} at {hungButton.Right}/{status.Width}, rows {view.Bottom}, {status.Bounds}, {heading.Top})");
+            Check(status.Padding.Top == 0 &&
+                status.Padding.Bottom == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) &&
+                view.TabIndex < status.TabIndex && status.TabIndex < heading.TabIndex &&
+                ((Sparkline)Get(flyout, "_resource")!).Bottom == actionStrip.Top &&
+                captureAction.Top == actionStrip.Padding.Top &&
+                heading.Bottom == recentList.Top,
+                "the reserved gap follows Not responding, separating the warning from Last incident while keyboard order stays visual");
+            memory.Select();
+            Key(memory, Keys.Left);
+            Check(status.Visible && status.Text == "Capture failed / try again" && !hungButton.Visible && status.Top == recentList.Bottom,
+                "reviewing a past sample hides the live warning and preserves capture errors below Last incident");
+            Check(status.Padding.Top == DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi) && status.Padding.Bottom == 0,
+                "capture errors keep their gap above the text below Last incident");
+            Key(memory, Keys.Right);
+            Check(hungButton.Visible && status.Bottom == heading.Top, "returning to Live restores the warning above Last incident");
+            flyout.Width = flyout.MinimumSize.Width;
+            Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
+                "the warning fits next to Kill at minimum width");
+            hungButton.PerformClick();
+            Check(hungButton.Armed && status.Text == $"$ kill -9 {victim.Id} {hung.Process}" && !victim.HasExited,
+                "a first click on an unresponsive app's kill only arms its exact process");
+            flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
+            Check(!hungButton.Armed && !hungButton.Visible && !status.Visible && !victim.HasExited,
+                "recovery clears the alert and cancels confirmation without ending the app");
 
             kill.PerformClick();
             Check(kill.Armed && kill.Text == "confirm" && next.Text == $"$ kill -9 {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text && !victim.HasExited,
@@ -1060,7 +2070,9 @@ internal static class TrayTests
             using (var report = new DiagnosisView())
             {
                 report.ShowDiagnosis(Live(Suspect(victim.Id, created)));
-                Check(!((KillCommand)Get(report, "_kill")!).Button.Visible, "a historical diagnosis never offers to kill");
+                Check(!((KillCommand)Get(report, "_kill")!).Button.Visible &&
+                    ((Label)Get(report, "_evidence")!).Text == "RAM is 92% full (1203 MB free).\nProcess private memory: 2741 MB.",
+                    "a historical diagnosis keeps the detailed RAM evidence and never offers to kill");
             }
 
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
@@ -1086,12 +2098,6 @@ internal static class TrayTests
         }
         RunRecentKillChecks(screenshots);
 
-        static void Pump(int ms)
-        {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < ms) { Application.DoEvents(); Thread.Sleep(5); }
-        }
-
         static bool HasDanger(Control control)
         {
             using var bitmap = new Bitmap(control.Width, control.Height);
@@ -1101,6 +2107,147 @@ internal static class TrayTests
                     if (bitmap.GetPixel(x, y) is { R: > 180, G: < 130, B: < 130 }) return true;
             return false;
         }
+    }
+
+    /// <summary>Verifies the top memory user is named, spaced evenly, and only its exact live process can be killed.</summary>
+    private static void RunTopMemoryChecks(string? screenshots)
+    {
+        const int KillTimeoutMs = 5000;
+        const int HoverSettleMs = 300;
+        using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
+        {
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        try
+        {
+            long created = victim.StartTime.ToFileTimeUtc();
+            const long MiB = 1024 * 1024;
+            ProcessRow User(long instance, long residentBytes) => new()
+            {
+                Pid = victim.Id, Name = "ping.exe", Created = instance, PrivateBytes = 512 * MiB,
+                PrivateWorkingSetBytes = residentBytes
+            };
+            ServiceMessage Live(long instance, long residentBytes = 256 * MiB, bool includeUser = true) => new()
+            {
+                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Health = "warn", MemoryLoad = 92,
+                TotalMemoryMb = 2048,
+                Findings = [new FindingRow { Category = "memory", Culprit = "System memory", Detail = "RAM 92% used (1203 MB free)." }],
+                TopMemory = includeUser ? [User(instance, residentBytes)] : []
+            };
+
+            using var flyout = new FlyoutForm { TopMost = true };
+            flyout.UpdateContent(true, Live(created), [], []);
+            flyout.ShowNear(new Point(Screen.PrimaryScreen!.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
+            Application.DoEvents();
+            var view = (DiagnosisView)Get(flyout, "_diagnosis")!;
+            var who = (Label)Get(view, "_who")!;
+            var evidence = (Label)Get(view, "_evidence")!;
+            var next = (Label)Get(view, "_next")!;
+            var topMemory = (Label)Get(view, "_topProcess")!;
+            var command = (KillCommand)Get(view, "_topMemoryKill")!;
+            TerminalButton kill = command.Button;
+            string topMemoryReading = $"Top memory user: ping.exe ({12.5:0.#}%)";
+            Check(who.Text == "System memory" && next.Text == "Close apps you don't need." &&
+                topMemory.Text == topMemoryReading &&
+                kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}",
+                "memory pressure names the largest app and shows its current RAM share in parentheses");
+            SaveScreenshot(flyout, screenshots, "top-memory-kill.png");
+            int captionWidth = TextRenderer.MeasureText("Top memory user:", topMemory.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            Check(HasColour(topMemory, DarkUi.Muted, right: captionWidth) &&
+                HasColour(topMemory, DarkUi.Text, left: captionWidth) && !HasColour(kill, DarkUi.Accent),
+                "the process name is white without brightening the caption or Kill at rest");
+            foreach (Control target in new Control[] { topMemory, kill })
+            {
+                Mouse(target, "OnMouseEnter", Point.Empty);
+                PumpEvents(HoverSettleMs);
+                Check(HasColour(topMemory, DarkUi.Accent, left: captionWidth) &&
+                    !HasColour(topMemory, DarkUi.Accent, right: captionWidth) &&
+                    HasColour(kill, DarkUi.Accent) && !HasColour(kill, DarkUi.Danger),
+                    $"hovering {target.GetType().Name} colours only the process name and Kill orange");
+                if (target == kill) SaveScreenshot(flyout, screenshots, "top-memory-kill-hover.png");
+                Mouse(target, "OnMouseLeave", Point.Empty);
+                PumpEvents(HoverSettleMs);
+                Check(HasColour(topMemory, DarkUi.Text, left: captionWidth) && !HasColour(kill, DarkUi.Accent),
+                    "leaving the row restores the white process name and muted Kill");
+            }
+            int originalDpi = flyout.DeviceDpi;
+            foreach (int dpi in new[] { originalDpi, originalDpi * 5 / 4 })
+            {
+                if (flyout.DeviceDpi != dpi) ChangeDpi(flyout, dpi);
+                flyout.Width = flyout.MinimumSize.Width;
+                Check(next.Top > evidence.Bottom && topMemory.Top == next.Bottom &&
+                    topMemory.Top - next.Top < DarkUi.LineHeight(next.Font, view.DeviceDpi) &&
+                    kill.Top == topMemory.Top && kill.Right == view.ClientSize.Width &&
+                    topMemory.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
+                    $"the recommendation and top memory user sit closer together without moving Kill off its row at {dpi} DPI");
+                CheckNoClippedText(flyout, $"top memory user at {dpi} DPI");
+            }
+
+            flyout.UpdateContent(true, Live(created + 1), [], []);
+            Mouse(topMemory, "OnMouseEnter", Point.Empty);
+            bool whiteName = HasColour(topMemory, DarkUi.Text, left: captionWidth);
+            Check(topMemory.Text == topMemoryReading && !kill.Visible && whiteName,
+                $"a reused PID leaves the process name white and hides Kill (found '{topMemory.Text}', Kill visible: {kill.Visible}, white name: {whiteName})");
+            Mouse(topMemory, "OnMouseLeave", Point.Empty);
+            flyout.UpdateContent(true, Live(created + 1, residentBytes: -1), [], []);
+            Check(topMemory.Text == "Top memory user: ping.exe" && !kill.Visible,
+                "an older sample without resident RAM does not substitute the private allocation");
+            flyout.UpdateContent(true, Live(created, includeUser: false), [], []);
+            Check(topMemory.Text == "Top memory user: Not identified" && !kill.Visible,
+                "missing process data is stated plainly and never offers Kill");
+
+            flyout.UpdateContent(true, Live(created), [], []);
+            kill.PerformClick();
+            Check(kill.Armed && HasColour(kill, DarkUi.Danger) &&
+                topMemory.Text == $"$ kill -9 {victim.Id} ping.exe" && !victim.HasExited,
+                "the first Kill click prints the exact command and waits for confirmation in red");
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            kill.PerformClick();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
+            Check(victim.WaitForExit(KillTimeoutMs) && topMemory.Text == $"killed {victim.Id} ping.exe",
+                "confirming the top-memory action ends that exact process and reports the result");
+
+            var cpu = new ServiceMessage
+            {
+                Type = "sample", Time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Cpu = 96,
+                Findings = [new FindingRow { Category = "cpu", Culprit = "render-worker.exe", Pid = 42 }],
+                TopCpu = [new ProcessRow { Pid = 42, Name = "render-worker.exe", Cpu = 88 }]
+            };
+            flyout.UpdateContent(true, cpu, [], []);
+            Check(who.Text == "render-worker.exe" && evidence.Text == "CPU at 96%" &&
+                topMemory.Visible && topMemory.Text == "Top CPU user: 88% of CPU" && !kill.Visible,
+                $"Live distinguishes total CPU from the top app's CPU share without repeating its name (found '{evidence.Text}' and '{topMemory.Text}')");
+            SaveScreenshot(flyout, screenshots, "top-cpu-usage.png");
+            flyout.Hide();
+        }
+        finally
+        {
+            if (!victim.HasExited) victim.Kill();
+        }
+
+        static bool HasColour(Control control, Color colour, int left = 0, int right = int.MaxValue)
+        {
+            const int InkTolerance = 12;
+            using var bitmap = new Bitmap(control.Width, control.Height);
+            control.DrawToBitmap(bitmap, control.ClientRectangle);
+            for (int x = left; x < Math.Min(right, bitmap.Width); x++)
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                Color pixel = bitmap.GetPixel(x, y);
+                if (Math.Abs(pixel.R - colour.R) <= InkTolerance && Math.Abs(pixel.G - colour.G) <= InkTolerance &&
+                    Math.Abs(pixel.B - colour.B) <= InkTolerance) return true;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Lets WinForms deliver pointer animation frames before checking the rendered state.</summary>
+    private static void PumpEvents(int milliseconds)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < milliseconds) { Application.DoEvents(); Thread.Sleep(5); }
     }
 
     /// <summary>Verifies Last incident offers to kill its suspect only while that exact instance runs, from the heading line, and really ends it.</summary>
@@ -1128,21 +2275,27 @@ internal static class TrayTests
             var command = (KillCommand)Get(flyout, "_recentKill")!;
             TerminalButton kill = command.Button;
             var heading = (Label)Get(flyout, "_recentHeading")!;
-            Check(!kill.Visible && heading.Text == "Last incident", "a last incident whose PID now belongs to another instance offers no kill");
+            string timestamp = $"Last incident / {IncidentPresentation.When(now - 8000)}";
+            Check(!kill.Visible && heading.Text == timestamp,
+                "a last incident whose PID now belongs to another instance offers no kill");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
             Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
             Check(kill.Right == heading.ClientSize.Width && kill.Top == heading.Padding.Top && kill.Height == heading.Height - heading.Padding.Vertical,
                 "the kill sits on the heading's text line, flush with the right content edge");
             SaveScreenshot(flyout, screenshots, "recent-kill.png");
             var recent = (Control)Get(flyout, "_recent")!;
-            Check(InkAligned(flyout, kill, recent), $"the closing bracket ends on the incident time's right edge ({InkRight(flyout, kill)} vs {InkRight(flyout, recent)})");
+            int killRight = kill.PointToScreen(new Point(kill.Width, 0)).X;
+            int rowRight = recent.PointToScreen(new Point(recent.ClientSize.Width, 0)).X;
+            Check(killRight == rowRight, "the recent-incident kill stays aligned with the row's right edge");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
-            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text && !victim.HasExited,
+            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text &&
+                string.IsNullOrEmpty(heading.AccessibleDescription) && !victim.HasExited,
                 "the first activation prints the exact command in place of the heading");
             SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
             flyout.Hide();
-            Check(!kill.Armed && heading.Text == "Last incident", "hiding the popup cancels an armed kill");
+            Check(!kill.Armed && heading.Text == timestamp && heading.AccessibleDescription is { Length: > 0 },
+                "hiding the popup cancels an armed kill and restores the saved time and its age");
             flyout.ShowNear(new Point(Screen.PrimaryScreen.WorkingArea.Right, Screen.PrimaryScreen.WorkingArea.Bottom));
             kill.PerformClick();
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
@@ -1186,7 +2339,7 @@ internal static class TrayTests
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr window, int index);
 
-    /// <summary>Exercises the native mouse-wheel path rather than only raising its managed notification.</summary>
+    /// <summary>Exercises native window messages rather than only raising managed notifications.</summary>
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
@@ -1308,12 +2461,16 @@ internal static class TrayTests
         Check(close.Text == DarkUi.CloseIcon && close.Font.Name is "Segoe Fluent Icons" or "Segoe MDL2 Assets" &&
             close.AccessibilityObject.Name == "Close" && close.Padding == Padding.Empty,
             "Close uses the proper Segoe icon glyph with a readable accessible name and a centered hit target");
+        Check(Math.Abs(close.Font.Size - DarkUi.MetaPt) < 0.01f &&
+            close.Size == new Size(DarkUi.Scale(32, form.DeviceDpi), DarkUi.Scale(32, form.DeviceDpi)),
+            "title icons match the app-title text size and keep their full-size click targets");
         Check(Descendants(form).All(c => c.BackColor.GetBrightness() < 0.3f), "all child controls remain fully dark");
         int grid = (int)Math.Round(DarkUi.Grid * form.DeviceDpi / 96.0);
         Check(form.Padding.Left == 3 * grid && form.Padding.Top == 6 * grid, "shell and content use one DPI-scaled eight-point grid");
-        Check(Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2).All(b =>
-            b.ClientSize.Width >= TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal),
-            "action labels are fully visible after DPI scaling");
+        ButtonBase[] clippedActions = Descendants(form).OfType<ButtonBase>().Where(b => b.Text.Length > 2 &&
+            b.ClientSize.Width < TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal).ToArray();
+        Check(clippedActions.Length == 0,
+            $"action labels are fully visible after DPI scaling ({string.Join("; ", clippedActions.Select(b => $"{b.AccessibleName}: {b.ClientSize.Width}px wide, text needs {TextRenderer.MeasureText(b.Text.Replace("&", ""), b.Font).Width + b.Padding.Horizontal}px"))})");
         Check(Descendants(form).OfType<Button>().Where(b => !DarkUi.IsIconFont(b.Font) && b is not TerminalButton).All(b => b.FlatAppearance.BorderSize > 0),
             "every text action except the bracketed terminal command is an outlined button, distinct from underlined tabs");
         foreach (Button first in Descendants(form).OfType<FlowLayoutPanel>().Select(p => p.Controls.OfType<Button>().FirstOrDefault()).OfType<Button>().Where(b => b.Visible))
@@ -1384,7 +2541,8 @@ internal static class TrayTests
             Check(Pending(tray) && Viewer(tray) is null, "automatic incident does not consume request");
             Invoke(tray, "OnMessage", marked);
             Form? firstViewer = Viewer(tray);
-            Check(!Pending(tray) && firstViewer is { Visible: true }, "saved marked incident opens viewer");
+            Check(!Pending(tray) && firstViewer is { Visible: true } && (string)Get(tray, "_captureStatus")! == "",
+                "saved marked incident opens viewer without a redundant success label");
             Invoke(tray, "OnMessage", marked);
             Check(ReferenceEquals(firstViewer, Viewer(tray)), "unsolicited marked incident does not replace viewer");
 
@@ -1454,6 +2612,27 @@ internal static class TrayTests
     {
         /// <summary>Reports the same I/O failure as a disconnected pipe.</summary>
         public override void WriteLine(string? value) => throw new IOException("Test pipe disconnected");
+    }
+
+    /// <summary>Supplies a deterministic power-mode result without changing the test machine's settings.</summary>
+    private sealed class FakePowerModeController(PowerModeSwitchResult result, Task<PowerModeSwitchResult>? pending = null) : IPowerModeController
+    {
+        public int SwitchCalls { get; private set; }
+        public int OpenSettingsCalls { get; private set; }
+        public bool BestPerformanceConfigured { get; set; }
+
+        /// <summary>Returns the saved setting independently of the effective mode in a sample.</summary>
+        public bool IsBestPerformanceConfigured() => BestPerformanceConfigured;
+
+        /// <summary>Returns the configured result for UI state checks.</summary>
+        public Task<PowerModeSwitchResult> SetBestPerformanceAsync()
+        {
+            SwitchCalls++;
+            return pending ?? Task.FromResult(result);
+        }
+
+        /// <summary>Records the Settings fallback action.</summary>
+        public void OpenSettings() => OpenSettingsCalls++;
     }
 
     /// <summary>Reads whether the tray is awaiting a marked incident.</summary>

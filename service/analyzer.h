@@ -36,8 +36,9 @@ constexpr double kDiskLatencyWarnMs = 25;
 constexpr double kDiskLatencyBadMs = 100;
 constexpr double kDiskQueueWarn = 4;
 constexpr double kDiskQueueBad = 16;
-// GPU load and CPU clock only explain lag the wake canaries measured: a busy GPU (games, video) or a slow
-// clock while idle is normal by itself, so these raise at most a warning and only while threads wake late.
+// GPU load and CPU clock are reported only while the wake canaries measure lag: a busy GPU (games, video) or a slow
+// clock while idle is normal by itself, so these raise at most a warning. A slow clock can delay any thread's wake;
+// a busy GPU engine cannot, so it is listed as context and never counts as the explanation for a stall.
 constexpr double kGpuWarnPercent = 90;
 constexpr double kCpuClockWarnPercent = 50;
 // Extra evidence requires measured wake delay. Queue length is normalized by logical CPU count;
@@ -46,6 +47,19 @@ constexpr double kCoreBusyWarnPercent = 95;
 constexpr double kCpuUnrestrictedPercent = 100;
 constexpr double kQueuePerCpuWarn = 1;
 constexpr double kPagingTrafficWarnPerSec = 1000;
+// Hybrid CPUs: work held on efficiency cores while performance cores sit mostly idle.
+constexpr double kEfficiencyCoresBusyWarnPercent = 90;
+constexpr double kPerformanceCoresIdlePercent = 50;
+// Supporting clues pair resource pressure with activity; none is a hardware fault or leak detector.
+constexpr double kGpuMemoryWarnPercent = 90;
+constexpr double kGpuMemoryEngineActivePercent = 25;
+constexpr double kContextSwitchesPerCpuWarn = 5000;
+constexpr double kNonpagedPoolWarnShare = 0.10;
+constexpr double kNonpagedPoolWarnMb = 512;
+constexpr double kModifiedPagesWarnShare = 0.05;
+constexpr double kModifiedPagesWarnMb = 256;
+constexpr double kWindowsDriveLowSpaceMb = 10 * 1024;
+constexpr double kWindowsDriveLowSpacePercent = 10;
 constexpr size_t kMaxFindings = 6;
 // An incident ends after this many consecutive healthy seconds...
 constexpr int kIncidentQuietSeconds = 3;

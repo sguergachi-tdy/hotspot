@@ -8,12 +8,17 @@ internal sealed class TimelineForm : DarkWindow
     private readonly ServiceMessage _incident;
     private readonly TimelineChart _chart;
     private readonly DiagnosisView _diagnosis = new() { Dock = DockStyle.Top };
+    private readonly Action<string> _copyToClipboard;
     private readonly Label _status = new DarkLabel { Dock = DockStyle.Bottom, Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     /// <summary>Visible lines of answer before the box scrolls; enough for the requested cause, evidence and steps.</summary>
     private const int AnswerLines = 9;
     private const string InvestigateText = "&Investigate", StopText = "&Stop";
+    private const string MoreSignalsIcon = "\uE70D", MainSignalsIcon = "\uE70E";
     private readonly Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>> _investigate;
     private readonly Button _investigateButton;
+    private readonly Button _signalsButton;
+    private readonly Panel _signalsBar = new() { Dock = DockStyle.Bottom, Height = 32, Visible = false };
+    private readonly Font _signalsIconFont = DarkUi.IconFont();
     private readonly Panel _answerPanel = new() { Dock = DockStyle.Bottom, Visible = false, Padding = new Padding(0, DarkUi.SectionGap, 0, 0) };
     private readonly Label _answerHeading = new DarkLabel { Dock = DockStyle.Top, ForeColor = DarkUi.Accent, Text = $"copilot / {CopilotInvestigator.DisplayName}" };
     private readonly TextBox _answer = new()
@@ -51,12 +56,15 @@ internal sealed class TimelineForm : DarkWindow
     /// <summary>Keeps the useful incident graphs, removes the Windows frame and verbose duplicated evidence.</summary>
     /// <param name="incident">The incident to report.</param>
     /// <param name="investigate">Answers a prompt, streaming partial text; defaults to Copilot.</param>
-    public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null)
-        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 624))
+    /// <param name="copyToClipboard">Writes the finished report to the clipboard; defaults to the Windows clipboard.</param>
+    public TimelineForm(ServiceMessage incident, Func<string, Action<InvestigationProgress>, CancellationToken, Task<string>>? investigate = null,
+        Action<string>? copyToClipboard = null)
+        : base($"hotspot / {IncidentPresentation.When(incident.Start)} / {IncidentPresentation.Duration(incident)}", new Size(816, 648))
     {
         _incident = incident;
-        // Tall enough for every graph lane at its minimum height plus the axis; each added lane needs 24 more.
-        MinimumSize = new Size(680, 600);
+        _copyToClipboard = copyToClipboard ?? (text => Clipboard.SetText(text));
+        // Tall enough for every graph lane at its minimum height, the axis and the clue line; each added lane needs 24 more.
+        MinimumSize = new Size(680, 656);
         _chart = new TimelineChart(incident) { Dock = DockStyle.Fill };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(DarkUi.Action("&History", () => HistoryRequested?.Invoke()));
@@ -66,6 +74,20 @@ internal sealed class TimelineForm : DarkWindow
         _investigateButton = DarkUi.Action(InvestigateText, Investigate);
         _investigateButton.AccessibleDescription = $"Asks {CopilotInvestigator.DisplayName} to explain this incident from its saved measurements";
         actions.Controls.Add(_investigateButton);
+        _signalsButton = DarkUi.Action(MoreSignalsIcon, ToggleSignals);
+        _signalsButton.Font = _signalsIconFont;
+        _signalsButton.AutoSize = false;
+        _signalsButton.Size = new Size(32, 32);
+        _signalsButton.Margin = Padding.Empty;
+        _signalsButton.Padding = Padding.Empty;
+        _signalsButton.FlatAppearance.BorderSize = 0;
+        _signalsButton.AccessibleName = "Show more signals";
+        _signalsButton.AccessibleDescription = "Replace the main graph set with the additional measurements";
+        _signalsButton.Visible = _chart.HasMoreSignals;
+        _signalsBar.Visible = _chart.HasMoreSignals;
+        _chart.Controls.Add(_signalsButton);
+        _chart.Layout += (_, _) => _signalsButton.Location = new Point(
+            Math.Max(0, (_chart.LabelColumnWidth - _signalsButton.Width) / 2), _chart.MetricsBottom);
         _answer.Font = Font;
         _answer.HandleCreated += (_, _) =>
         {
@@ -80,12 +102,24 @@ internal sealed class TimelineForm : DarkWindow
         Controls.Add(_chart);
         Controls.Add(_answerPanel);
         Controls.Add(_diagnosis);
+        Controls.Add(_signalsBar);
         Controls.Add(_status);
         Controls.Add(actions);
         _chart.SelectionChanged += UpdateEvidence;
         UpdateEvidence();
         if (_chart.Error is not null) _status.Text = "Summary retained / open Files for saved captures";
         ResumeLayout(performLayout: true);
+    }
+
+    /// <summary>Toggles the expanded resource graphs in the current report.</summary>
+    private void ToggleSignals()
+    {
+        bool showingMore = _chart.ToggleSignalGroup();
+        _signalsButton.Text = showingMore ? MainSignalsIcon : MoreSignalsIcon;
+        _signalsButton.AccessibleName = showingMore ? "Show main signals" : "Show more signals";
+        _signalsButton.AccessibleDescription = showingMore
+            ? "Return to the main incident signals"
+            : "Replace the main graph set with the additional measurements";
     }
 
     /// <summary>The diagnosis follows the selected second instead of pairing a current actor with unrelated peaks.</summary>
@@ -249,11 +283,11 @@ internal sealed class TimelineForm : DarkWindow
         base.OnFormClosed(e);
     }
 
-    /// <summary>Releases the progress line's font.</summary>
+    /// <summary>Releases the form-owned fonts and timers.</summary>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _meta.Dispose(); _typing.Dispose(); }
+        if (disposing) { _meta.Dispose(); _signalsIconFont.Dispose(); _typing.Dispose(); }
     }
 
     /// <summary>EM_SETMARGINS with EC_LEFTMARGIN | EC_RIGHTMARGIN: zero inner margins put the answer on the heading's text column.</summary>
@@ -280,15 +314,19 @@ internal sealed class TimelineForm : DarkWindow
               $"GPU {(current.Gpu < 0 ? "not measured" : $"{current.Gpu:0}%")}; memory {current.MemoryLoad:0}%; paging {(current.HardFaults < 0 ? "not measured" : $"{current.HardFaults:0}/s")}; " +
               $"disk {(current.DiskLatencyMs < 0 ? "not measured" : $"{current.DiskLatencyMs:0} ms")}; core DPC/ISR {current.MaxCoreInterrupt:0}%";
         if (_chart.SelectedSample is not null)
-            signals += $"\r\nBusiest CPU {(current.MaxCoreCpu < 0 ? "not measured" : $"{current.MaxCoreCpu:0}%")}; " +
+            signals += $"\r\nBusiest CPU core (logical) {(current.MaxCoreCpu < 0 ? "not measured" : $"{current.MaxCoreCpu:0}%")}; " +
                 $"CPU limit {(current.CpuPerformanceLimit < 0 ? "not measured" : $"{current.CpuPerformanceLimit:0}% of nominal")}; " +
                 $"limit flags {(current.CpuLimitFlags < 0 ? "not measured" : $"{current.CpuLimitFlags:0} (raw Windows flags)")}; " +
                 $"CPU queue {(current.ProcessorQueue < 0 ? "not measured" : $"{current.ProcessorQueue:0} ready threads")} / {current.LogicalProcessors} logical CPUs; " +
                 $"pages read {(current.PagesInput < 0 ? "not measured" : $"{current.PagesInput:0}/s")}, " +
-                $"written {(current.PagesOutput < 0 ? "not measured" : $"{current.PagesOutput:0}/s")}; thermal cause unconfirmed";
+                $"written {(current.PagesOutput < 0 ? "not measured" : $"{current.PagesOutput:0}/s")}; thermal cause unconfirmed" +
+                $"\r\nPerformance cores {(current.PerformanceCoreBusy < 0 ? "not measured" : $"{current.PerformanceCoreBusy:0}%")}; " +
+                $"efficiency cores {(current.EfficiencyCoreBusy < 0 ? "not measured" : $"{current.EfficiencyCoreBusy:0}%")}; " +
+                $"power mode {(current.PowerMode.Length > 0 ? current.PowerMode : "unknown")}\r\n" +
+                IncidentPresentation.ResourceReadings(current);
         try
         {
-            Clipboard.SetText($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
+            _copyToClipboard($"Hotspot / {IncidentPresentation.When(_incident.Start)} / {IncidentPresentation.Duration(_incident)}\r\n" +
                 $"{scope}\r\nSuspected findings, not proof of cause:\r\n{findings}\r\n{signals}\r\nTimeline: {_incident.Timeline}");
             SetStatus("Report copied", DarkUi.Muted);
         }

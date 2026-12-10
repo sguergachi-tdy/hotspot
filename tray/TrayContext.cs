@@ -10,6 +10,7 @@ internal sealed class TrayContext : ApplicationContext
     private const int MaxIncidents = 50;
     private const int BalloonTimeoutMs = 5000;
     private const int UiRefreshIntervalMs = 2000;
+    private const string CheckForUpdatesLabel = "Check for updates";
     private static readonly TimeSpan BalloonCooldown = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FreshIncident = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CaptureDelayNotice = TimeSpan.FromSeconds(15);
@@ -37,7 +38,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _refreshTimer;
 
     /// <summary>Builds the UI and starts connecting to the service.</summary>
-    public TrayContext()
+    public TrayContext(AppUpdater updater)
     {
         _icons = new()
         {
@@ -66,6 +67,9 @@ internal sealed class TrayContext : ApplicationContext
         startAtSignIn.Click += (_, _) => SetAutostart(startAtSignIn);
         menu.Items.Add(startAtSignIn);
         menu.Items.Add(new ToolStripSeparator());
+        var checkForUpdates = new ToolStripMenuItem(CheckForUpdatesLabel) { Enabled = updater.CanCheck };
+        checkForUpdates.Click += async (_, _) => await CheckForUpdatesAsync(updater, checkForUpdates);
+        menu.Items.Add(checkForUpdates);
         menu.Items.Add("Exit", null, (_, _) => { TrayLog.Write("exit chosen from the tray menu"); ExitThread(); });
         DarkUi.StyleMenu(menu, _flyout.Font);
 
@@ -74,6 +78,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _flyout.IncidentClicked += ShowTimeline;
         _flyout.CaptureRequested += CaptureNow;
+        _flyout.TaskManagerRequested += OpenTaskManager;
         _flyout.CapturesFolderRequested += OpenCapturesFolder;
         _flyout.ClearRequested += ClearIncidents;
         _hotkey = new HotkeyWindow(CaptureNow);
@@ -100,12 +105,25 @@ internal sealed class TrayContext : ApplicationContext
             _hungProbe.Dispose();
             _hotkey.Dispose();
             _icon.Visible = false;
+            _icon.ContextMenuStrip?.Dispose();
             _icon.Dispose();
             _flyout.Dispose();
             _timeline?.Dispose();
             foreach (Icon icon in _icons.Values) icon.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    /// <summary>Shows progress and the result of a user-requested check in the notification area.</summary>
+    private async Task CheckForUpdatesAsync(AppUpdater updater, ToolStripMenuItem item)
+    {
+        item.Enabled = false;
+        item.Text = "Checking for updates...";
+        UpdateCheckResult result = await updater.CheckAsync();
+        if (item.IsDisposed) return;
+        item.Text = CheckForUpdatesLabel;
+        item.Enabled = true;
+        _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", result.Message, result.Failed ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
     /// <summary>Routes a service message: samples refresh the UI, incidents go to history.</summary>
@@ -136,7 +154,7 @@ internal sealed class TrayContext : ApplicationContext
                 _capturePending = false;
                 _captureStatus = string.IsNullOrEmpty(message.Timeline)
                     ? "Timeline not saved / check Files and collector log"
-                    : $"Saved {IncidentPresentation.When(message.End)}";
+                    : "";
                 if (!string.IsNullOrEmpty(message.Timeline)) ShowTimeline(message);
                 else _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", _captureStatus, ToolTipIcon.Warning);
             }
@@ -144,6 +162,7 @@ internal sealed class TrayContext : ApplicationContext
         else if (message.Type == "cleared")
         {
             _incidents.Clear();
+            _flyout.ClearCauses();
             _clearPending = false;
             _timeline?.Close(); // Its timeline file has just been deleted.
             _captureStatus = "Incidents cleared";
@@ -303,6 +322,21 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (_connection.Send($"mode {mode}")) return;
         _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Could not change the recording mode. Wait for the collector to reconnect and try again.", ToolTipIcon.Warning);
+    }
+
+    /// <summary>Opens Windows Task Manager without depending on the collector connection.</summary>
+    private void OpenTaskManager()
+    {
+        try
+        {
+            string taskManager = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
+            using Process? process = Process.Start(new ProcessStartInfo(taskManager) { UseShellExecute = true });
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            TrayLog.Write($"open Task Manager failed: {e.Message}");
+            _icon.ShowBalloonTip(BalloonTimeoutMs, "Hotspot", "Couldn't open Windows Task Manager.", ToolTipIcon.Warning);
+        }
     }
 
     /// <summary>Opens the folder of the last capture, else the service's or console-mode captures folder.</summary>

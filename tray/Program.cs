@@ -11,6 +11,9 @@ internal static class Program
     [STAThread]
     private static int Main()
     {
+        Velopack.VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ => Autostart.RemoveIfOwned())
+            .Run();
         using var mutex = new Mutex(true, SingleInstanceMutex, out bool owned);
         if (!owned) return ExitUserClosed;
         TrayLog.Write($"tray started (pid {Environment.ProcessId})");
@@ -22,7 +25,8 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { TrayLog.Write($"unobserved task exception: {e.Exception}"); e.SetObserved(); };
 
         ApplicationConfiguration.Initialize();
-        using var context = new TrayContext();
+        using var updater = new AppUpdater();
+        using var context = new TrayContext(updater);
         Application.Run(context);
         TrayLog.Write("tray exited");
         return ExitUserClosed;

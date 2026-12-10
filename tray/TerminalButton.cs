@@ -4,9 +4,9 @@ using System.Diagnostics;
 namespace Hotspot.Tray;
 
 /// <summary>
-/// A shell-style command, drawn as <c>[ word ]</c> with no box: muted at rest and red only on hover, keyboard focus, or while armed.
-/// The command is right-aligned on the character grid and never moves; hover eases in over a few frames: it warms to red, registration marks draw in around it,
-/// and the word decodes, each cell cycling through terminal glyphs before locking in, left to right. Pressing clamps the marks in; there is no fill.
+/// A shell-style command, drawn as <c>[ word ]</c> with no box: muted at rest and red when armed.
+/// The command is right-aligned on the character grid and never moves. On hover it eases toward its highlight colour
+/// and draws registration marks. The word decodes left to right; pressing clamps the marks in without a fill.
 /// The control's width is reserved for its widest word, so nothing beside it ever moves.
 /// </summary>
 internal sealed class TerminalButton : Button, DarkUi.IPointerState
@@ -30,9 +30,22 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
     private float _progress;
     private float _from;
     private bool _armed;
+    private bool _companionHovered;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Hover { get; set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Pressed { get; set; }
+
+    /// <summary>The unarmed pointer highlight, red unless paired with an accent-coloured label.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Color HoverColor { get; set; } = DarkUi.Danger;
+
+    /// <summary>Shares the pointer highlight with the adjacent label without making that label clickable.</summary>
+    internal void SetCompanionHover(bool hovered)
+    {
+        if (_companionHovered == hovered) return;
+        _companionHovered = hovered;
+        Animate();
+    }
 
     /// <summary>The word reserved by <see cref="FitTo"/>; the control never resizes when <see cref="Control.Text"/> changes to a shorter word.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public string WidestText { get; set; } = "";
@@ -70,8 +83,9 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
         EnabledChanged += (_, _) => Animate();
     }
 
-    /// <summary>Whether the command currently shows its active, red state.</summary>
-    private bool Active => Enabled && (_armed || Hover || Focused && ShowFocusCues);
+    /// <summary>Whether the command currently shows its highlight.</summary>
+    private bool Active => Enabled && (_armed || PointerActive || Focused && ShowFocusCues);
+    private bool PointerActive => Hover || _companionHovered;
 
     /// <summary>Sizes the hit target to the widest bracketed word plus margin for the marks, rounded to the DPI grid, and <paramref name="height"/> tall.</summary>
     public void FitTo(int height)
@@ -143,7 +157,8 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
         Graphics g = e.Graphics;
         g.Clear(BackColor);
         float p = _progress;
-        Color color = DarkUi.Lerp(ForeColor, DarkUi.Danger, p);
+        Color highlight = _armed || !PointerActive && Focused && ShowFocusCues ? DarkUi.Danger : HoverColor;
+        Color color = DarkUi.Lerp(ForeColor, highlight, p);
         int cell = CharWidth();
         string word = Text.Replace("&", "");
         int wordWidth = TextRenderer.MeasureText(g, word, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
@@ -159,7 +174,7 @@ internal sealed class TerminalButton : Button, DarkUi.IPointerState
         int mark = (int)MathF.Round(DarkUi.Scale(MarkLength, DeviceDpi) * p);
         if (mark <= 0) return;
         // Registration marks frame the command's own cells, from "[" to "]", not the reserved width.
-        using var pen = new Pen(Color.FromArgb((int)(255 * p), DarkUi.Danger));
+        using var pen = new Pen(Color.FromArgb((int)(255 * p), highlight));
         int inset = Pressed && Hover ? DarkUi.Scale(PressInset, DeviceDpi) : 0;
         int l = Math.Max(0, bracket - cell / 2) + inset, r = Width - 1 - inset, top = inset, b = Height - 1 - inset;
         g.DrawLines(pen, [new Point(l, top + mark), new Point(l, top), new Point(l + mark, top)]);

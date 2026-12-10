@@ -14,15 +14,24 @@ culprit: a process, a driver, memory pressure, the disk, or "unknown stall".
 | Driver DPC/ISR time | Private ETW kernel session (needs SYSTEM) | The specific `.sys` driver |
 | Per-process CPU, hard faults, I/O, private memory | `NtQuerySystemInformation` (each snapshot used for one second only; a late query shows "not measured" rather than repeating old numbers) | The specific process |
 | GPU engine load, per process | PDH `\GPU Engine(*)\Utilization Percentage` (no admin) | A GPU-heavy app or the display driver |
+| GPU memory | PDH `\GPU Adapter Memory(*)\Dedicated Usage`, matched to the same adapter's DXGI capacity (no admin) | A busy GPU running out of its own memory; not available on shared-memory-only GPUs |
 | CPU clock | PDH `\Processor Information(_Total)\% Processor Performance` (no admin; % of base speed) | Reduced speed; not proof of thermal throttling |
 | CPU performance limit | PDH `% Performance Limit` and raw `Performance Limit Flags` (no admin) | Windows policy or platform restrictions; not proof of overheating |
-| Busiest logical CPU | Existing per-processor CPU time deltas (no extra OS query) | A saturated logical CPU hidden by low total usage |
+| Busiest CPU core (logical) | Existing per-processor CPU time deltas (no extra OS query) | A busy logical core hidden by low total CPU use |
 | CPU queue | PDH `\System\Processor Queue Length`, alongside logical CPU count (no admin) | Ready threads waiting for CPU time; an instantaneous snapshot, not an interval average |
+| Thread switches | PDH `\System\Context Switches/sec` (no admin) | CPU scheduling pressure when many threads are also waiting |
 | Paging traffic | PDH `\Memory\Pages Input/sec` and `Pages Output/sec` (no admin) | Disk-backed page reads and writes to free RAM; reads include mapped files, not just pagefile |
+| Kernel RAM | PDH `\Memory\Pool Nonpaged Bytes` (no admin) | RAM that Windows and drivers cannot give back by paging; high use is not proof of a leak |
+| Pending writes | PDH `\Memory\Modified Page List Bytes` with `\PhysicalDisk(_Total)\Avg. Disk sec/Write` (no admin) | Data waiting in RAM while disk writes take longer |
+| Windows drive space | `GetDiskFreeSpaceEx` and PDH `\LogicalDisk(<Windows drive>)\Avg. Disk sec/Transfer` (no admin) | Low free space alongside slow requests to the same drive |
+| Power mode | `PowerRegisterForEffectivePowerModeNotifications` (Windows 10 1809+, no admin) | Energy saver or Best power efficiency slowing the CPU; a clue only while lag is measured |
+| Performance / efficiency core use | `GetSystemCpuSetInformation` core classes plus per-core CPU time (hybrid CPUs only, no admin) | Busy efficiency cores while performance cores sit idle; a clue, not per-app core placement |
 | CPU / DPC / interrupt per core | `SystemProcessorPerformanceInformation` | Interrupt storms |
 | Memory load, commit | `GlobalMemoryStatusEx` | Paging pressure |
 | Disk latency and queue | `IOCTL_DISK_PERFORMANCE` | Disk saturation |
 | Hung windows | Tray: `IsHungAppWindow` | "Not Responding" apps |
+
+When Live sees Windows below Best performance (Energy saver, Best power efficiency or Balanced), or a power-mode diagnosis appears, and Best performance is not already saved for the active source, Windows 11 23H2 and newer can switch to Best performance without admin. The button changes only the active AC or battery setting, confirms the effective mode, and offers Power & battery settings if Windows does not apply it. Best performance may use more battery.
 
 Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident also saves a
 **timeline**: every one-second sample from 30 s before it to its end, as
@@ -30,9 +39,10 @@ Bad seconds are grouped into **incidents** (in `incidents.jsonl`). Each incident
 the suspected culprit above aligned graphs of wake delay, CPU, CPU clock, GPU, DPC/ISR, memory, paging and
 disk latency. If you feel lag the detector missed, press
 **Capture now** (Ctrl+Alt+L): the last minute becomes a "marked" incident with its own timeline,
-and the incident viewer opens automatically once it is saved. Automatic incidents and recent
-incidents replayed on reconnect do not open the viewer. If the collector is still loading or
-disconnects before completion, wait for it to reconnect and try **Capture now** again.
+without the automatic incidents' extra lead-in. The incident viewer opens automatically once it is
+saved. Automatic incidents and recent incidents replayed on reconnect do not open the viewer. If
+the collector is still loading or disconnects before completion, wait for it to reconnect and try
+**Capture now** again.
 With admin, the **adaptive deep capture** also arms WPR in memory-only circular mode and saves an
 `.etl` file when a stall happens. Open the file in Windows Performance Analyzer (WPA). Modes:
 Adaptive (default), Always, Off.
@@ -42,25 +52,46 @@ Adaptive (default), Always, Off.
 The UI is dark, borderless, and monospaced (Cascadia Mono, falling back to Consolas),
 with an eight-point spacing grid and distinct culprit, evidence, and metadata type.
 Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older Windows versions.
+See [DESIGN.md](DESIGN.md) for what belongs in Live versus an incident report.
 
-* **Live status**: left-click the tray icon for the suspected culprit, measured evidence, a short
-  next step, last-minute sparklines, and the **Last incident** (click it to open its report). The popup always docks to the notification-area corner,
+* **Live status**: left-click the tray icon for the current bottleneck and next step, then **Last incident**
+  (click it to open its report). Any **Not responding** warning appears below the incident and above the graphs.
+  The bottom graphs show the last minute of RAM use and the
+  CPU use. These two graphs never switch resources. Labels stay grey. Values that display as 98% or
+  higher turn red. Otherwise, readings above 80% turn yellow and lower or missing readings stay grey.
+  Grey dotted lines estimate the trend between recorded samples across gaps. They aren't readings you can review.
+  Only the resource name and current percentage
+  are labelled, without redundant 0-100% ranges. Move the pointer anywhere across the graph area
+  to preview the readings and diagnosis at that time. The continuous playhead runs from the bottleneck
+  lane through both graphs. It brightens while reviewing and sits at the right edge in subtle grey in Live.
+  Move off the graph to return to Live. Above Memory and CPU, a dot marks a one-sample bottleneck and
+  a line shows how long the same bottleneck lasted. Click a mark or use the arrow keys to keep a sample
+  selected, then press Esc or End to return to Live.
+  The popup always docks to the notification-area corner,
   directly above the taskbar, sized for that monitor's DPI before it appears. The separate **Capture now** button saves and opens a report;
   it is an action, not a page. **Live / History / Top causes** are underlined page selectors.
   The pin beside Close keeps the popup on top of other windows and open when you click elsewhere,
-  including while an incident report is open; the pin fills in accent and the title reads "pinned on top". Click it again to unpin.
+  including while an incident report is open. The pin fills in when active. Click it again to unpin.
   Diagnosis, graph labels, incident rows, and status share the same text origin.
   Vertical spacing is measured between visible text, not control boxes: lines in an item sit one line
-  apart, items add 8 px, sections add 16 px, the Last incident group adds 32 px so it doesn't read as part of the live graphs,
-  and a heading sits as close to its content as a line.
+  apart, items add 8 px, sections add 16 px, and a heading sits as close to its content as a line.
   One-line labels center their text so box slack never adds hidden space; empty diagnosis lines
-  collapse upward rather than leaving gaps between lines. Line heights come from each font's measured rendered height
+  collapse upward rather than leaving gaps between lines. Live uses one short reading, such as `RAM at 92%`.
+  Full evidence, including available RAM and process private memory, stays in the incident report.
+  A small gap separates the evidence from the next step and its tightly grouped **Also:** line.
+  Line heights come from each font's measured rendered height
   (plus half a grid step of leading, rounded up to the grid), so no text box is shorter than its
-  glyphs at any DPI; wrapped evidence ends in an ellipsis rather than a cut-off line. The popup's height is fixed:
-  it reserves the full diagnosis (two evidence lines), the last incident and a status line, so live updates only
-  change text. The window never resizes, which would show unpainted area for a frame, and the graphs never move.
-  All text is monospaced and every live number sits in a fixed-width slot (evidence such as
-  "CPU  97% total" pads its digits), so changing values never shift neighbouring words or rewrap a line.
+  glyphs at any DPI. Live follows a diagnostic-meter layout: the diagnosis and **Last incident**
+  with its status appear above the Memory/CPU graphs.
+  The reserved warning row and bottleneck lane provide the spacing before Memory, without an extra
+  section gap. The button row has a 24 px top gap.
+  **Capture now** and the power action sit side by side in a fixed bottom control strip with no
+  divider rule. The row stays put when the power action is hidden.
+  Live and incident review hide the power button and recommendation when Best performance is already
+  saved for the active source, without adding a background status message. Other next steps stay
+  focused on the current diagnosis.
+  Live updates never move the buttons or incident row, shift the graphs, or resize the popup.
+  All text is monospaced. Graph values use fixed-width slots and diagnosis text uses normal spacing.
   When a monitor is connected, disconnected or rescaled, the popup rebuilds its width at the new DPI and
   re-docks above the tray, unless you are dragging it.
   **`[ kill ]`**, right-aligned on the character grid with the value column, sits at the right of the suspect's name when the live diagnosis blames one specific user
@@ -75,10 +106,13 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   users' processes are refused (the tray runs without admin). The result prints in place — `killed PID name`,
   or `kill: reason` in red — and every attempt is logged to `tray.log`. **Last incident** offers the same
   `[ kill ]` on its heading line while that incident's suspect (same PID, creation time and image) is still
-  running; its prompt and result replace the heading. Incident reports never offer kill.
+  running; its prompt and result replace the heading. A yellow **Not responding** line under the current
+  bottleneck offers the same two-step action when the window's owning process can be identified.
+  Incident reports never offer kill.
   **History** switches
   the same tray popup in place to search the newest 50 incidents, retained across restarts. Each row shows
-  how long ago it happened ("5 min ago", "3 hrs ago") under its time.
+  how long ago it happened ("5 min ago", "3 hrs ago") under its time. **Files** and **Clear** follow the last
+  visible row or status message without reserving space for empty rows or messages.
   **Clear** (beside **Files**) asks for a second click within five seconds, then has the collector delete
   every incident: its in-memory list, `incidents.jsonl` and `.1`, and the `captures\incident-*.jsonl` timelines.
   WPR traces (`.etl`) are kept. History empties only once the collector confirms.
@@ -86,6 +120,7 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   `.1` file in the collector's data folder, re-read in the background each time the tab opens), by total
   disrupted time, then incident count, then recency. Each row shows the total time, the culprit's most frequent
   mechanism, its incident count and when it was last seen; captures with nothing measured are not counted.
+  Whole rows fit above the history summary without changing the popup size; short rankings keep the summary next to the list.
   Choosing a cause shows its incidents in History (which holds only the newest 50, so older ones are counted but not listed).
   **Live** switches back without moving or resizing the popup; search and selection are preserved.
   Only opening an incident creates a report window. Click a row or use arrows and Enter;
@@ -101,7 +136,11 @@ Window icons use Segoe Fluent Icons, falling back to Segoe MDL2 Assets on older 
   same second, immediately, with an accent crosshair and aligned values. Click a pinned
   second again, press Escape, or (when unpinned) move off the chart to return to the incident overview.
   Under the inspected time (or "Saved peaks") the report shows how long ago it was to the second ("5m 07s ago"), ticking while it stays open.
-  Values then show independent peaks including the lead-in, not one simultaneous moment.
+  In Saved peaks, a dotted line marks the incident start and the shaded band shows its duration.
+  Values show independent peaks including the lead-in, not one simultaneous moment.
+  Hover a graph's info icon or label to see its scale, what it measures, and what a high reading (**If High:**) can mean.
+  **More signals** shows GPU memory, kernel RAM, thread switches, pending writes, and free space on the Windows drive alongside wake delay.
+  **Main signals** returns to the original graphs without moving the selected second.
   **Copy report** includes all ranked findings. **Files** opens saved captures.
 * **Investigate** (incident report) asks Copilot (Claude Sonnet 5.5, high reasoning) to explain the
   incident, through the Copilot SDK and its bundled CLI runtime. It sends only a text digest: the
@@ -126,6 +165,20 @@ Additional CPU-limit, busiest-core, ready-queue and paging-traffic findings requ
 paging traffic also requires high RAM use or commit. They name the system mechanism, not an unrelated top process.
 The ten graph lanes stay compact: a leading CPU-limit finding uses the clock lane, busiest-core or queue
 uses the CPU lane, and paging traffic uses the paging lane, each with its own label and units.
+The extra resource counters are sampled every second, even without lag. Live flags them only as
+supporting clues during measured wake delay:
+
+* **GPU memory:** at least 90% of dedicated capacity and an engine on that GPU at least 25% busy.
+  The chart tracks whichever dedicated GPU is closest to full; it does not measure a per-app memory budget.
+* **Thread switches:** at least 5,000 switches per second per logical CPU, more waiting threads than logical CPUs,
+  and delayed normal-priority work.
+* **Kernel RAM:** at least 512 MB and 10% of all RAM, with overall RAM at least 90% used.
+* **Pending writes:** at least 256 MB and 5% of all RAM waiting to be written, with disk writes averaging at least 25 ms.
+* **Possible disk thrashing:** the Windows drive has 10 GB and 10% free or less, requests to that drive average
+  at least 25 ms, RAM use or memory commitments are high, and Windows reads and writes at least 1,000 memory pages
+  per second in each direction during lag. This does not identify the pagefile drive or prove that freeing space will fix the lag.
+
+These are clues, not proof of a graphics stall, driver leak, or a specific app or drive causing lag.
 Select a second and **Copy report** for all added values; Copilot also receives them for every saved second.
 Older captures and unsupported counters show not measured, never a healthy zero.
 Hotspot does not collect CPU temperature or decode the platform-specific limit flags.
@@ -176,6 +229,34 @@ dependencies and missing-output recovery, reusing one MSVC setup for all checks.
 runs, and that mismatched tray outputs are repaired.
 
 ## Run (no admin needed)
+
+### One-click installer
+
+Run `Hotspot.Desktop-win-Setup.exe`. It installs Hotspot for the current user without admin, adds
+Desktop and Start-menu shortcuts, and starts the tray. The .NET runtime, collector and Copilot runtime
+are bundled; no separate .NET installation is needed. Uninstall through Windows **Installed apps**.
+Captures and logs stay in `%LOCALAPPDATA%\Hotspot` after uninstall. The application itself is installed
+separately in `%LOCALAPPDATA%\Hotspot.Desktop` so uninstall cannot erase incident history.
+
+To produce an installer from source (same build prerequisites as above):
+
+```
+package.cmd -Version 1.0.0
+```
+
+This builds and tests in `obj\installer-build`, publishes a clean self-contained Windows x64 payload,
+then runs the pinned Velopack tool (Squirrel's successor). Distribute `Releases\Hotspot.Desktop-win-Setup.exe`;
+the other generated packages are for future updates and portable use. Increment the three-part version
+for each release. Packaging checks verify the archive's bundled runtime and required binaries, matching
+tray/collector hashes, excluded test/debug files, and fast-exit install/update/uninstall hooks without installing.
+Add `-CopyToDesktop` to also replace **Hotspot Setup.exe** on your Desktop after those checks pass.
+This only refreshes the installer; it does not install or restart Hotspot.
+No update server or automatic update checks are configured.
+The installer is unsigned, so Windows may show an unknown-publisher/SmartScreen warning.
+Exit a previously running portable/development copy before installing or launching the installed copy:
+Hotspot permits only one tray per session, and an existing collector is reused rather than replaced.
+
+### Portable/development build
 
 Run `bin\HotspotTray.exe`. That's it:
 

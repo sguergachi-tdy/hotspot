@@ -24,6 +24,7 @@ internal static class DarkUi
     public static readonly Color Text = Color.FromArgb(230, 233, 239);
     public static readonly Color Muted = Color.FromArgb(163, 172, 185);
     public static readonly Color Accent = Color.FromArgb(230, 181, 108);
+    public static readonly Color HighUsage = Color.FromArgb(246, 214, 106);
     /// <summary>Destructive intent only: shown while a kill is hovered, focused, armed, or has failed, never at rest.</summary>
     public static readonly Color Danger = Color.FromArgb(240, 98, 88);
     private static readonly string FontName = FontFamily.Families.Any(f => f.Name == "Cascadia Mono") ? "Cascadia Mono" : "Consolas";
@@ -34,7 +35,7 @@ internal static class DarkUi
     private const string FluentIcons = "Segoe Fluent Icons", Mdl2Icons = "Segoe MDL2 Assets";
 
     /// <summary>Uses the Windows icon font, with MDL2 compatibility on systems without Fluent Icons.</summary>
-    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == FluentIcons) ? FluentIcons : Mdl2Icons, BodyPt);
+    public static Font IconFont() => new(FontFamily.Families.Any(f => f.Name == FluentIcons) ? FluentIcons : Mdl2Icons, MetaPt);
 
     /// <summary>Whether a font is the Windows icon font, whose text is glyph layers rather than words.</summary>
     public static bool IsIconFont(Font font) => font.Name is FluentIcons or Mdl2Icons;
@@ -79,13 +80,16 @@ internal static class DarkUi
     /// <summary>Scales a logical length to a control's monitor DPI.</summary>
     public static int Scale(int logical, int dpi) => (int)Math.Round(logical * dpi / 96.0);
 
+    /// <summary>Measures a rendered line before grid spacing is added.</summary>
+    public static int TextHeight(Font font) =>
+        TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
+
     /// <summary>One text line's box: the font's measured rendered height plus half a grid step of leading, rounded up to the DPI-scaled grid,
     /// so no line is ever shorter than its glyphs whatever the font, fallback face, or monitor.</summary>
     public static int LineHeight(Font font, int dpi)
     {
         int step = Math.Max(1, Scale(Grid, dpi));
-        int rendered = TextRenderer.MeasureText("Ag", font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
-        return (rendered + Scale(Grid / 2, dpi) + step - 1) / step * step;
+        return (TextHeight(font) + Scale(Grid / 2, dpi) + step - 1) / step * step;
     }
 
     /// <summary>Repaints synchronously so pointer feedback never waits for the next idle paint.</summary>
@@ -246,12 +250,30 @@ internal static class DarkUi
 /// <summary>Left-aligned text uses the same unpadded glyph origin as the custom graphs and incident rows.</summary>
 internal sealed class DarkLabel : Label
 {
+    private readonly bool _compact;
+    private int _suffixStart = -1;
+    private Color _suffixColor;
+
     /// <summary>Paints background and text off-screen, so live text changes replace the old frame in one blit.</summary>
-    public DarkLabel() => DoubleBuffered = true;
+    public DarkLabel(bool compact = false)
+    {
+        _compact = compact;
+        DoubleBuffered = true;
+    }
+
+    /// <summary>Colours a trailing part of the text while keeping the full label available to accessibility.</summary>
+    internal void SetSuffixColor(int start, Color color)
+    {
+        if (_suffixStart == start && _suffixColor == color) return;
+        _suffixStart = start;
+        _suffixColor = color;
+        Invalidate();
+    }
 
     /// <summary>Never shorter than its padding plus one measured line, so a constant height can't clip text in another font, fallback face, or DPI.</summary>
     protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified) =>
-        base.SetBoundsCore(x, y, width, Math.Max(height, Padding.Vertical + DarkUi.LineHeight(Font, DeviceDpi)), specified);
+        base.SetBoundsCore(x, y, width, Math.Max(height, Padding.Vertical +
+            (_compact ? DarkUi.TextHeight(Font) : DarkUi.LineHeight(Font, DeviceDpi))), specified);
 
     /// <summary>Re-applies the measured minimum after padding, font, or DPI changes.</summary>
     protected override void OnPaddingChanged(EventArgs e) { base.OnPaddingChanged(e); FitLine(); }
@@ -269,9 +291,24 @@ internal sealed class DarkLabel : Label
             Math.Max(0, Width - Padding.Horizontal), Math.Max(0, Height - Padding.Vertical));
         const TextFormatFlags common = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
         bool singleLine = bounds.Height < 2 * Font.Height;
+        if (singleLine && _suffixStart > 0 && _suffixStart < Text.Length)
+        {
+            string prefix = Text[.._suffixStart];
+            int width = TextRenderer.MeasureText(e.Graphics, prefix, Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            if (width < bounds.Width)
+            {
+                DarkUi.Write(e.Graphics, prefix, Font, bounds, ForeColor);
+                bounds.X += width;
+                bounds.Width -= width;
+                DarkUi.Write(e.Graphics, Text[_suffixStart..], Font, bounds, _suffixColor);
+                return;
+            }
+        }
         // TextBoxControl drops a partial last line, so wrapped text ends with an ellipsis instead of cut glyphs.
         TextRenderer.DrawText(e.Graphics, Text, Font, bounds, ForeColor,
-            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter : TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl));
+            common | (singleLine ? TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter
+                : TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl));
     }
 }
 
@@ -465,6 +502,8 @@ internal abstract class RowList<T> : ListBox where T : class
     private const int RightSlot = 128;
     private const int RightSlotGap = 16;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
+    private readonly bool _showTime;
+    private readonly bool _accentHighlight;
     private readonly Dictionary<int, string> _paintedAges = [];
     private int _nameLine;
     private int _metaLine;
@@ -488,8 +527,13 @@ internal abstract class RowList<T> : ListBox where T : class
     protected abstract string Narrate(T item);
 
     /// <summary>Enables owner drawing, keyboard navigation, and screen-reader selection text.</summary>
-    protected RowList(string accessibleName)
+    /// <param name="accessibleName">Name announced for this list.</param>
+    /// <param name="showTime">Whether to paint each row's exact time in its right-hand slot.</param>
+    /// <param name="accentHighlight">Whether to colour active row names instead of shading their backgrounds.</param>
+    protected RowList(string accessibleName, bool showTime = true, bool accentHighlight = true)
     {
+        _showTime = showTime;
+        _accentHighlight = accentHighlight;
         TabStop = true;
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
@@ -545,6 +589,18 @@ internal abstract class RowList<T> : ListBox where T : class
     /// <summary>Visible row capacity at the current DPI.</summary>
     private int Capacity => Math.Max(1, Height / Math.Max(1, ItemHeight));
 
+    /// <summary>Fits whole rows in the space available, adjusting the gap without changing the text height.</summary>
+    public void FitRows(Rectangle available)
+    {
+        int preferred = RowTextHeight + Scale(DarkUi.SectionGap);
+        int minimum = RowTextHeight + Scale(DarkUi.ItemGap);
+        int capacity = Math.Clamp((available.Height + preferred / 2) / preferred, 1, Math.Max(1, available.Height / minimum));
+        int rows = Math.Min(Count, capacity);
+        int rowHeight = rows == capacity ? Math.Max(minimum, available.Height / capacity) : preferred;
+        if (ItemHeight != rowHeight) ItemHeight = rowHeight;
+        Bounds = available with { Height = Math.Min(available.Height, rows * rowHeight) };
+    }
+
     /// <summary>Repaints only the visible rows whose relative age text changed since they were painted, so ages stay current without redrawing every refresh.</summary>
     public void RefreshAges()
     {
@@ -580,12 +636,19 @@ internal abstract class RowList<T> : ListBox where T : class
     {
         RowText row = Describe((T)Items[index]);
         _paintedAges[index] = row.Age;
-        bool highlighted = index == _hoverIndex || index == SelectedIndex && Focused;
+        bool focused = index == SelectedIndex && Focused;
+        bool highlighted = index == _hoverIndex || focused;
+        if (highlighted && !_accentHighlight)
+        {
+            using var shade = new SolidBrush(focused ? DarkUi.Border : DarkUi.Surface);
+            g.FillRectangle(shade, 0, y, right, RowTextHeight);
+        }
         Color meta = highlighted ? DarkUi.Text : DarkUi.Muted;
         int textRight = right - Scale(RightSlot + RightSlotGap);
         var slot = new Rectangle(right - Scale(RightSlot), y, Scale(RightSlot), _nameLine);
-        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine), highlighted ? DarkUi.Accent : DarkUi.Text);
-        DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
+        DarkUi.Write(g, row.Name, Font, new Rectangle(0, y, textRight, _nameLine),
+            highlighted && _accentHighlight ? DarkUi.Accent : DarkUi.Text);
+        if (_showTime) DarkUi.Write(g, row.Time, _meta, slot, meta, TextFormatFlags.Right);
         DarkUi.Write(g, row.Detail, _meta, new Rectangle(0, y + _nameLine, row.Age.Length > 0 ? textRight : right, _metaLine), meta);
         if (row.Age.Length > 0)
             DarkUi.Write(g, row.Age, _meta, slot with { Y = y + _nameLine, Height = _metaLine }, DarkUi.Muted, TextFormatFlags.Right);
@@ -726,8 +789,12 @@ internal abstract class RowList<T> : ListBox where T : class
 /// <summary>Incident rows: culprit and start time, then mechanism, duration and how long ago it started.</summary>
 internal sealed class IncidentList : RowList<ServiceMessage>
 {
-    /// <summary>Names the list for assistive technology.</summary>
-    public IncidentList() : base("Incidents") { }
+    /// <summary>Names the list for assistive technology and optionally moves time display to its parent.</summary>
+    /// <param name="showTime">Whether the row paints its exact start time.</param>
+    /// <param name="showAge">Whether the row paints its relative start time.</param>
+    public IncidentList(bool showTime = true, bool showAge = true) : base("Incidents", showTime) => _showAge = showAge;
+
+    private readonly bool _showAge;
 
     /// <summary>Raised by clicking a row or pressing Enter.</summary>
     public event Action<ServiceMessage>? OpenIncident { add => Activated += value; remove => Activated -= value; }
@@ -736,7 +803,7 @@ internal sealed class IncidentList : RowList<ServiceMessage>
     protected override RowText Describe(ServiceMessage incident) => new(
         IncidentPresentation.Who(incident), IncidentPresentation.When(incident.Start),
         $"{IncidentPresentation.What(incident)} / {IncidentPresentation.Duration(incident)}{(incident.Marked ? " / capture" : "")}",
-        IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        _showAge ? IncidentPresentation.Age(incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) : "");
 
     /// <inheritdoc/>
     protected override bool SameItem(ServiceMessage a, ServiceMessage b) => a.IncidentKey == b.IncidentKey;

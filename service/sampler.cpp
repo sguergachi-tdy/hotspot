@@ -85,11 +85,21 @@ struct SppiEntry {
 };
 static_assert(sizeof(SppiEntry) == 48);
 
+// Effective power mode API (powrprof.dll, Windows 10 1809+), loaded at run time so older Windows still starts.
+// The mode argument is the EFFECTIVE_POWER_MODE enum value.
+constexpr ULONG kEffectivePowerModeV2 = 2;
+using PowerModeCallback = void(WINAPI*)(int mode, void* context);
+using PowerModeRegister = HRESULT(WINAPI*)(ULONG version, PowerModeCallback callback, void* context, void** handle);
+using PowerModeUnregister = HRESULT(WINAPI*)(void* handle);
+
 struct Candidate {
   const SpiProcess* process;
   double cpu;
   double faults;
   double io;
+  double ioSharePercent = -1;
+  double ioRead;
+  double ioWrite;
   uint64_t privateBytes;
 };
 
@@ -110,7 +120,12 @@ void selectTop(std::vector<Candidate>& candidates, Metric metric, std::vector<Pr
   for (size_t i = 0; i < n && metric(candidates[i]) > 0; ++i) {
     const Candidate& c = candidates[i];
     const auto pid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(c.process->UniqueProcessId));
-    out.push_back({pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes, c.process->CreateTime.QuadPart});
+    ProcessStat stat{pid, processName(*c.process, pid), c.cpu, c.faults, c.io, c.privateBytes, c.process->CreateTime.QuadPart};
+    stat.privateWorkingSetBytes = c.process->WorkingSetPrivateSize.QuadPart;
+    stat.ioSharePercent = c.ioSharePercent;
+    stat.ioReadBytesPerSec = c.ioRead;
+    stat.ioWriteBytesPerSec = c.ioWrite;
+    out.push_back(std::move(stat));
   }
 }
 
@@ -120,16 +135,63 @@ SystemSampler::SystemSampler() : processBuffer_(kInitialProcessBuffer) {
   QueryPerformanceFrequency(&qpcFrequency_);
   logicalProcessors_ = std::max<DWORD>(1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
   openDisks();
+  readCoreTypes();
+  watchPowerMode();
   processThread_ = std::thread([this] { processWorker(); });
 }
 
 SystemSampler::~SystemSampler() {
+  if (powerModeRegistration_) {
+    const auto unregister = reinterpret_cast<PowerModeUnregister>(
+        GetProcAddress(powrprof_, "PowerUnregisterFromEffectivePowerModeNotifications"));
+    if (unregister) unregister(powerModeRegistration_);
+  }
+  if (powrprof_) FreeLibrary(powrprof_);
   {
     std::lock_guard lock(processMutex_);
     stopping_ = true;
   }
   processChanged_.notify_all();
   processThread_.join();
+}
+
+void SystemSampler::readCoreTypes() {
+  ULONG length = 0;
+  GetSystemCpuSetInformation(nullptr, 0, &length, GetCurrentProcess(), 0);
+  std::vector<std::byte> buffer(length);
+  if (length == 0 || !GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buffer.data()), length,
+                                                 &length, GetCurrentProcess(), 0)) {
+    return;
+  }
+  std::vector<uint8_t> classes;
+  for (ULONG offset = 0; offset + sizeof(SYSTEM_CPU_SET_INFORMATION) <= length;) {
+    const auto* info = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(buffer.data() + offset);
+    if (info->Size == 0) break;
+    // The per-core CPU query covers this process's processor group, which is group 0 on machines with up to 64 CPUs.
+    if (info->Type == CpuSetInformation && info->CpuSet.Group == 0) {
+      const size_t index = info->CpuSet.LogicalProcessorIndex;
+      if (classes.size() <= index) classes.resize(index + 1);
+      classes[index] = info->CpuSet.EfficiencyClass;
+    }
+    offset += info->Size;
+  }
+  efficiencyClass_ = std::move(classes);
+}
+
+void SystemSampler::watchPowerMode() {
+  powrprof_ = LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!powrprof_) return;
+  const auto subscribe = reinterpret_cast<PowerModeRegister>(
+      GetProcAddress(powrprof_, "PowerRegisterForEffectivePowerModeNotifications"));
+  if (!subscribe) return;  // Windows before 10 version 1809
+  const auto onChange = [](int mode, void* context) {
+    static_cast<std::atomic<int>*>(context)->store(mode, std::memory_order_relaxed);
+  };
+  if (FAILED(subscribe(kEffectivePowerModeV2, static_cast<PowerModeCallback>(onChange), &powerMode_,
+                       &powerModeRegistration_))) {
+    powerModeRegistration_ = nullptr;
+    logger::error("power mode notifications unavailable");
+  }
 }
 
 void SystemSampler::collect(Sample& sample) {
@@ -252,16 +314,20 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
       ProcessHistory now{p->CreateTime.QuadPart,
                          static_cast<uint64_t>(p->UserTime.QuadPart + p->KernelTime.QuadPart), p->HardFaultCount,
                          static_cast<uint64_t>(p->ReadTransferCount.QuadPart + p->WriteTransferCount.QuadPart +
-                                               p->OtherTransferCount.QuadPart)};
+                                               p->OtherTransferCount.QuadPart),
+                         static_cast<uint64_t>(p->ReadTransferCount.QuadPart),
+                         static_cast<uint64_t>(p->WriteTransferCount.QuadPart)};
       const auto previous = history_.find(pid);
       if (previous != history_.end() && previous->second.createTime == now.createTime) {
         const ProcessHistory& was = previous->second;
         const double cpu = percentOf(static_cast<double>(now.cpuTime - std::min(now.cpuTime, was.cpuTime)), cpuCapacity);
         const double faults = ratePerSecond(now.hardFaults, was.hardFaults, elapsedSeconds);
         const double io = ratePerSecond(now.ioBytes, was.ioBytes, elapsedSeconds);
+        const double ioRead = ratePerSecond(now.ioReadBytes, was.ioReadBytes, elapsedSeconds);
+        const double ioWrite = ratePerSecond(now.ioWriteBytes, was.ioWriteBytes, elapsedSeconds);
         if (out.hardFaultsPerSec < 0) out.hardFaultsPerSec = 0;
         out.hardFaultsPerSec += faults;
-        candidates.push_back({p, cpu, faults, io, p->PagefileUsage});
+        candidates.push_back({p, cpu, faults, io, -1, ioRead, ioWrite, p->PagefileUsage});
       }
       nextHistory_.emplace(pid, now);
       out.identities.emplace(pid, std::pair{processName(*p, pid), p->CreateTime.QuadPart});
@@ -272,6 +338,10 @@ bool SystemSampler::queryProcesses(ProcessSnapshot& out) {
   }
   history_.swap(nextHistory_);
   lastProcessQpc_ = queryStarted;
+
+  double totalIoRate = 0;
+  for (const Candidate& candidate : candidates) totalIoRate += candidate.io;
+  for (Candidate& candidate : candidates) candidate.ioSharePercent = percentOf(candidate.io, totalIoRate);
 
   selectTop(candidates, [](const Candidate& c) { return c.cpu; }, out.topCpu);
   selectTop(candidates, [](const Candidate& c) { return c.faults; }, out.topHardFaults);
@@ -291,12 +361,15 @@ void SystemSampler::collectCpu(Sample& sample) {
     current[i] = {entries[i].IdleTime.QuadPart, entries[i].KernelTime.QuadPart, entries[i].UserTime.QuadPart,
                   entries[i].DpcTime.QuadPart, entries[i].InterruptTime.QuadPart};
   }
-  const CpuBreakdown cpu = computeCpu(previousCpu_, current);
+  const CpuBreakdown cpu = computeCpu(previousCpu_, current, efficiencyClass_);
   sample.cpuPercent = cpu.busyPercent;
   sample.dpcPercent = cpu.dpcPercent;
   sample.isrPercent = cpu.interruptPercent;
   sample.maxCoreInterruptPercent = cpu.maxCoreInterruptPercent;
   sample.maxCoreCpuPercent = cpu.maxCoreBusyPercent;
+  sample.performanceCoreBusyPercent = cpu.performanceCoreBusyPercent;
+  sample.efficiencyCoreBusyPercent = cpu.efficiencyCoreBusyPercent;
+  sample.powerMode = powerModeName(powerMode_.load(std::memory_order_relaxed));
   previousCpu_ = std::move(current);
 }
 
@@ -305,6 +378,7 @@ void SystemSampler::collectMemory(Sample& sample) {
   if (!GlobalMemoryStatusEx(&memory)) return;
   sample.memoryLoadPercent = memory.dwMemoryLoad;
   sample.availableMb = memory.ullAvailPhys / kBytesPerMb;
+  sample.totalMemoryMb = memory.ullTotalPhys / kBytesPerMb;
   sample.commitPercent = percentOf(static_cast<double>(memory.ullTotalPageFile - memory.ullAvailPageFile),
                                    static_cast<double>(memory.ullTotalPageFile));
 }
