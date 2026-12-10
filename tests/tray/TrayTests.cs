@@ -490,6 +490,14 @@ internal static class TrayTests
         Mouse(liveTab, "OnMouseEnter", Point.Empty);
         Check((bool)liveTab.GetType().GetProperty("Hover")!.GetValue(liveTab)!, "tabs show hover immediately");
         Mouse(liveTab, "OnMouseLeave", Point.Empty);
+        RadioButton[] tabRow = [liveTab, historyTab, (RadioButton)Get(flyout, "_causesTab")!];
+        Check(tabRow.Zip(tabRow.Skip(1)).All(p => p.Second.Left == p.First.Right && p.Second.Left - p.First.Left
+                - TextRenderer.MeasureText(p.First.Text.Replace("&", ""), p.First.Font, Size.Empty, TextFormatFlags.NoPadding).Width
+                <= DarkUi.Scale(DarkUi.SectionGap, flyout.DeviceDpi)) &&
+            tabRow.All(t => t.Width >= TextRenderer.MeasureText(t.Text.Replace("&", ""), t.Font, Size.Empty, TextFormatFlags.NoPadding).Width),
+            "tabs touch, leave at most a section gap between labels, and never clip a label");
+        Check(typeof(FlyoutForm).Assembly.GetTypes().SelectMany(t => t.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            .All(f => !typeof(ToolTip).IsAssignableFrom(f.FieldType)), "Hotspot owns no tooltips");
         liveTab.PerformClick();
         Control[] leftAligned = [(DiagnosisView)Get(flyout, "_diagnosis")!, (Sparkline)Get(flyout, "_wake")!,
             (Sparkline)Get(flyout, "_resource")!, recentList, (Label)Get(flyout, "_status")!];
@@ -1361,6 +1369,7 @@ internal static class TrayTests
             Invoke(tray, "CaptureNow");
             Check(output.Length == 0 && !Pending(tray), "capture waits for backlog to drain");
             Invoke(tray, "OnMessage", sample);
+            Check(icon.Text.Length == 0, "the tray icon shows no hover text");
             Set(connection, "_writer", null);
             Invoke(tray, "CaptureNow");
             Check(!Pending(tray), "failed capture send is not pending");

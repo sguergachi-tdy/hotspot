@@ -7,7 +7,6 @@ namespace Hotspot.Tray;
 /// <summary>Owns the notification icon, menu, hotkey, flyout and service connection.</summary>
 internal sealed class TrayContext : ApplicationContext
 {
-    private const int MaxTooltipChars = 127;
     private const int MaxIncidents = 50;
     private const int BalloonTimeoutMs = 5000;
     private const int UiRefreshIntervalMs = 2000;
@@ -175,18 +174,12 @@ internal sealed class TrayContext : ApplicationContext
         Refresh();
     }
 
-    /// <summary>Updates icon, tooltip, menu checks, and the flyout if it is visible.</summary>
+    /// <summary>Updates the icon colour, menu checks, and the flyout if it is visible. The icon has no hover text; status lives in the flyout.</summary>
     private void Refresh()
     {
         bool fresh = _lastSample is not null && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastSample.Time <= StaleSample.TotalMilliseconds;
         string health = _connected && fresh ? _lastSample!.Health : "offline";
         _icon.Icon = _icons.GetValueOrDefault(health, _icons["offline"]);
-
-        string tip = !_connected ? "Hotspot: starting collector..."
-            : _lastSample is null ? "Hotspot: waiting for data"
-            : !fresh ? "Hotspot: measurements delayed"
-            : $"Hotspot: {_lastSample.Summary}";
-        _icon.Text = tip.Length > MaxTooltipChars ? tip[..MaxTooltipChars] : tip;
 
         string mode = _lastSample?.Capture.Mode ?? "";
         foreach (ToolStripMenuItem item in _modeItems) item.Checked = (string?)item.Tag == mode;

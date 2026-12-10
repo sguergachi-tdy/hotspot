@@ -154,7 +154,6 @@ internal sealed class DiagnosisView : UserControl
     private readonly KillCommand _kill = new();
     private readonly Font _nameFont = DarkUi.Mono(DarkUi.TitlePt, FontStyle.Bold);
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
-    private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
     private ServiceMessage? _message;
     private string? _state;
 
@@ -181,7 +180,7 @@ internal sealed class DiagnosisView : UserControl
         Controls.Add(_what);
     }
 
-    /// <summary>Updates one ranked diagnosis; full evidence remains available on hover and in copied reports.
+    /// <summary>Updates one ranked diagnosis; full evidence remains available to screen readers and in copied reports.
     /// Only a <paramref name="live"/> diagnosis offers to kill its suspect, and a changed suspect disarms a pending kill.</summary>
     public void ShowDiagnosis(ServiceMessage? message, string? state = null, bool live = false)
     {
@@ -204,8 +203,6 @@ internal sealed class DiagnosisView : UserControl
         _evidence.Text = message is null ? "" : IncidentPresentation.Evidence(message);
         _next.Text = _kill.Line ?? (message is null ? "" : IncidentPresentation.NextStep(message));
         _next.ForeColor = _kill.Line is not null ? _kill.LineColor : DarkUi.Muted;
-        _tip.SetToolTip(_who, _who.Text);
-        _tip.SetToolTip(_evidence, _evidence.Text);
         AccessibleDescription = $"{_what.Text}. {_who.Text}. {_evidence.Text}. {_next.Text}";
         Arrange();
     }
@@ -247,10 +244,10 @@ internal sealed class DiagnosisView : UserControl
         Arrange();
     }
 
-    /// <summary>Releases the owned type, timers, and tooltip resources.</summary>
+    /// <summary>Releases the owned type and timers.</summary>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) { _tip.Dispose(); _kill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
+        if (disposing) { _kill.Dispose(); _nameFont.Dispose(); _meta.Dispose(); }
     }
 }

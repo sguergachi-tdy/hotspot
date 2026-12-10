@@ -71,7 +71,7 @@ components:
     backgroundColor: "{colors.panel-black}"
     textColor: "{colors.ash-muted}"
     typography: "{typography.body}"
-    padding: "0 16px 0 0"
+    padding: "0"
     height: "32px"
   tab-checked:
     textColor: "{colors.frost-text}"
@@ -229,6 +229,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - Unchecked labels are Ash muted; checked or hovered labels are Frost text.
 - The checked tab has a 2px Warm amber underline; hovering shows a Slate rule underline; pressing shows Ash muted.
 - Keyboard focus turns the label Warm amber.
+- Tabs sit side by side with no added padding or margin; the button's own text padding, rounded to the grid, leaves 16px between labels, and that gap stays clickable.
 
 ### Inputs / Fields
 
@@ -275,7 +276,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.
 - Live graphs always show Memory and CPU, regardless of the bottleneck or hovered time. Labels stay grey, including when focused.
 - Both Live plots start one grid step after the wider resource label, keeping their time axes aligned. In the lane above both plots, mark a one-sample bottleneck with a small dot and a sustained one with a line. Break the line at a recording gap or a change in cause. Bottleneck marks have no hover tooltip. The playhead starts at the centre of the lane and spans Memory and CPU.
-- Lay out Live like a diagnostic meter: the current diagnosis, any Not responding warning and its kill command, then Last incident and the Memory and CPU graphs. Put the saved incident's exact time after `Last incident /`; show the relative age on hover over that heading, not in the incident row. Use the same small text size and line height for the diagnosis heading and recommendation so their line gaps stay even. Put the status row's spare space after Not responding so the warning is clearly separated from Last incident. Show capture progress or errors below Last incident when there is no warning or kill result; opening the incident viewer confirms a successful capture. Reserve one status row even when empty. Use spare space above Last incident for the warning when it fits; a longer diagnosis can move Last incident down within the reserved space without moving the graphs or resizing the popup.
+- Lay out Live like a diagnostic meter: the current diagnosis, any Not responding warning and its kill command, then Last incident and the Memory and CPU graphs. Put the saved incident's exact time after `Last incident /`; do not show the relative age in the incident row. Use the same small text size and line height for the diagnosis heading and recommendation so their line gaps stay even. Put the status row's spare space after Not responding so the warning is clearly separated from Last incident. Show capture progress or errors below Last incident when there is no warning or kill result; opening the incident viewer confirms a successful capture. Reserve one status row even when empty. Use spare space above Last incident for the warning when it fits; a longer diagnosis can move Last incident down within the reserved space without moving the graphs or resizing the popup.
 - Put Capture now first and the power-mode action beside it in a fixed bottom control strip with no divider rule. Put Task Manager at the right edge, available even when monitoring is offline. Keep Capture now and Task Manager in place when the power action is hidden. Hide the power action and its recommendation if Best performance is already saved for the active source, including while reviewing an incident. Do not add a background power-mode status sentence or replace another diagnosis's useful next step with one.
 - Live states read `Disconnected / reconnecting`, `Measurements delayed` (after 10 seconds without data) and `Loading...`. Leaving Live disarms any kill command.
 
@@ -283,7 +284,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 
 - Rank findings that can delay the measured late thread ahead of unexplained stalls, unconfirmed resource load, and the wake-delay symptom. Within each group, rank severity first, then the reading relative to its warning threshold.
 - Ordinary CPU contention can explain a normal-priority thread's delay, not the high-priority test thread's delay. Power mode alone, high RAM or commit use, slow storage, and GPU load do not explain a stalled test thread. Keep an unidentified stall visible when no matching mechanism was measured.
-- For storage delay, Hotspot names the process with the busiest I/O and its share of measured process I/O in parentheses, and Live may offer the kill command for it. Process I/O counts every device, including network, so it is not disk-only and is not proof that the process caused the delay. Say so in the name's hover text: `Read/write rates are process I/O counters, not disk-only. The % is its share of measured process I/O; activity is not proof it caused the delay.`
+- For storage delay, Hotspot names the process with the busiest I/O and its share of measured process I/O in parentheses, and Live may offer the kill command for it. Process I/O counts every device, including network, so it is not disk-only and is not proof that the process caused the delay. Hotspot has no tooltips, so never rely on hover text for this caveat.
 - For memory pressure, name memory as the resource; the largest private allocation is context only. GPU process readings must match the same adapter and engine as the reported GPU load.
 - Keep extra power, core-type, graphics-memory, thread-switching, kernel-memory, pending-write, and Windows-drive-space clues. Their presence does not establish a cause by itself. Retain the worst measured severity even when the displayed finding list is shortened.
 
@@ -305,7 +306,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - The title row reads `hotspot / <time> / <duration>` in 9pt Ash muted.
 - Actions: History, Copy report, Files, and Investigate (Stop while running).
 - The chart has ten main lanes (App wake, Critical wake, CPU, CPU clock, GPU, DPC/ISR, Memory, Paging, Core interrupts, Disk). An arrow button below the last label swaps to five more (GPU memory, Kernel RAM, Thread switches, Pending writes, Drive free); the up arrow restores the main set. The arrow is borderless, immediately below the last metric label on the left, with a plain screen-reader name.
-- 144px label column; 72px right-aligned value column; each lane at least 24px. The relevant lane is Warm amber; others are Ash muted. Each label has an `i` tooltip with its definition, high reading and scale.
+- 144px label column; 72px right-aligned value column; each lane at least 24px. The relevant lane is Warm amber; others are Ash muted.
 - The incident span is shaded Graphite surface, with a dotted guide at its start. The header shows `Saved peaks` or the selected time in Warm amber.
 - The Copilot answer sits under a `copilot / <name>` heading in Warm amber, with a scan indicator: 24 cells of 4 × 10px, 2px apart, swept in Warm amber every 1.6 seconds. The answer types out behind a block cursor that blinks every 530ms. Its note reads `Suggested by Copilot from the saved measurements; verify before acting`.
 - Copied reports are headed `Suspected findings, not proof of cause`.
@@ -328,5 +329,6 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - **Don't** add a second typeface, a second accent, or red on a control at rest. *(Reusable)*
 - **Don't** add axis captions, 0-100% labels or instructions to a graph. *(Reusable)*
 - **Don't** clip glyphs or show a partly visible row. *(Reusable)*
+- **Don't** add tooltips, including the tray icon's hover text; anything worth reading belongs on screen or in a report. *(Reusable)*
 - **Don't** present usage or I/O activity as proof that an app caused a delay; name it as a clue and say so next to the name. *(Hotspot-specific)*
 - **Don't** invent a hardware upgrade from tied, missing or unsupported findings. *(Hotspot-specific)*

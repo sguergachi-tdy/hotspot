@@ -55,14 +55,15 @@ internal static class DarkUi
         return button;
     }
 
-    /// <summary>Creates an underlined page selector with native mutually exclusive selection and keyboard navigation.</summary>
+    /// <summary>Creates an underlined page selector with native mutually exclusive selection and keyboard navigation.
+    /// Tabs touch: the button's own text padding, rounded to the grid, leaves a 16px gap between labels at 96 DPI that stays clickable.</summary>
     public static RadioButton Tab(string text)
     {
         var tab = new DarkTab
         {
             Text = text, Appearance = Appearance.Button, AutoSize = true, MinimumSize = new Size(0, 32),
             FlatStyle = FlatStyle.Flat, BackColor = Background, ForeColor = Muted,
-            Padding = new Padding(0, 0, 16, 0), Margin = new Padding(0, 0, 8, 0),
+            Padding = Padding.Empty, Margin = Padding.Empty,
             TextAlign = ContentAlignment.MiddleCenter, UseVisualStyleBackColor = false, Cursor = Cursors.Hand
         };
         tab.FlatAppearance.BorderSize = 0;

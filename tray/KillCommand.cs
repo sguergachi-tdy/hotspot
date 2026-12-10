@@ -14,7 +14,6 @@ internal sealed class KillCommand : IDisposable
     private const string KillText = "kill", ConfirmText = "confirm";
     private readonly System.Windows.Forms.Timer _confirmTimer = new() { Interval = ConfirmMs };
     private readonly System.Windows.Forms.Timer _outputTimer = new() { Interval = OutputMs };
-    private readonly ToolTip _tip = new() { InitialDelay = 0, ReshowDelay = 0, UseAnimation = false, UseFading = false };
     /// <summary>The suspect that may be killed, or null when there is none.</summary>
     private FindingRow? _target;
     /// <summary>The suspect a first activation armed; only this exact instance can be killed by the confirming one.</summary>
@@ -108,16 +107,14 @@ internal sealed class KillCommand : IDisposable
         {
             Button.AccessibleName = _armed is not null ? $"Confirm kill {_target.Culprit} PID {_target.Pid}" : $"Kill {_target.Culprit} PID {_target.Pid}";
             Button.AccessibleDescription = _target.Detail.Trim();
-            _tip.SetToolTip(Button, _armed is not null ? "Activate again to end it; Esc cancels" : $"End {_target.Culprit} (PID {_target.Pid}); asks first");
         }
         Changed?.Invoke();
     }
 
-    /// <summary>Releases the timers and tooltip; the button is disposed with its parent.</summary>
+    /// <summary>Releases the timers; the button is disposed with its parent.</summary>
     public void Dispose()
     {
         _confirmTimer.Dispose();
         _outputTimer.Dispose();
-        _tip.Dispose();
     }
 }
