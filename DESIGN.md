@@ -181,6 +181,7 @@ Each line is the measured glyph height plus 4px, rounded up to the 8px grid. A l
 - Everything sits on an 8px grid, scaled to the display. Related items are 8px apart; sections are 16px apart. When space is tight, a section gap may shrink to 8px, never below.
 - Group with white space and type hierarchy, not with cards, panels or dividers.
 - Windows have a fixed content padding of 24px left and right, 48px top (the title row) and 16px bottom.
+- Hovering the window title text adds ` / <version>` (for example `hotspot / 1.2.8`) in the same style; it is drawn in place, not as a tooltip, and the empty drag area beside the title does not show it.
 - Reserve space for the longest supported content. Live updates change text, not window size.
 - Fit whole rows only; never show a partly visible row.
 - Right-align times, values and commands on the text grid.

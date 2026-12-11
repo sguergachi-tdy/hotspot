@@ -328,7 +328,13 @@ internal class DarkWindow : Form
     private const int DwmwaTransitionsForceDisabled = 3;
     private const uint RdwInvalidate = 0x0001, RdwErase = 0x0004, RdwAllChildren = 0x0080, RdwUpdateNow = 0x0100;
     private const int DwmwaCloak = 13;
+    private const int WmNcMouseMove = 0x00A0, WmNcMouseLeave = 0x02A2;
+    private const uint TmeLeave = 0x00000002, TmeNonClient = 0x00000010;
     private const int TitleActionSize = 32;
+    /// <summary>The installed release, without build metadata such as the commit hash.</summary>
+    private static readonly string AppVersion = Application.ProductVersion.Split('+')[0];
+    /// <summary>True while the pointer is over the title text, which then also shows the app version.</summary>
+    private bool _titleHovered;
     /// <summary>Title-bar icon actions, right to left; Close is always first.</summary>
     private readonly List<Button> _titleActions = [];
     private readonly Font _mono;
@@ -427,6 +433,18 @@ internal class DarkWindow : Form
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TrackMouseEventInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr Window;
+        public uint HoverTime;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool TrackMouseEvent(ref TrackMouseEventInfo track);
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool RedrawWindow(IntPtr window, IntPtr update, IntPtr region, uint flags);
 
@@ -447,13 +465,53 @@ internal class DarkWindow : Form
         base.OnPaint(e);
         using var border = new Pen(DarkUi.Border);
         e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
-        DarkUi.Write(e.Graphics, Text, _meta, new Rectangle(Px(24), Px(8), Math.Max(0, TitleActionsLeft - Px(24 + DarkUi.Grid)), Px(32)), DarkUi.Muted);
+        DarkUi.Write(e.Graphics, TitleText, _meta, TitleArea, DarkUi.Muted);
+    }
+
+    /// <summary>The painted title: the window name, followed by the app version while the title is hovered.</summary>
+    private string TitleText => _titleHovered ? $"{Text} / {AppVersion}" : Text;
+
+    /// <summary>The title row left of the title-bar actions.</summary>
+    private Rectangle TitleArea => new(Px(24), Px(8), Math.Max(0, TitleActionsLeft - Px(24 + DarkUi.Grid)), Px(32));
+
+    /// <summary>True when a client point lies on the painted title text, not on the empty drag area beside it.</summary>
+    private bool IsOverTitleText(Point point)
+    {
+        Rectangle area = TitleArea;
+        int width = TextRenderer.MeasureText(TitleText, _meta, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+        return area.Contains(point) && point.X < area.Left + width;
+    }
+
+    /// <summary>Shows or hides the version beside the title, repainting only the title row.</summary>
+    private void SetTitleHovered(bool hovered)
+    {
+        if (_titleHovered == hovered) return;
+        _titleHovered = hovered;
+        Invalidate(TitleArea);
     }
 
     /// <summary>Supports moving and resizing without adding the Windows nonclient frame.</summary>
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
+        // The title is a drag area, so the pointer over it arrives as non-client messages rather than client mouse events.
+        if (m.Msg == WmNcMouseMove)
+        {
+            long position = m.LParam.ToInt64();
+            bool over = IsOverTitleText(PointToClient(new Point(unchecked((short)position), unchecked((short)(position >> 16)))));
+            if (over && !_titleHovered)
+            {
+                var track = new TrackMouseEventInfo
+                {
+                    Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<TrackMouseEventInfo>(),
+                    Flags = TmeLeave | TmeNonClient, Window = Handle
+                };
+                _ = TrackMouseEvent(ref track);
+            }
+            SetTitleHovered(over);
+            return;
+        }
+        if (m.Msg == WmNcMouseLeave) { SetTitleHovered(false); return; }
         if (m.Msg != WmNcHitTest || m.Result != (IntPtr)1) return;
         long packed = m.LParam.ToInt64();
         Point p = PointToClient(new Point(unchecked((short)packed), unchecked((short)(packed >> 16))));

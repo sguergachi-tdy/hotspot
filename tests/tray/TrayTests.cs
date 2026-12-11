@@ -767,6 +767,21 @@ internal static class TrayTests
         pin.PerformClick();
         Check(!flyout.TopMost && pin.Text == DarkUi.PinIcon && pin.AccessibleName == "Keep on top" && flyout.Text == "hotspot",
             "unpinning restores the transient popup");
+        string PaintedTitle() => (string)typeof(DarkWindow).GetProperty("TitleText", PrivateInstance)!.GetValue(flyout)!;
+        void TitlePointer(Point client)
+        {
+            Point screen = flyout.PointToScreen(client);
+            SendMessage(flyout.Handle, 0x00A0, (IntPtr)2, (IntPtr)(screen.Y << 16 | (ushort)screen.X));
+        }
+        TitlePointer(new Point(DarkUi.Scale(26, flyout.DeviceDpi), DarkUi.Scale(24, flyout.DeviceDpi)));
+        string version = Application.ProductVersion.Split('+')[0];
+        Check(PaintedTitle() == $"hotspot / {version}" && flyout.Text == "hotspot",
+            "hovering the title text shows the app version beside it without a tooltip or a changed window title");
+        TitlePointer(new Point(closeAction.Left - DarkUi.Scale(DarkUi.Grid * 3 + 32, flyout.DeviceDpi), DarkUi.Scale(24, flyout.DeviceDpi)));
+        Check(PaintedTitle() == "hotspot", "the empty drag area beside the title does not show the version");
+        TitlePointer(new Point(DarkUi.Scale(26, flyout.DeviceDpi), DarkUi.Scale(24, flyout.DeviceDpi)));
+        SendMessage(flyout.Handle, 0x02A2, IntPtr.Zero, IntPtr.Zero);
+        Check(PaintedTitle() == "hotspot", "leaving the title hides the version again");
         (int outlineInk, bool outlineClean) = IconInk(pin);
         Check(pinnedClean && outlineClean && pinnedInk > outlineInk && outlineInk > 0,
             "the pinned icon is the whole pin, filled in solid accent, with no ClearType color fringes");
