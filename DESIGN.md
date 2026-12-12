@@ -114,7 +114,7 @@ Prioritize signal over noise. Show what is wrong, the evidence, and a useful act
 - Dark, flat surfaces with 1px rules and square corners; no shadows, cards or gradients.
 - An 8px grid; 8px between related items, 16px between sections.
 - One accent, Warm amber, for headings, the active trace and the primary action.
-- Commands written as text (`[ kill ]`), armed by a first press and run by a second.
+- Commands written as text (`[ terminate ]`), armed by a first press and run by a second.
 - Fixed window sizes: live data never resizes or reflows a window.
 
 ## Colors
@@ -128,7 +128,7 @@ A near-black instrument panel with cool grey text and a single warm signal colou
 ### Secondary
 
 - **High-usage yellow** (`high-usage-yellow`): a live graph reading above 80% that does not reach the red level.
-- **Danger red** (`danger-red`): destructive intent and failures only. A kill command while hovered, focused, armed or failed; a reading that displays as 98% or more; error text in the incident report. Never shown at rest.
+- **Danger red** (`danger-red`): destructive intent and failures only. A terminate command while hovered, focused, armed or failed; a reading that displays as 98% or more; error text in the incident report. Never shown at rest.
 
 ### Neutral
 
@@ -162,7 +162,7 @@ The tray icon is a "heat target" (a ring and a filled core) drawn at the system 
 - **Title** (bold, 16pt): the implicated app or resource in a diagnosis.
 - **Bottleneck status** (bold, 14pt): the current system bottleneck and any recommendation in Top causes.
 - **Body** (regular, 10pt): evidence, list names, buttons, tabs and search text.
-- **Meta** (regular, 9pt): the window title, diagnosis heading, next step, clues, row details, kill commands, the power action, and icons.
+- **Meta** (regular, 9pt): the window title, diagnosis heading, next step, clues, row details, terminate commands, the power action, and icons.
 
 ### Line height
 
@@ -188,7 +188,7 @@ Each line is the measured glyph height plus 4px, rounded up to the 8px grid. A l
 
 **Hotspot-specific:**
 
-- **Live popup.** 480px wide (432px minimum), docked at the tray corner with 8px clearance. Order, top to bottom: diagnosis; status row (Not responding, with its kill command); `Last incident / <time>`; one recent incident row; a 16px bottleneck lane; the Memory graph (48px); the CPU graph (48px); a 24px gap; the action strip.
+- **Live popup.** 480px wide (432px minimum), docked at the tray corner with 8px clearance. Order, top to bottom: diagnosis; status row (Not responding, with its terminate command); `Last incident / <time>`; one recent incident row; a 16px bottleneck lane; the Memory graph (48px); the CPU graph (48px); a 24px gap; the action strip.
 - **Incident report.** 816 × 648px, minimum 680 × 656px.
 - **Other windows.** Minimum 384 × 256px.
 
@@ -200,7 +200,7 @@ No shadows, no blur, no gradients. Depth is tonal: Graphite surface sits one ste
 
 ## Shapes
 
-Square corners everywhere (0px radius). Borders are 1px. Graph marks are the only round shapes: a 2px-radius dot for a one-sample bottleneck and a round-capped line for a sustained one. Kill commands use 4px corner registration marks instead of a box.
+Square corners everywhere (0px radius). Borders are 1px. Graph marks are the only round shapes: a 2px-radius dot for a one-sample bottleneck and a round-capped line for a sustained one. Terminate commands use 4px corner registration marks instead of a box.
 
 ## Components
 
@@ -213,13 +213,13 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - **Primary (Capture now):** Warm amber text and outline; reads `Saving...` while saving.
 - **Icon buttons:** title-bar pin and close are 32px targets, 16px from the right edge and 8px apart, last in tab order. Glyphs match the 9pt title. The pinned icon is Warm amber and its screen-reader name is `Unpin`.
 
-### Commands (`[ kill ]`)
+### Commands (`[ terminate ]`)
 
 *Reusable.* A destructive action written as a terminal command, not a button.
 
 - **Rest:** bracketed text in Ash muted, no box, right-aligned on the text grid, with width reserved for its widest word.
 - **Hover:** eases in over 140ms with four 4px corner marks, while the word briefly decodes through terminal glyphs. Pressing pulls the marks 2px inward. No fill.
-- **Arm, then run:** the first press arms the command at once in Danger red and prints `$ kill -9 <pid> <name>`. A second press within 5 seconds runs it; Esc cancels; the result shows for 6 seconds. Failure text is Danger red.
+- **Arm, then run:** the first press arms the command at once in Danger red and prints `$ terminate -9 <pid> <name>`. A second press within 5 seconds runs it; Esc cancels; the result shows for 6 seconds. Failure text is Danger red.
 - **Motion:** only the return to rest eases. When Windows animation effects are off, every state is drawn immediately.
 - **Companion hover:** *Hotspot-specific.* For the top memory user, hovering the app name or the command highlights the name and command in Warm amber; once armed, the command is red.
 
@@ -269,7 +269,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 
 - Lead with the suspected bottleneck and the app or resource involved. Say when the cause is unknown.
 - Use at most one short line of evidence, such as `RAM at 92%`. Don't repeat the graphs as a list of readings or add MB totals, free space, or per-process breakdowns to that line.
-- When memory pressure is the diagnosis, keep the top memory user close below `Close apps you don't need.` Name the app with the largest private allocation, and show its private pages currently in RAM as a percentage of total physical RAM in parentheses after the name when measured. Keep it as context, not as the diagnosed cause. Show the app name in Frost text; when the two-step kill command is available, hovering the name or command highlights both in Warm amber. Confirmation stays red.
+- When memory pressure is the diagnosis, keep the top memory user close below `Close apps you don't need.` Name the app with the largest private allocation, and show its private pages currently in RAM as a percentage of total physical RAM in parentheses after the name when measured. Keep it as context, not as the diagnosed cause. Show the app name in Frost text; when the two-step terminate command is available, hovering the name or command highlights both in Warm amber. Confirmation stays red.
 - For CPU contention, a busy core, or work waiting for CPU, show the busiest process's share of CPU capacity across all logical processors. Don't repeat its name if it is already the diagnosed app.
 - Keep one useful next step and at most one supporting clue. Don't hide important states such as an unresponsive app or an offline collector.
 - For a power-mode diagnosis, make the next step a direct Best performance action. Change only the active AC or battery setting, confirm the effective mode, and offer Windows Power settings if it was not applied.
@@ -277,15 +277,15 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 - Apply the same rules when scrubbing the Live graphs. Use graphs for values and trends. Keep the detailed evidence in saved incident reports.
 - Live graphs always show Memory and CPU, regardless of the bottleneck or hovered time. Labels stay grey, including when focused.
 - Both Live plots start one grid step after the wider resource label, keeping their time axes aligned. In the lane above both plots, mark a one-sample bottleneck with a small dot and a sustained one with a line. Break the line at a recording gap or a change in cause. Bottleneck marks have no hover tooltip. The playhead starts at the centre of the lane and spans Memory and CPU.
-- Lay out Live like a diagnostic meter: the current diagnosis, any Not responding warning and its kill command, then Last incident and the Memory and CPU graphs. Put the saved incident's exact time after `Last incident /`; do not show the relative age in the incident row (screen readers hear it with the heading). Use the same small text size and line height for the diagnosis heading and recommendation so their line gaps stay even. Put the status row's spare space after Not responding so the warning is clearly separated from Last incident. Show capture progress or errors below Last incident when there is no warning or kill result; opening the incident viewer confirms a successful capture. Reserve one status row even when empty. Use spare space above Last incident for the warning when it fits; a longer diagnosis can move Last incident down within the reserved space without moving the graphs or resizing the popup.
+- Lay out Live like a diagnostic meter: the current diagnosis, any Not responding warning and its terminate command, then Last incident and the Memory and CPU graphs. Put the saved incident's exact time after `Last incident /`; do not show the relative age in the incident row (screen readers hear it with the heading). Use the same small text size and line height for the diagnosis heading and recommendation so their line gaps stay even. Put the status row's spare space after Not responding so the warning is clearly separated from Last incident. Show capture progress or errors below Last incident when there is no warning or termination result; opening the incident viewer confirms a successful capture. Reserve one status row even when empty. Use spare space above Last incident for the warning when it fits; a longer diagnosis can move Last incident down within the reserved space without moving the graphs or resizing the popup.
 - Put Capture now first and the power-mode action beside it in a fixed bottom control strip with no divider rule. Put Task Manager at the right edge, available even when monitoring is offline. Keep Capture now and Task Manager in place when the power action is hidden. Hide the power action and its recommendation if Best performance is already saved for the active source, including while reviewing an incident. Do not add a background power-mode status sentence or replace another diagnosis's useful next step with one.
-- Live states read `Disconnected / reconnecting`, `Measurements delayed` (after 10 seconds without data) and `Loading...`. Leaving Live disarms any kill command.
+- Live states read `Disconnected / reconnecting`, `Measurements delayed` (after 10 seconds without data) and `Loading...`. Leaving Live disarms any terminate command.
 
 ### Hotspot-specific: Bottleneck evidence
 
 - Rank findings that can delay the measured late thread ahead of unexplained stalls, unconfirmed resource load, and the wake-delay symptom. Within each group, rank severity first, then the reading relative to its warning threshold.
 - Ordinary CPU contention can explain a normal-priority thread's delay, not the high-priority test thread's delay. Power mode alone, high RAM or commit use, slow storage, and GPU load do not explain a stalled test thread. Keep an unidentified stall visible when no matching mechanism was measured.
-- For storage delay, Hotspot names the process with the busiest I/O and its share of measured process I/O in parentheses, and Live may offer the kill command for it. Process I/O counts every device, including network, so it is not disk-only and is not proof that the process caused the delay. Hotspot has no tooltips, so never rely on hover text for this caveat.
+- For storage delay, Hotspot names the process with the busiest I/O and its share of measured process I/O in parentheses, and Live may offer the terminate command for it. Process I/O counts every device, including network, so it is not disk-only and is not proof that the process caused the delay. Hotspot has no tooltips, so never rely on hover text for this caveat.
 - For memory pressure, name memory as the resource; the largest private allocation is context only. GPU process readings must match the same adapter and engine as the reported GPU load.
 - Keep extra power, core-type, graphics-memory, thread-switching, kernel-memory, pending-write, and Windows-drive-space clues. Their presence does not establish a cause by itself. Retain the worst measured severity even when the displayed finding list is shortened.
 

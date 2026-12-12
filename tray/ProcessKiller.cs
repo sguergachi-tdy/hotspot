@@ -87,7 +87,7 @@ internal static class ProcessKiller
         if (Native.GetExitCodeProcess(handle, out uint code) && code != StillActive) return Refused("no such process (already exited)");
         string image = ImageName(handle);
         if (!string.Equals(image, finding.Culprit, StringComparison.OrdinalIgnoreCase)) return Refused($"image changed ({(image.Length > 0 ? image : "unknown")})");
-        if (IsHotspot(image)) return Refused("refusing to kill Hotspot");
+        if (IsHotspot(image)) return Refused("refusing to terminate Hotspot");
         if (!Native.IsProcessCritical(handle, out bool critical)) return Refused($"cannot check criticality (error {Marshal.GetLastPInvokeError()})");
         if (critical) return Refused("critical system process");
         if (!Native.TerminateProcess(handle, KilledExitCode))
@@ -96,12 +96,12 @@ internal static class ProcessKiller
             return Refused(error == ErrorAccessDenied ? "access denied (protected or needs admin)" : $"terminate failed (error {error})");
         }
         return Native.WaitForSingleObject(handle, ExitWaitMs) == WaitObject0
-            ? new KillResult(true, $"killed {finding.Pid} {finding.Culprit}")
-            : new KillResult(false, $"kill: {finding.Pid} still exiting");
+            ? new KillResult(true, $"terminated {finding.Pid} {finding.Culprit}")
+            : new KillResult(false, $"terminate: {finding.Pid} still exiting");
     }
 
     /// <summary>A failed attempt in the shell's "command: reason" form.</summary>
-    private static KillResult Refused(string reason) => new(false, $"kill: {reason}");
+    private static KillResult Refused(string reason) => new(false, $"terminate: {reason}");
 
     /// <summary>Whether an image name is Hotspot's collector or tray, including this tray under any file name.</summary>
     private static bool IsHotspot(string image) =>

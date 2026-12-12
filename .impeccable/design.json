@@ -80,7 +80,7 @@
       {
         "name": "command-hover",
         "value": "140ms cubic ease-out",
-        "purpose": "Kill command hover in and return to rest; arming is immediate."
+        "purpose": "Terminate command hover in and return to rest; arming is immediate."
       },
       {
         "name": "command-decode",
@@ -95,7 +95,7 @@
       {
         "name": "command-result",
         "value": "6000ms",
-        "purpose": "How long a kill result stays visible."
+        "purpose": "How long a termination result stays visible."
       },
       {
         "name": "scan-sweep",
@@ -128,11 +128,11 @@
       "css": ".ds-btn-capture { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10pt; background: #141619; color: #E6B56C; border: 1px solid #E6B56C; border-radius: 0; min-height: 32px; padding: 0 8px; } .ds-btn-capture:hover { background: #1D2025; } .ds-btn-capture:hover:active { background: #30353D; } .ds-btn-capture:focus-visible { outline: none; border-color: #E6E9EF; }"
     },
     {
-      "name": "Kill Command",
+      "name": "Terminate Command",
       "kind": "custom",
       "refersTo": "command-kill",
       "description": "Destructive action written as a terminal command; first press arms, second runs.",
-      "html": "<span class=\"ds-cmd\" tabindex=\"0\">[ kill ]</span> <span class=\"ds-cmd ds-cmd-armed\" tabindex=\"0\">[ confirm ]</span>",
+      "html": "<span class=\"ds-cmd\" tabindex=\"0\">[ terminate ]</span> <span class=\"ds-cmd ds-cmd-armed\" tabindex=\"0\">[ confirm ]</span>",
       "css": ".ds-cmd { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 9pt; color: #A3ACB9; padding: 0 4px; cursor: pointer; transition: color 140ms cubic-bezier(0.33, 1, 0.68, 1); } .ds-cmd:hover, .ds-cmd:focus-visible { color: #F06258; outline: none; } .ds-cmd-armed { color: #F06258; transition: none; }"
     },
     {
@@ -168,7 +168,7 @@
       "Dark, flat surfaces with 1px rules and square corners; no shadows, cards or gradients.",
       "An 8px grid; 8px between related items, 16px between sections.",
       "One accent, Warm amber, for headings, the active trace and the primary action.",
-      "Commands written as text (`[ kill ]`), armed by a first press and run by a second.",
+      "Commands written as text (`[ terminate ]`), armed by a first press and run by a second.",
       "Fixed window sizes: live data never resizes or reflows a window."
     ],
     "rules": [

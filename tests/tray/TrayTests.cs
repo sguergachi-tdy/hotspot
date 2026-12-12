@@ -1944,7 +1944,7 @@ internal static class TrayTests
             using (lsass)
             {
                 KillResult denied = ProcessKiller.Kill(new FindingRow { Category = "memory", Culprit = "lsass.exe", Pid = lsass.Id, Created = 1 });
-                Check(!denied.Killed && denied.Message.StartsWith("kill: "), $"a protected system process is refused with a reason ({denied.Message})");
+                Check(!denied.Killed && denied.Message.StartsWith("terminate: "), $"a protected system process is refused with a reason ({denied.Message})");
             }
 
         using var victim = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 120 127.0.0.1")
@@ -1960,9 +1960,9 @@ internal static class TrayTests
                 Detail = "RAM  92% used (  1203 MB free); largest user   2741 MB"
             };
             KillResult reused = ProcessKiller.Kill(Suspect(victim.Id, created + 1));
-            Check(!reused.Killed && !victim.HasExited && reused.Message == "kill: PID reused by another process", "a reused PID with another creation time is refused");
+            Check(!reused.Killed && !victim.HasExited && reused.Message == "terminate: PID reused by another process", "a reused PID with another creation time is refused");
             KillResult renamed = ProcessKiller.Kill(Suspect(victim.Id, created, "other.exe"));
-            Check(!renamed.Killed && !victim.HasExited && renamed.Message.StartsWith("kill: image changed"), "a PID now running another image is refused");
+            Check(!renamed.Killed && !victim.HasExited && renamed.Message.StartsWith("terminate: image changed"), "a PID now running another image is refused");
 
             // The app's message loop supplies the WinForms context the kill's await resumes on; a test's DoEvents
             // loop restores an older one on exit, so install it right before the confirming click captures it.
@@ -1990,8 +1990,8 @@ internal static class TrayTests
             Check(evidence.Text == "RAM at 92%" && evidence.Height == DarkUi.LineHeight(evidence.Font, view.DeviceDpi) &&
                 gap >= 0 && gap <= DarkUi.Scale(DarkUi.Grid / 2, view.DeviceDpi) && !rest.Contains(';'),
                 "Live RAM evidence shows just the percentage on one line");
-            Check(kill.Visible && kill.Text == "kill" && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
-                "a live suspect attributed to one process offers a named, accessible kill command");
+            Check(kill.Visible && kill.Text == "terminate" && kill.AccessibleName == $"Terminate ping.exe PID {victim.Id}" && kill.AccessibleDescription!.Contains("92%"),
+                "a live suspect attributed to one process offers a named, accessible terminate command");
             Check(kill.Right == view.ClientSize.Width && kill.Top == who.Top && kill.Height == who.Height &&
                 who.Right == kill.Left - DarkUi.Scale(DarkUi.ItemGap, view.DeviceDpi),
                 "kill sits on the suspect's line, flush with the right content edge, one item gap after the name");
@@ -2004,11 +2004,11 @@ internal static class TrayTests
             SaveScreenshot(flyout, screenshots, "kill-rest.png");
             Mouse(kill, "OnMouseEnter", Point.Empty);
             MethodInfo shown = typeof(TerminalButton).GetMethod("Shown", PrivateInstance)!;
-            string decoding = (string)shown.Invoke(kill, ["kill"])!;
-            Check(!SystemInformation.UIEffectsEnabled || decoding.Length == 4 && decoding != "kill",
+            string decoding = (string)shown.Invoke(kill, ["terminate"])!;
+            Check(!SystemInformation.UIEffectsEnabled || decoding.Length == 9 && decoding != "terminate",
                 $"hover decodes the word through same-width terminal glyphs ({decoding})");
             PumpEvents(SettleMs);
-            Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill) && (string)shown.Invoke(kill, ["kill"])! == "kill",
+            Check((float)Get(kill, "_progress")! == 1 && HasDanger(kill) && (string)shown.Invoke(kill, ["terminate"])! == "terminate",
                 "hover eases the command fully into its red, framed state and the word locks in");
             kill.Pressed = true;
             using (var pressed = new Bitmap(kill.Width, kill.Height))
@@ -2063,20 +2063,20 @@ internal static class TrayTests
             Check(TextRenderer.MeasureText(status.Text, status.Font, Size.Empty, TextFormatFlags.NoPadding).Width <= status.Width - status.Padding.Horizontal,
                 "the warning fits next to Kill at minimum width");
             hungButton.PerformClick();
-            Check(hungButton.Armed && status.Text == $"$ kill -9 {victim.Id} {hung.Process}" && !victim.HasExited,
+            Check(hungButton.Armed && status.Text == $"$ terminate -9 {victim.Id} {hung.Process}" && !victim.HasExited,
                 "a first click on an unresponsive app's kill only arms its exact process");
             flyout.UpdateContent(true, Live(Suspect(victim.Id, created)), [], []);
             Check(!hungButton.Armed && !hungButton.Visible && !status.Visible && !victim.HasExited,
                 "recovery clears the alert and cancels confirmation without ending the app");
 
             kill.PerformClick();
-            Check(kill.Armed && kill.Text == "confirm" && next.Text == $"$ kill -9 {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text && !victim.HasExited,
+            Check(kill.Armed && kill.Text == "confirm" && next.Text == $"$ terminate -9 {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text && !victim.HasExited,
                 "the first activation only prints the exact command under the evidence and waits for confirmation");
-            Check(HasDanger(kill) && kill.AccessibleName == $"Confirm kill ping.exe PID {victim.Id}", "an armed kill stays red and says what confirming does");
+            Check(HasDanger(kill) && kill.AccessibleName == $"Confirm termination of ping.exe PID {victim.Id}", "an armed termination stays red and says what confirming does");
             SaveScreenshot(flyout, screenshots, "kill-confirm.png");
             CheckNoClippedText(flyout, "kill armed");
             Key(kill, Keys.Escape);
-            Check(!kill.Armed && kill.Text == "kill" && next.Text == rest && !victim.HasExited, "Esc cancels an armed kill");
+            Check(!kill.Armed && kill.Text == "terminate" && next.Text == rest && !victim.HasExited, "Esc cancels an armed termination");
             kill.PerformClick();
             Get(command, "_confirmTimer")!.GetType().GetMethod("OnTick", PrivateInstance)!.Invoke(Get(command, "_confirmTimer"), [EventArgs.Empty]);
             Check(!kill.Armed && next.Text == rest && !victim.HasExited, "an unconfirmed kill disarms when its window times out");
@@ -2098,14 +2098,14 @@ internal static class TrayTests
             ConfirmKill(kill);
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
-            Check(victim.WaitForExit(KillTimeoutMs) && next.Text == $"killed {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text,
+            Check(victim.WaitForExit(KillTimeoutMs) && next.Text == $"terminated {victim.Id} ping.exe" && next.ForeColor == DarkUi.Text,
                 "confirming ends exactly that process and prints the result");
             SaveScreenshot(flyout, screenshots, "kill-done.png");
             kill.PerformClick();
             ConfirmKill(kill);
             timer.Restart();
             while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
-            Check(next.Text == "kill: no such process (already exited)" && next.ForeColor == DarkUi.Danger, "a failed kill prints its reason in red, never silently");
+            Check(next.Text == "terminate: no such process (already exited)" && next.ForeColor == DarkUi.Danger, "a failed termination prints its reason in red, never silently");
             SaveScreenshot(flyout, screenshots, "kill-failed.png");
             CheckNoClippedText(flyout, "kill failed");
             flyout.Hide();
@@ -2167,7 +2167,7 @@ internal static class TrayTests
             string topMemoryReading = $"Top memory user: ping.exe ({12.5:0.#}%)";
             Check(who.Text == "System memory" && next.Text == "Close apps you don't need." &&
                 topMemory.Text == topMemoryReading &&
-                kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}",
+                kill.Visible && kill.AccessibleName == $"Terminate ping.exe PID {victim.Id}",
                 "memory pressure names the largest app and shows its current RAM share in parentheses");
             SaveScreenshot(flyout, screenshots, "top-memory-kill.png");
             int captionWidth = TextRenderer.MeasureText("Top memory user:", topMemory.Font, Size.Empty,
@@ -2218,13 +2218,13 @@ internal static class TrayTests
             flyout.UpdateContent(true, Live(created), [], []);
             kill.PerformClick();
             Check(kill.Armed && HasColour(kill, DarkUi.Danger) &&
-                topMemory.Text == $"$ kill -9 {victim.Id} ping.exe" && !victim.HasExited,
+                topMemory.Text == $"$ terminate -9 {victim.Id} ping.exe" && !victim.HasExited,
                 "the first Kill click prints the exact command and waits for confirmation in red");
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             kill.PerformClick();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
-            Check(victim.WaitForExit(KillTimeoutMs) && topMemory.Text == $"killed {victim.Id} ping.exe",
+            Check(victim.WaitForExit(KillTimeoutMs) && topMemory.Text == $"terminated {victim.Id} ping.exe",
                 "confirming the top-memory action ends that exact process and reports the result");
 
             var cpu = new ServiceMessage
@@ -2297,7 +2297,7 @@ internal static class TrayTests
             Check(!kill.Visible && heading.Text == timestamp,
                 "a last incident whose PID now belongs to another instance offers no kill");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
-            Check(kill.Visible && kill.AccessibleName == $"Kill ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named kill");
+            Check(kill.Visible && kill.AccessibleName == $"Terminate ping.exe PID {victim.Id}", "a last incident whose suspect still runs offers a named terminate action");
             Check(kill.Right == heading.ClientSize.Width && kill.Top == heading.Padding.Top && kill.Height == heading.Height - heading.Padding.Vertical,
                 "the kill sits on the heading's text line, flush with the right content edge");
             SaveScreenshot(flyout, screenshots, "recent-kill.png");
@@ -2307,7 +2307,7 @@ internal static class TrayTests
             Check(killRight == rowRight, "the recent-incident kill stays aligned with the row's right edge");
             CheckNoClippedText(flyout, "recent kill");
             kill.PerformClick();
-            Check(kill.Armed && heading.Text == $"$ kill -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text &&
+            Check(kill.Armed && heading.Text == $"$ terminate -9 {victim.Id} ping.exe" && heading.ForeColor == DarkUi.Text &&
                 string.IsNullOrEmpty(heading.AccessibleDescription) && !victim.HasExited,
                 "the first activation prints the exact command in place of the heading");
             SaveScreenshot(flyout, screenshots, "recent-kill-confirm.png");
@@ -2320,9 +2320,9 @@ internal static class TrayTests
             kill.PerformClick();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             while (Get(command, "_killing") is not null && timer.ElapsedMilliseconds < KillTimeoutMs) Application.DoEvents();
-            Check(victim.WaitForExit(KillTimeoutMs) && heading.Text == $"killed {victim.Id} ping.exe", "confirming ends the last incident's suspect and prints the result");
+            Check(victim.WaitForExit(KillTimeoutMs) && heading.Text == $"terminated {victim.Id} ping.exe", "confirming ends the last incident's suspect and prints the result");
             flyout.UpdateContent(true, sample, [Incident(created)], []);
-            Check(!kill.Visible && heading.Text == $"killed {victim.Id} ping.exe", "an exited suspect is no longer offered while its result stays readable");
+            Check(!kill.Visible && heading.Text == $"terminated {victim.Id} ping.exe", "an exited suspect is no longer offered while its result stays readable");
             SaveScreenshot(flyout, screenshots, "recent-kill-done.png");
             flyout.Hide();
         }

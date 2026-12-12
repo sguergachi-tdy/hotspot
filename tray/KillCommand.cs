@@ -11,7 +11,7 @@ internal sealed class KillCommand : IDisposable
     private const int ConfirmMs = 5000;
     /// <summary>How long a kill's result stays on the host's line.</summary>
     private const int OutputMs = 6000;
-    private const string KillText = "kill", ConfirmText = "confirm";
+    private const string TerminateText = "terminate", ConfirmText = "confirm";
     private readonly System.Windows.Forms.Timer _confirmTimer = new() { Interval = ConfirmMs };
     private readonly System.Windows.Forms.Timer _outputTimer = new() { Interval = OutputMs };
     /// <summary>The suspect that may be killed, or null when there is none.</summary>
@@ -22,8 +22,8 @@ internal sealed class KillCommand : IDisposable
     private FindingRow? _killing;
     private KillResult? _output;
 
-    /// <summary>The <c>[ kill ]</c> control; hidden while there is nothing to kill.</summary>
-    public TerminalButton Button { get; } = new() { Text = KillText, WidestText = ConfirmText, Visible = false };
+    /// <summary>The <c>[ terminate ]</c> control; hidden while there is nothing to terminate.</summary>
+    public TerminalButton Button { get; } = new() { Text = TerminateText, WidestText = TerminateText, Visible = false };
 
     /// <summary>Raised whenever the command, its prompt, or its result changes.</summary>
     public event Action? Changed;
@@ -64,7 +64,7 @@ internal sealed class KillCommand : IDisposable
     private static bool SameInstance(FindingRow a, FindingRow? b) => b is not null && a.Pid == b.Pid && a.Created == b.Created;
 
     /// <summary>The shell command a confirmed kill runs, printed as the prompt.</summary>
-    private static string Command(FindingRow target) => $"$ kill -9 {target.Pid} {target.Culprit}";
+    private static string Command(FindingRow target) => $"$ terminate -9 {target.Pid} {target.Culprit}";
 
     /// <summary>Arms the kill and prints its exact command.</summary>
     private void Arm()
@@ -102,10 +102,12 @@ internal sealed class KillCommand : IDisposable
         Button.Visible = _target is not null || _killing is not null;
         Button.Enabled = _killing is null;
         Button.Armed = _armed is not null;
-        Button.Text = _armed is not null ? ConfirmText : KillText;
+        Button.Text = _armed is not null ? ConfirmText : TerminateText;
         if (_target is not null)
         {
-            Button.AccessibleName = _armed is not null ? $"Confirm kill {_target.Culprit} PID {_target.Pid}" : $"Kill {_target.Culprit} PID {_target.Pid}";
+            Button.AccessibleName = _armed is not null
+                ? $"Confirm termination of {_target.Culprit} PID {_target.Pid}"
+                : $"Terminate {_target.Culprit} PID {_target.Pid}";
             Button.AccessibleDescription = _target.Detail.Trim();
         }
         Changed?.Invoke();
