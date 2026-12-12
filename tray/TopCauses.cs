@@ -8,7 +8,7 @@ internal readonly record struct CauseSample(string Name, string Mechanism, long 
     string Category = "", string Detail = "");
 
 /// <summary>Advice and its supporting incident count, displayed separately when available.</summary>
-internal readonly record struct BottleneckAdviceText(string Text, string Evidence = "", bool Prominent = false);
+internal readonly record struct BottleneckAdviceText(string Text, string Evidence = "");
 
 /// <summary>Ranks recurring and high-impact causes across every saved incident.</summary>
 internal static class CauseRanking
@@ -66,8 +66,7 @@ internal static class BottleneckAdvice
             "disk" => "Check storage activity before replacing the drive.",
             _ => "No upgrade recommendation."
         };
-        return new(suggestion, $"{leading.Count} of {samples.Count} incidents / {IncidentPresentation.Span(leading.Duration)} total.",
-            leading.Category is "ram" or "paging" or "cpu-core" or "cpu-queue" or "cpu" or "gpu" or "gpu-memory" or "disk");
+        return new(suggestion, $"{leading.Count} of {samples.Count} incidents / {IncidentPresentation.Span(leading.Duration)} total.");
     }
 
     /// <summary>Keeps RAM use distinct from commit and hard faults, which do not by themselves establish a RAM shortage.</summary>
@@ -150,14 +149,14 @@ internal sealed class CauseList : RowList<TopCause>
 /// <summary>Ranks every saved incident's culprit; choosing one shows its incidents in History.</summary>
 internal sealed class TopCausesView : UserControl
 {
-    private const float SuggestionTitlePt = 14;
+    private const float BottleneckStatusPt = 14;
     private readonly CauseList _list = new();
     private readonly Label _status = new DarkLabel { Height = 24, AutoEllipsis = true, ForeColor = DarkUi.Muted };
     private readonly Label _mainHeading = new DarkLabel { Text = "Current System Bottleneck", ForeColor = DarkUi.Accent };
     private readonly Label _mainAdvice = new DarkLabel { ForeColor = DarkUi.Text };
     private readonly Label _mainEvidence = new DarkLabel { ForeColor = DarkUi.Muted };
     private readonly Label _rankingHeading = new DarkLabel { Text = "Top Bottleneck", ForeColor = DarkUi.Accent };
-    private readonly Font _suggestionFont = DarkUi.Mono(SuggestionTitlePt, FontStyle.Bold);
+    private readonly Font _bottleneckFont = DarkUi.Mono(BottleneckStatusPt, FontStyle.Bold);
     private readonly HashSet<(long Start, long End, bool Marked)> _known = [];
     private readonly List<CauseSample> _samples = [];
     private List<ServiceMessage> _live = [];
@@ -177,6 +176,7 @@ internal sealed class TopCausesView : UserControl
         BackColor = DarkUi.Background;
         ForeColor = DarkUi.Text;
         Dock = DockStyle.Fill;
+        _mainAdvice.Font = _bottleneckFont;
         Controls.Add(_mainHeading);
         Controls.Add(_mainAdvice);
         Controls.Add(_mainEvidence);
@@ -285,7 +285,6 @@ internal sealed class TopCausesView : UserControl
     {
         _list.SetItems(CauseRanking.Rank(_samples));
         BottleneckAdviceText advice = BottleneckAdvice.Describe(_samples, _loaded, _complete);
-        _mainAdvice.Font = advice.Prominent ? _suggestionFont : null;
         _mainAdvice.Text = advice.Text;
         _mainEvidence.Text = advice.Evidence;
         PerformLayout();
@@ -297,10 +296,10 @@ internal sealed class TopCausesView : UserControl
     /// <summary>Moves keyboard focus to the ranked list.</summary>
     public void FocusList() => _list.Focus();
 
-    /// <summary>Releases the font used for the recommendation.</summary>
+    /// <summary>Releases the font used for the bottleneck status.</summary>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) _suggestionFont.Dispose();
+        if (disposing) _bottleneckFont.Dispose();
     }
 }

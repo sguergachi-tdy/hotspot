@@ -160,7 +160,7 @@ The tray icon is a "heat target" (a ring and a filled core) drawn at the system 
 ### Hierarchy
 
 - **Title** (bold, 16pt): the implicated app or resource in a diagnosis.
-- **Recommendation** (bold, 14pt): a supported suggestion in Top causes.
+- **Bottleneck status** (bold, 14pt): the current system bottleneck and any recommendation in Top causes.
 - **Body** (regular, 10pt): evidence, list names, buttons, tabs and search text.
 - **Meta** (regular, 9pt): the window title, diagnosis heading, next step, clues, row details, kill commands, the power action, and icons.
 
@@ -299,7 +299,7 @@ Square corners everywhere (0px radius). Borders are 1px. Graph marks are the onl
 
 ### Hotspot-specific: Top causes
 
-- Label the recommendation `Current System Bottleneck` and the ranked list `Top Bottleneck`, both in Warm amber, with a section-sized gap between them. Keep cause names in Frost text and use neutral shading for hover and keyboard focus. Use larger, bold text for a supported suggestion and an Ash muted subtitle for its incident count and duration. Count the same distinct saved incidents as the list; until 30, show progress (`n of 30`). After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the recommendation too.
+- Label the recommendation `Current System Bottleneck` and the ranked list `Top Bottleneck`, both in Warm amber, with a section-sized gap between them. Keep cause names in Frost text and use neutral shading for hover and keyboard focus. Show every current bottleneck state in larger, bold display text, with an Ash muted subtitle for its incident count and duration. Count the same distinct saved incidents as the list; until 30, show progress (`n of 30`). After 30, compare the total duration of each recorded cause, and describe a possible upgrade only when the leading cause supports one. A missing log, tied causes, or unsupported findings must not produce an invented hardware recommendation. Clearing history clears the recommendation too.
 - Rank causes by total disrupted time, then count, then most recent. Selecting a cause filters History.
 
 ### Hotspot-specific: Incident report

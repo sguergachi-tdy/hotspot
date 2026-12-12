@@ -369,7 +369,7 @@ internal static class TrayTests
             new("system", category, start, duration, category, detail);
         var ram = Enumerable.Repeat(Sample("memory", "RAM is 92% full."), 30).ToArray();
         Check(BottleneckAdvice.Describe(ram[..29], true, true) is { Text: "Not enough evidence yet.", Evidence: "29 of 30 incidents" } &&
-            BottleneckAdvice.Describe(ram, true, true) is { Text: "More RAM may help.", Prominent: true } ramAdvice &&
+            BottleneckAdvice.Describe(ram, true, true) is { Text: "More RAM may help." } ramAdvice &&
             ramAdvice.Evidence.Contains("30 of 30 incidents"),
             "the card waits for 30 distinct incidents before suggesting RAM from recorded RAM pressure");
         Check(BottleneckAdvice.Describe(ram, false, true).Text == "Loading saved incidents..." &&
@@ -1483,7 +1483,8 @@ internal static class TrayTests
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
         Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
             "a short ranking keeps the incident summary directly beneath its last row");
-        Check(advice.Text == "Not enough evidence yet." && evidence.Text == "5 of 30 incidents",
+        Check(advice.Text == "Not enough evidence yet." && evidence.Text == "5 of 30 incidents" &&
+            advice.Font.Bold && advice.Font.Size > evidence.Font.Size,
             "Current System Bottleneck counts the same deduplicated incidents as Top causes");
         var headings = view.Controls.OfType<Label>().Where(label => label.Visible && label.ForeColor == DarkUi.Accent);
         int contentBottom = evidence.Visible ? evidence.Bottom : advice.Bottom;
@@ -1583,7 +1584,7 @@ internal static class TrayTests
         }
         view.Clear();
         Check(causes.Count == 0 && advice.Text == "Not enough evidence yet." && evidence.Text == "0 of 30 incidents" &&
-            advice.Font.Size == view.Font.Size && evidence.Visible,
+            advice.Font.Bold && advice.Font.Size > evidence.Font.Size && evidence.Visible,
             "clearing history clears the card and the ranked incidents");
         host.Hide();
     }
