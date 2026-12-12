@@ -368,19 +368,19 @@ internal static class TrayTests
         CauseSample Sample(string category, string detail = "", long duration = 1_000) =>
             new("system", category, start, duration, category, detail);
         var ram = Enumerable.Repeat(Sample("memory", "RAM is 92% full."), 30).ToArray();
-        Check(BottleneckAdvice.Describe(ram[..29], true, true).Text.Contains("29 of 30 incidents") &&
+        Check(BottleneckAdvice.Describe(ram[..29], true, true) is { Text: "Not enough evidence yet.", Evidence: "29 of 30 incidents" } &&
             BottleneckAdvice.Describe(ram, true, true) is { Text: "More RAM may help.", Prominent: true } ramAdvice &&
             ramAdvice.Evidence.Contains("30 of 30 incidents"),
             "the card waits for 30 distinct incidents before suggesting RAM from recorded RAM pressure");
         Check(BottleneckAdvice.Describe(ram, false, true).Text == "Loading saved incidents..." &&
-            BottleneckAdvice.Describe(ram, true, false).Text.Contains("Saved history unavailable") &&
-            BottleneckAdvice.Describe(ram[..29], true, false).Text.Contains("29 incidents available"),
+            BottleneckAdvice.Describe(ram, true, false) is { Text: "Saved history incomplete.", Evidence: "30 incidents available" } &&
+            BottleneckAdvice.Describe(ram[..29], true, false).Evidence.Contains("29 incidents available"),
             "loading or incomplete history never produces a hardware suggestion");
         foreach (var (category, expected) in new[]
         {
             ("cpu", "faster CPU"), ("cpu-core", "faster single-core"), ("cpu-queue", "more cores"),
             ("gpu", "faster GPU"), ("gpu-memory", "more graphics memory"), ("paging", "More RAM"),
-            ("disk", "Check storage activity"), ("driver", "don't identify a hardware upgrade")
+            ("disk", "Check storage activity"), ("driver", "No upgrade recommendation")
         })
             Check(BottleneckAdvice.Describe(Enumerable.Repeat(Sample(category), 30).ToArray(), true, true).Text.Contains(expected),
                 $"{category} uses an evidence-appropriate system suggestion");
@@ -388,8 +388,9 @@ internal static class TrayTests
             !BottleneckAdvice.Describe(Enumerable.Repeat(Sample("memory", "Commit charge is 99% of its limit."), 30).ToArray(), true, true).Text.Contains("More RAM"),
             "hard faults and commit usage alone do not claim that more RAM is needed");
         var mixed = Enumerable.Repeat(Sample("cpu"), 29).Append(Sample("driver", duration: 30_000)).ToArray();
-        Check(BottleneckAdvice.Describe(mixed, true, true).Text.Contains("don't identify a hardware upgrade") &&
-            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true).Text.Contains("No clear main bottleneck"),
+        Check(BottleneckAdvice.Describe(mixed, true, true).Text == "No upgrade recommendation." &&
+            BottleneckAdvice.Describe(Enumerable.Repeat(Sample("cpu"), 15).Concat(Enumerable.Repeat(Sample("gpu"), 15)).ToArray(), true, true) is
+                { Text: "No clear main bottleneck.", Evidence: "30 incidents" },
             "longer unsupported incidents and tied causes are not replaced with a convenient hardware recommendation");
         string logDirectory = Directory.CreateTempSubdirectory("hotspot-log").FullName;
         try
@@ -1482,7 +1483,7 @@ internal static class TrayTests
             $"the saved log and replayed incidents rank together, counting a replayed incident once ({string.Join(", ", names)}; {status.Text})");
         Check(causes.Height == causes.Count * causes.ItemHeight && status.Top == causes.Bottom,
             "a short ranking keeps the incident summary directly beneath its last row");
-        Check(advice.Text.Contains("5 of 30 incidents"),
+        Check(advice.Text == "Not enough evidence yet." && evidence.Text == "5 of 30 incidents",
             "Current System Bottleneck counts the same deduplicated incidents as Top causes");
         var headings = view.Controls.OfType<Label>().Where(label => label.Visible && label.ForeColor == DarkUi.Accent);
         int contentBottom = evidence.Visible ? evidence.Bottom : advice.Bottom;
@@ -1581,7 +1582,8 @@ internal static class TrayTests
             }
         }
         view.Clear();
-        Check(causes.Count == 0 && advice.Text.Contains("0 of 30 incidents") && advice.Font.Size == view.Font.Size && !evidence.Visible,
+        Check(causes.Count == 0 && advice.Text == "Not enough evidence yet." && evidence.Text == "0 of 30 incidents" &&
+            advice.Font.Size == view.Font.Size && evidence.Visible,
             "clearing history clears the card and the ranked incidents");
         host.Hide();
     }

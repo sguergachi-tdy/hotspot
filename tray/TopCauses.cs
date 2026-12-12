@@ -40,9 +40,9 @@ internal static class BottleneckAdvice
     public static BottleneckAdviceText Describe(IReadOnlyCollection<CauseSample> samples, bool loaded, bool complete)
     {
         if (!loaded) return new("Loading saved incidents...");
-        if (!complete) return new($"Saved history unavailable or incomplete. {samples.Count} incidents available.");
+        if (!complete) return new("Saved history incomplete.", $"{samples.Count} incidents available");
         if (samples.Count < MinimumIncidents)
-            return new($"Collecting more samples to identify top system bottleneck... {samples.Count} of {MinimumIncidents} incidents");
+            return new("Not enough evidence yet.", $"{samples.Count} of {MinimumIncidents} incidents");
 
         var groups = samples.GroupBy(Category).Select(g => new
         {
@@ -51,7 +51,7 @@ internal static class BottleneckAdvice
             Count = g.Count()
         }).OrderByDescending(g => g.Duration).ToArray();
         if (groups.Length > 1 && groups[0].Duration == groups[1].Duration)
-            return new($"No clear main bottleneck across {samples.Count} incidents. Check the causes below.");
+            return new("No clear main bottleneck.", $"{samples.Count} incidents");
 
         var leading = groups[0];
         string suggestion = leading.Category switch
@@ -64,7 +64,7 @@ internal static class BottleneckAdvice
             "gpu" => "A faster GPU may help, depending on the busy GPU engine.",
             "gpu-memory" => "A GPU with more graphics memory may help.",
             "disk" => "Check storage activity before replacing the drive.",
-            _ => "The saved incidents don't identify a hardware upgrade. Check the causes below."
+            _ => "No upgrade recommendation."
         };
         return new(suggestion, $"{leading.Count} of {samples.Count} incidents / {IncidentPresentation.Span(leading.Duration)} total.",
             leading.Category is "ram" or "paging" or "cpu-core" or "cpu-queue" or "cpu" or "gpu" or "gpu-memory" or "disk");
