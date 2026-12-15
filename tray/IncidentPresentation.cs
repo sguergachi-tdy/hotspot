@@ -358,6 +358,7 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>Evidence wraps to at most this many lines; longer text ends in an ellipsis.</summary>
     private const int MaxEvidenceLines = 2;
     private const string SetBestPerformanceLabel = "&Set Best performance";
+    private const string BestPerformanceEnabledLabel = "Best performance on";
     private const string OpenPowerSettingsLabel = "&Open Power settings";
     /// <summary>Effective modes below Best performance; Live offers the switch while one is active.</summary>
     private static readonly string[] SlowerPowerModes = ["battery-saver", "best-efficiency", "balanced"];
@@ -379,8 +380,8 @@ internal sealed class DiagnosisView : UserControl
     private string? _state;
     private string? _powerModeFeedback;
     private bool _hasPowerModeFinding;
-    private bool _livePowerModeFinding;
-    private bool _bestPerformanceConfigured;
+    private bool _powerModeActionAvailable;
+    private bool _bestPerformanceEnabled;
     private bool _reviewing;
     private bool _switchingPowerMode;
     private bool _openPowerSettings;
@@ -391,10 +392,10 @@ internal sealed class DiagnosisView : UserControl
     /// <summary>The height needed for the longest supported diagnosis, independent of which lines are shown.</summary>
     public int ReservedHeight { get; private set; }
 
-    /// <summary>The contextual Best performance action, placed by the Live popup beneath Last incident.</summary>
+    /// <summary>The persistent Best performance action or enabled status in the Live control strip.</summary>
     public Button PowerModeButton => _powerModeButton;
 
-    /// <summary>Width needed to keep either power action label visible without resizing the popup.</summary>
+    /// <summary>Width needed to keep every power action and status label visible without resizing the popup.</summary>
     public int PowerModeActionWidth => PowerModeButtonWidth();
 
     /// <summary>Live sizes to its visible diagnosis while reserving window height independently.</summary>
@@ -472,13 +473,19 @@ internal sealed class DiagnosisView : UserControl
                 ? belowBestPerformance
                 : IncidentPresentation.Cause(message)?.Category == "power-mode");
         _hasPowerModeFinding = hasPowerModeFinding;
-        bool powerModeDiagnosis = message is not null && IncidentPresentation.Cause(message)?.Category == "power-mode";
-        _bestPerformanceConfigured = (hasPowerModeFinding || powerModeDiagnosis) &&
-            _powerModeController.IsBestPerformanceConfigured();
-        // Hovering the graph or a brief disconnect must not erase the result of a switch.
-        if (!reviewing && message is not null && hasPowerModeFinding != _livePowerModeFinding)
+        bool powerModeActionAvailable = liveView || hasPowerModeFinding;
+        _bestPerformanceEnabled = powerModeActionAvailable && _powerModeController.IsBestPerformanceConfigured();
+        if (liveView && !reviewing && message?.PowerMode == "max-performance")
+            _bestPerformanceEnabled = true;
+        if (_bestPerformanceEnabled && !_switchingPowerMode)
         {
-            _livePowerModeFinding = hasPowerModeFinding;
+            _powerModeFeedback = null;
+            _openPowerSettings = false;
+        }
+        // Hovering the graph or a brief disconnect must not erase the result of a switch.
+        if (!reviewing && message is not null && powerModeActionAvailable != _powerModeActionAvailable)
+        {
+            _powerModeActionAvailable = powerModeActionAvailable;
             _powerModeFeedback = null;
             _openPowerSettings = false;
             _powerModeActionVersion++;
@@ -546,9 +553,15 @@ internal sealed class DiagnosisView : UserControl
             return;
         }
         _openPowerSettings = result.Status != PowerModeSwitchStatus.Applied;
-        _powerModeFeedback = result.Status == PowerModeSwitchStatus.Applied
-            ? "Best performance is active."
-            : result.Message ?? "Windows couldn't apply Best performance.";
+        if (result.Status == PowerModeSwitchStatus.Applied)
+        {
+            _bestPerformanceEnabled = true;
+            _powerModeFeedback = null;
+        }
+        else
+        {
+            _powerModeFeedback = result.Message ?? "Windows couldn't apply Best performance.";
+        }
         Render();
     }
 
@@ -565,7 +578,7 @@ internal sealed class DiagnosisView : UserControl
             ? $"{IncidentPresentation.When(message.Time)} / {(heading.Length == 0 ? "Reviewing" : heading)}" : heading;
         _who.Text = message is null ? "Waiting for data" : IncidentPresentation.Who(message);
         _evidence.Text = message is null ? "" : _compact ? IncidentPresentation.LiveEvidence(message) : IncidentPresentation.Evidence(message);
-        string nextStep = message is null || (powerModeFinding || _bestPerformanceConfigured) &&
+        string nextStep = message is null || (powerModeFinding || _bestPerformanceEnabled) &&
             IncidentPresentation.Cause(message)?.Category == "power-mode"
             ? "" : IncidentPresentation.NextStep(message);
         _next.Text = _kill.Line ?? _powerModeFeedback ?? nextStep;
@@ -576,15 +589,17 @@ internal sealed class DiagnosisView : UserControl
             : topMemoryKillLine is not null ? (topMemoryKillLine, -1) : IncidentPresentation.LiveTopProcess(message);
         _topProcess.Text = _topProcess.AccessibleDescription = topProcessText;
         _topProcess.ForeColor = topMemoryKillLine is not null ? _topMemoryKill.LineColor : DarkUi.Muted;
-        _powerModeButton.Visible = powerModeFinding && !_bestPerformanceConfigured &&
-            (_powerModeFeedback is null || _openPowerSettings);
-        _powerModeButton.Enabled = !_switchingPowerMode;
+        _powerModeButton.Visible = _captureButton is not null || powerModeFinding;
+        _powerModeButton.Enabled = !_switchingPowerMode && !_bestPerformanceEnabled;
         _powerModeButton.Text = _switchingPowerMode ? "Switching..." :
-            _openPowerSettings ? OpenPowerSettingsLabel : SetBestPerformanceLabel;
-        _powerModeButton.AccessibleDescription = _openPowerSettings
-            ? "Open Windows Power & battery settings."
-            : "Changes Best performance for the current power source only. It may use more battery.";
-        _powerModeButton.AccessibleName = _openPowerSettings ? "Open Power settings" : "Set Best performance";
+            _bestPerformanceEnabled ? BestPerformanceEnabledLabel :
+                _openPowerSettings ? OpenPowerSettingsLabel : SetBestPerformanceLabel;
+        _powerModeButton.AccessibleDescription = _bestPerformanceEnabled
+            ? "Best performance is enabled for the current power source."
+            : _openPowerSettings ? "Open Windows Power & battery settings."
+                : "Changes Best performance for the current power source only. It may use more battery.";
+        _powerModeButton.AccessibleName = _bestPerformanceEnabled ? "Best performance is enabled"
+            : _openPowerSettings ? "Open Power settings" : "Set Best performance";
         _clues.Text = message is null || _state is not null ? "" : IncidentPresentation.Clues(message, _compact ? 1 : int.MaxValue);
         AccessibleDescription = string.Join(". ", new[] { _what.Text, _who.Text, _evidence.Text.Replace('\n', ' '), _next.Text,
                 _topProcess.Text, _powerModeButton.Visible ? _powerModeButton.AccessibleDescription : "", _clues.Text }
@@ -666,7 +681,8 @@ internal sealed class DiagnosisView : UserControl
             _powerModeButton.Font).Width;
         int settingsWidth = TextRenderer.MeasureText(OpenPowerSettingsLabel.Replace("&", "", StringComparison.Ordinal),
             _powerModeButton.Font).Width;
-        return Math.Max(setWidth, settingsWidth) + _powerModeButton.Padding.Horizontal;
+        int enabledWidth = TextRenderer.MeasureText(BestPerformanceEnabledLabel, _powerModeButton.Font).Width;
+        return Math.Max(enabledWidth, Math.Max(setWidth, settingsWidth)) + _powerModeButton.Padding.Horizontal;
     }
 
     /// <summary>Rewraps evidence and restacks the lines whenever the view's width changes.</summary>

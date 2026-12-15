@@ -805,13 +805,14 @@ internal static class TrayTests
         var taskManager = (Button)Get(flyout, "_taskManager")!;
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         var livePage = (Panel)Get(flyout, "_live")!;
-        Check(powerAction.Visible == !bestPerformanceSaved &&
-            (!powerAction.Visible || powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-                powerAction.Parent == actionStrip && capture.Right + actionGap == powerAction.Left &&
-                actionStrip.ClientRectangle.Contains(powerAction.Bounds)) &&
+        Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
+            powerAction.Parent == actionStrip && capture.Right + actionGap == powerAction.Left &&
+            actionStrip.ClientRectangle.Contains(powerAction.Bounds) &&
+            powerAction.Text == (bestPerformanceSaved ? "Best performance on" : "&Set Best performance") &&
+            powerAction.Enabled == !bestPerformanceSaved &&
             actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom && capture.Left == 0 &&
             capture.TabIndex < powerAction.TabIndex && actionStrip.ClientRectangle.Contains(capture.Bounds),
-            "Capture stays first in the fixed strip, and an unneeded power action is hidden");
+            "Capture stays first in the fixed strip, beside a persistent power action or enabled status");
         Check(taskManager.Visible && taskManager.Top == capture.Top && taskManager.Height == capture.Height &&
             taskManager.Right == actionStrip.ClientSize.Width && powerAction.Right + actionGap <= taskManager.Left &&
             powerAction.TabIndex < taskManager.TabIndex &&
@@ -828,14 +829,16 @@ internal static class TrayTests
         Rectangle captureSpot = capture.Bounds;
         Rectangle taskManagerSpot = taskManager.Bounds;
         flyout.UpdateContent(true, first, [incident], []);
-        Check(!powerAction.Visible && capture.Visible && capture.Bounds == captureSpot && taskManager.Bounds == taskManagerSpot,
-            "Capture now and Task Manager stay put when the power action no longer applies");
+        Check(powerAction.Visible && capture.Visible && capture.Bounds == captureSpot && taskManager.Bounds == taskManagerSpot,
+            "Capture now and Task Manager stay put when the diagnosis changes");
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "balanced" }, [incident], []);
-        Check(powerAction.Visible == !bestPerformanceSaved && (!powerAction.Visible || powerAction.Top == capture.Top) &&
+        Check(powerAction.Visible && powerAction.Top == capture.Top &&
             capture.Bounds == captureSpot,
-            "Live respects the saved power mode even without a finding, and Capture now stays put");
+            "Live keeps the saved power-mode action or enabled status even without a finding");
         flyout.UpdateContent(true, new ServiceMessage { Type = "sample", Time = start + 3000, Health = "ok", PowerMode = "max-performance" }, [incident], []);
-        Check(!powerAction.Visible, "the power action hides once Windows reports Best performance");
+        Check(powerAction.Visible && !powerAction.Enabled &&
+            powerAction.Text == "Best performance on",
+            "Live replaces the action with an enabled status once Best performance is effective");
         flyout.UpdateContent(false, null, [incident], []);
         Check(!((Button)Get(flyout, "_capture")!).Enabled, "offline popup disables capture");
         int taskManagerRequests = 0;
@@ -1156,9 +1159,10 @@ internal static class TrayTests
         var action = (Button)Get(diagnosis, "_powerModeButton")!;
         SaveScreenshot(host, screenshots, "power-mode-switch.png");
         action.PerformClick();
-        Check(controller.SwitchCalls == 1 && !action.Visible &&
-            ((Label)Get(diagnosis, "_next")!).Text == "Best performance is active.",
-            "the diagnosis switches the current source and reports only after Windows confirms the effective mode");
+        Check(controller.SwitchCalls == 1 && action.Visible && !action.Enabled &&
+            action.Text == "Best performance on" &&
+            ((Label)Get(diagnosis, "_next")!).Text.Length == 0,
+            "the diagnosis switches the current source and replaces the action only after Windows confirms the effective mode");
         diagnosis.ShowDiagnosis(new ServiceMessage { Findings = [new FindingRow { Category = "cpu", Culprit = "app.exe" }] });
         Check(!action.Visible, "the power-mode action is hidden for other diagnoses");
 
@@ -1167,31 +1171,36 @@ internal static class TrayTests
         var slowerSample = new ServiceMessage { Type = "sample", PowerMode = "best-efficiency" };
         diagnosis.ShowDiagnosis(slowerSample);
         Label savedFeedback = (Label)Get(diagnosis, "_next")!;
-        Check(!action.Visible && savedFeedback.Text.Length == 0,
-            "a saved but inactive power mode adds no background status message");
+        Check(action.Visible && !action.Enabled && action.Text == "Best performance on" &&
+            savedFeedback.Text.Length == 0,
+            "a saved but inactive power mode shows an enabled status without a background sentence");
         diagnosis.ShowDiagnosis(new ServiceMessage
         {
             Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
         });
-        Check(!action.Visible && savedFeedback.Text.Length == 0,
-            "Live does not offer a redundant switch for a power-mode finding when Best performance is already saved");
+        Check(action.Visible && !action.Enabled && action.Text == "Best performance on" &&
+            savedFeedback.Text.Length == 0,
+            "Live does not offer a redundant switch for a power-mode finding when Best performance is enabled");
         diagnosis.ShowDiagnosis(new ServiceMessage
         {
             Type = "sample", PowerMode = "best-efficiency",
             Findings = [new FindingRow { Category = "memory", Culprit = "java.exe" }]
         });
-        Check(!action.Visible && savedFeedback.Text == "Close apps you don't need.",
-            "the current diagnosis keeps its useful next step instead of a background power-mode message");
+        Check(action.Visible && !action.Enabled && savedFeedback.Text == "Close apps you don't need.",
+            "the persistent enabled status does not replace the current diagnosis's useful next step");
         using var incidentDiagnosis = new DiagnosisView(powerModeController: controller);
         incidentDiagnosis.ShowDiagnosis(new ServiceMessage
         {
             Type = "sample", PowerMode = "best-efficiency", Findings = powerSaving.Findings
         });
-        Check(!((Button)Get(incidentDiagnosis, "_powerModeButton")!).Visible &&
+        Button incidentPowerAction = (Button)Get(incidentDiagnosis, "_powerModeButton")!;
+        Check(incidentPowerAction.Visible && !incidentPowerAction.Enabled &&
+            incidentPowerAction.Text == "Best performance on" &&
             ((Label)Get(incidentDiagnosis, "_next")!).Text.Length == 0,
-            "an incident review does not recommend setting Best performance when it is already saved");
+            "an incident review shows the enabled status instead of recommending a redundant switch");
         diagnosis.ShowDiagnosis(powerSaving, reviewing: true);
-        Check(!action.Visible, "reviewing a sample with a power finding cannot bring back the Live power button");
+        Check(action.Visible && !action.Enabled && action.Text == "Best performance on",
+            "reviewing a sample keeps the Live enabled status in place");
         controller.BestPerformanceConfigured = false;
         diagnosis.ShowDiagnosis(slowerSample);
         Check(action.Visible && action.Text == "&Set Best performance" && savedFeedback.Text.Length == 0,
