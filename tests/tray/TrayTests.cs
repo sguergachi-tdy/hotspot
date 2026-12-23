@@ -806,18 +806,20 @@ internal static class TrayTests
         int actionGap = DarkUi.Scale(DarkUi.ItemGap, flyout.DeviceDpi);
         var livePage = (Panel)Get(flyout, "_live")!;
         Check(powerAction.Visible && powerAction.Parent == capture.Parent && powerAction.Top == capture.Top &&
-            powerAction.Parent == actionStrip && capture.Right + actionGap == powerAction.Left &&
+            powerAction.Parent == actionStrip && powerAction.Right == actionStrip.ClientSize.Width &&
             actionStrip.ClientRectangle.Contains(powerAction.Bounds) &&
             powerAction.Text == (bestPerformanceSaved ? "Best performance on" : "&Set Best performance") &&
             powerAction.Enabled == !bestPerformanceSaved &&
             actionStrip.Parent == livePage && actionStrip.Top >= statusLine.Bottom && capture.Left == 0 &&
-            capture.TabIndex < powerAction.TabIndex && actionStrip.ClientRectangle.Contains(capture.Bounds),
-            "Capture stays first in the fixed strip, beside a persistent power action or enabled status");
+            taskManager.Left == capture.Right + actionGap &&
+            taskManager.Right + actionGap <= powerAction.Left &&
+            capture.TabIndex < taskManager.TabIndex && taskManager.TabIndex < powerAction.TabIndex &&
+            actionStrip.ClientRectangle.Contains(capture.Bounds),
+            "Capture stays first, Task Manager sits beside it, and the persistent power action or enabled status stays at the right");
         Check(taskManager.Visible && taskManager.Top == capture.Top && taskManager.Height == capture.Height &&
-            taskManager.Right == actionStrip.ClientSize.Width && powerAction.Right + actionGap <= taskManager.Left &&
-            powerAction.TabIndex < taskManager.TabIndex &&
+            taskManager.Left == capture.Right + actionGap && powerAction.Right == actionStrip.ClientSize.Width &&
             taskManager.Width >= TextRenderer.MeasureText("Task Manager", taskManager.Font).Width + taskManager.Padding.Horizontal,
-            $"Task Manager fits at the right of the bottom row at minimum width (power ends at {powerAction.Right}, Task Manager starts at {taskManager.Left})");
+            $"Task Manager fits beside Capture at minimum width (Task Manager ends at {taskManager.Right}, power starts at {powerAction.Left})");
         using (var stripFrame = new Bitmap(actionStrip.Width, actionStrip.Height))
         {
             actionStrip.DrawToBitmap(stripFrame, actionStrip.ClientRectangle);
@@ -906,7 +908,7 @@ internal static class TrayTests
         var edges = new List<Rectangle>();
         EventHandler recordEdge = (_, _) => edges.Add(flyout.Bounds);
         var diagnosisHeights = new HashSet<int>();
-        var actionRows = new HashSet<(Rectangle Strip, Rectangle Capture)>();
+        var actionRows = new HashSet<(Rectangle Strip, Rectangle Capture, Rectangle TaskManager, Rectangle Power)>();
         var lowerRows = new HashSet<(Rectangle Heading, Rectangle Incident, Rectangle Memory)>();
         flyout.SizeChanged += recordEdge;
         flyout.LocationChanged += recordEdge;
@@ -914,7 +916,8 @@ internal static class TrayTests
         {
             apply();
             diagnosisHeights.Add(diagnosisView.Controls.OfType<Label>().Where(label => label.Visible).Select(label => label.Bottom).DefaultIfEmpty().Max());
-            actionRows.Add((actionStrip.Bounds, capture.Bounds));
+            actionRows.Add((actionStrip.Bounds, capture.Bounds,
+                ((Button)Get(flyout, "_taskManager")!).Bounds, powerAction.Bounds));
             lowerRows.Add((recentHeading.Bounds, recentList.Bounds, memoryGraph.Bounds));
         }
         flyout.SizeChanged -= recordEdge;

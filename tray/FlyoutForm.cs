@@ -85,10 +85,11 @@ internal sealed class FlyoutForm : DarkWindow
         Button powerModeButton = _diagnosis.PowerModeButton;
         _taskManager = DarkUi.Action("Task &Manager", () => TaskManagerRequested?.Invoke());
         _taskManager.Margin = Padding.Empty;
-        _taskManager.TabIndex = 2;
+        _taskManager.TabIndex = 1;
+        powerModeButton.TabIndex = 2;
         _actions.Controls.Add(_capture);
-        _actions.Controls.Add(powerModeButton);
         _actions.Controls.Add(_taskManager);
+        _actions.Controls.Add(powerModeButton);
         _history = new IncidentHistoryView(OpenIncident, () => CapturesFolderRequested?.Invoke(), () => ClearRequested?.Invoke())
         {
             Visible = false
@@ -299,9 +300,10 @@ internal sealed class FlyoutForm : DarkWindow
         Place(_recent, headingTop + _recentHeading.Height);
         Place(_status, statusTop);
         _capture.SetBounds(0, _actions.Padding.Top, _capture.Width, actionHeight);
-        _diagnosis.PowerModeButton.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), _capture.Top,
+        _taskManager.SetBounds(_capture.Right + DarkUi.Scale(DarkUi.ItemGap, DeviceDpi), _capture.Top,
+            _taskManager.Width, actionHeight);
+        _diagnosis.PowerModeButton.SetBounds(_actions.ClientSize.Width - _diagnosis.PowerModeActionWidth, _capture.Top,
             _diagnosis.PowerModeActionWidth, actionHeight);
-        _taskManager.SetBounds(_actions.ClientSize.Width - _taskManager.Width, _capture.Top, _taskManager.Width, actionHeight);
 
         void Place(Control row, int y)
         {
