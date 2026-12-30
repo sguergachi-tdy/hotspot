@@ -198,10 +198,15 @@ internal static class TrayTests
         var last = new ServiceMessage { Type = "sample", Time = start + 3000, Health = "good", DiskLatencyMs = 2, Cpu = 12 };
         File.WriteAllText(timeline, System.Text.Json.JsonSerializer.Serialize(first, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n" +
             System.Text.Json.JsonSerializer.Serialize(last, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) + "\n");
+        FindingRow powerModeClue = new()
+        {
+            Category = "power-mode", Culprit = "Power mode",
+            Detail = "Windows is using Best power efficiency. This can slow the CPU to save power.", Severity = "warn"
+        };
         var incident = new ServiceMessage
         {
             Type = "incident", Start = start, End = start + 3000, Marked = true, Stall = true, Health = "bad",
-            Timeline = timeline, Summary = "App wake delay with CPU pressure", Findings = first.Findings
+            Timeline = timeline, Summary = "App wake delay with CPU pressure", Findings = [.. first.Findings, powerModeClue]
         };
         Check(IncidentHistoryView.Matches(incident, "RENDER-worker"), "search includes finding names case-insensitively");
         Check(!IncidentHistoryView.Matches(incident, "absent"), "unmatched history search is empty");
@@ -960,7 +965,8 @@ internal static class TrayTests
                 ModifiedPagesMb = i < 30 ? 200 : 900 + i, DiskWriteLatencyMs = i < 30 ? 4 : 29,
                 WindowsDrive = "C:", WindowsDriveFreeMb = 4096, WindowsDriveFreePercent = 4,
                 WindowsDriveLatencyMs = i < 30 ? 4 : 32,
-                Health = i is >= 30 and <= 45 ? "bad" : "good", Findings = i is >= 30 and <= 45 ? first.Findings : []
+                Health = i is >= 30 and <= 45 ? "bad" : "good",
+                Findings = i == 32 ? incident.Findings : i is >= 30 and <= 45 ? first.Findings : []
             }, options)));
         string copiedReport = "";
         using var viewer = new TimelineForm(incident, copyToClipboard: text => copiedReport = text);
@@ -1013,22 +1019,25 @@ internal static class TrayTests
             "the inspected second's age is drawn on its own measured line under its time, above the graphs");
         Key(reportChart, Keys.Escape);
         reportChart.Refresh();
-        Check(reportChart.SelectedSample is null && AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, incident.Start),
-            "Escape clears graph inspection, and peaks mode shows how long ago the incident started");
+        long diagnosisTime = start + 2_000;
+        int diagnosisIndex = (int)Get(reportChart, "_diagnosis")!;
+        Check(reportChart.SelectedSample is null &&
+            reportChart.Seconds[diagnosisIndex].Time == diagnosisTime &&
+            AgeIsCurrent((string)Get(reportChart, "_paintedAge")!, diagnosisTime),
+            "Escape clears graph inspection, and peaks mode aligns the playhead and age with the diagnosis second");
         SaveScreenshot(viewer, screenshots, "incident-details.png");
         using (var peaks = new Bitmap(reportChart.Width, reportChart.Height))
         {
             reportChart.DrawToBitmap(peaks, reportChart.ClientRectangle);
-            int incidentX = SignalPlot.X(incident.Start, (List<ServiceMessage>)Get(reportChart, "_seconds")!, plot);
-            int bright = 0, gaps = 0;
+            int diagnosisX = SignalPlot.X(diagnosisTime, (List<ServiceMessage>)Get(reportChart, "_seconds")!, plot);
+            int playhead = 0;
             for (int y = plot.Top; y < plot.Bottom; y++)
             {
-                Color pixel = peaks.GetPixel(incidentX, y);
-                if (pixel.R >= (DarkUi.Surface.R + DarkUi.Muted.R) / 2) bright++;
-                if (pixel.R <= DarkUi.Surface.R) gaps++;
+                Color pixel = peaks.GetPixel(diagnosisX, y);
+                if (pixel == DarkUi.Accent) playhead++;
             }
-            Check(bright > plot.Height / 4 && gaps > plot.Height / 4,
-                $"Saved peaks marks the incident start with a visible dotted guide ({bright} bright pixels and {gaps} gaps in {plot.Height} px)");
+            Check(playhead > plot.Height * 3 / 4,
+                $"Saved peaks marks the diagnosis second with a solid playhead ({playhead} accent pixels in {plot.Height} px)");
         }
         CheckNoClippedText(viewer, "Report");
         viewer.Size = viewer.MinimumSize;

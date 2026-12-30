@@ -10,7 +10,7 @@ internal sealed class TimelineChart : Control
     private readonly string? _error;
     private readonly SignalMetric[] _mainMetrics;
     private SignalMetric[] _metrics;
-    private readonly int _worst;
+    private readonly int _diagnosis;
     private readonly Font _meta = DarkUi.Mono(DarkUi.MetaPt);
     /// <summary>The age counts whole seconds, so it is rechecked once a second.</summary>
     private const int AgeRefreshMs = 1_000;
@@ -61,18 +61,15 @@ internal sealed class TimelineChart : Control
             m == SignalMetric.Gpu && resource == SignalMetric.GpuMemory ||
             m == SignalMetric.Disk && (resource == SignalMetric.PendingWrites || resource == SignalMetric.DriveFree) ||
             m == SignalMetric.Paging && resource == SignalMetric.PageTraffic ? resource : m).ToArray();
-        _worst = Enumerable.Range(0, _seconds.Count)
-            .Where(i => _seconds[i].Time >= incident.Start && _seconds[i].Time <= incident.End)
-            .OrderByDescending(i => _seconds[i].Stall)
-            .ThenByDescending(i => _seconds[i].Health == "bad")
-            .ThenByDescending(i => Math.Max(_seconds[i].NormalLateMs, _seconds[i].RtLateMs))
-            .DefaultIfEmpty(0).First();
+        _diagnosis = FindDiagnosisIndex();
         BackColor = DarkUi.Background;
         Font = _meta;
         TabStop = true;
         AccessibleName = "Incident timeline";
         AccessibleRole = AccessibleRole.Chart;
-        AccessibleDescription = "Saved peaks. Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks. " + MetricHelp();
+        AccessibleDescription = "Saved peaks. " +
+            (_seconds.Count > 0 ? $"The playhead marks the diagnosis at {IncidentPresentation.When(_seconds[_diagnosis].Time)}. " : "") +
+            "Hover to inspect; click to pin; arrows move one sample; Escape returns to peaks. " + MetricHelp();
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         _ageTimer.Tick += (_, _) => RefreshAge();
         _ageTimer.Start();
@@ -109,6 +106,38 @@ internal sealed class TimelineChart : Control
             return [];
         }
     }
+
+    /// <summary>Finds the saved second whose findings became the incident diagnosis.</summary>
+    private int FindDiagnosisIndex()
+    {
+        if (_seconds.Count == 0) return 0;
+        if (_incident.Findings.Count > 0)
+        {
+            int match = Enumerable.Range(0, _seconds.Count)
+                .Where(i => _seconds[i].Time >= _incident.Start && _seconds[i].Time <= _incident.End)
+                .FirstOrDefault(i => SameFindings(_seconds[i].Findings, _incident.Findings), -1);
+            if (match >= 0) return match;
+        }
+
+        return Enumerable.Range(0, _seconds.Count)
+            .Where(i => _seconds[i].Time >= _incident.Start && _seconds[i].Time <= _incident.End)
+            .OrderByDescending(i => _seconds[i].Stall)
+            .ThenByDescending(i => _seconds[i].Health == "bad")
+            .ThenByDescending(i => Math.Max(_seconds[i].NormalLateMs, _seconds[i].RtLateMs))
+            .DefaultIfEmpty(Enumerable.Range(0, _seconds.Count)
+                .MinBy(i => Math.Abs(_seconds[i].Time - _incident.Start))).First();
+    }
+
+    /// <summary>Compares the complete serialized finding identity without relying on object references.</summary>
+    private static bool SameFindings(List<FindingRow> left, List<FindingRow> right) =>
+        left.Count == right.Count && left.Zip(right).All(pair =>
+            pair.First.Category == pair.Second.Category &&
+            pair.First.Culprit == pair.Second.Culprit &&
+            pair.First.Detail == pair.Second.Detail &&
+            pair.First.Severity == pair.Second.Severity &&
+            pair.First.Pid == pair.Second.Pid &&
+            pair.First.Created == pair.Second.Created &&
+            pair.First.ProcessIoSharePercent == pair.Second.ProcessIoSharePercent);
 
     /// <summary>Uses the shared time axis; rows are aligned but each scale is explicitly labeled.</summary>
     protected override void OnPaint(PaintEventArgs e)
@@ -157,12 +186,12 @@ internal sealed class TimelineChart : Control
             int x = SignalPlot.X(_seconds[_hover].Time, _seconds, plot);
             g.DrawLine(cursor, x, plot.Top, x, plot.Bottom);
         }
-        else if (_incident.Start >= _seconds[0].Time && _incident.Start <= _seconds[^1].Time)
+        else if (_diagnosis >= 0 && _diagnosis < _seconds.Count)
         {
-            Color incidentGuide = DarkUi.Lerp(DarkUi.Surface, DarkUi.Muted, 0.6f);
-            using var guide = new Pen(incidentGuide, Math.Max(1f, g.DpiY / 96f)) { DashStyle = DashStyle.Dot };
+            using var playhead = new Pen(DarkUi.Accent);
             g.SmoothingMode = SmoothingMode.None;
-            g.DrawLine(guide, left, plot.Top, left, plot.Bottom);
+            int x = SignalPlot.X(_seconds[_diagnosis].Time, _seconds, plot);
+            g.DrawLine(playhead, x, plot.Top, x, plot.Bottom);
         }
         string first = IncidentPresentation.When(_seconds[0].Time);
         string last = IncidentPresentation.When(_seconds[^1].Time);
@@ -170,9 +199,10 @@ internal sealed class TimelineChart : Control
         DarkUi.Write(g, last, Font, new Rectangle(plot.Left + plot.Width / 2, plot.Bottom + Scale(8), plot.Width / 2, Scale(24)), DarkUi.Muted, TextFormatFlags.Right);
     }
 
-    /// <summary>How long ago the inspected second happened, or the incident started while showing peaks.</summary>
+    /// <summary>How long ago the inspected second or the diagnosed second happened.</summary>
     private string FocusAge() =>
-        IncidentPresentation.ExactAge(_hover >= 0 ? _seconds[_hover].Time : _incident.Start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        IncidentPresentation.ExactAge(_hover >= 0 ? _seconds[_hover].Time : _seconds[_diagnosis].Time,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
     /// <summary>Repaints only the age line, and only when its text has changed, so an open report never shows a stale age.</summary>
     private void RefreshAge()
@@ -210,13 +240,13 @@ internal sealed class TimelineChart : Control
     protected override bool IsInputKey(Keys keyData) =>
         (keyData & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Home or Keys.End or Keys.Escape || base.IsInputKey(keyData);
 
-    /// <summary>Keyboard inspection begins at the worst second, with lateness breaking equal-health ties.</summary>
+    /// <summary>Keyboard inspection begins at the second that supplied the incident diagnosis.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Escape) { ShowPeaks(); e.Handled = true; return; }
         if (_seconds.Count == 0) return;
-        int current = _hover >= 0 ? _hover : _worst;
+        int current = _hover >= 0 ? _hover : _diagnosis;
         int next = e.KeyCode switch
         {
             Keys.Left => Math.Max(0, current - 1), Keys.Right => Math.Min(_seconds.Count - 1, current + 1),
@@ -270,7 +300,8 @@ internal sealed class TimelineChart : Control
         AccessibleDescription = SelectedSample is { } sample
             ? $"{IncidentPresentation.When(sample.Time)}. {IncidentPresentation.Evidence(sample)}. " +
               string.Join(". ", _metrics.Select(m => $"{m.Label}: {(double.IsFinite(m.Value(sample)) ? m.Format(m.Value(sample)) : "not measured")}"))
-            : "Independent saved peaks, including lead-in. Each row has its own labeled scale. Gaps are not measured.";
+            : $"Independent saved peaks, including lead-in. The playhead marks the diagnosis at {IncidentPresentation.When(_seconds[_diagnosis].Time)}. " +
+              "Each row has its own labeled scale. Gaps are not measured.";
         AccessibleDescription += " " + MetricHelp();
         AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
     }
